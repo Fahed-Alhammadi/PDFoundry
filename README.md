@@ -55,7 +55,7 @@ The phone apps are native: Swift and SwiftUI on iPhone and iPad, Kotlin and Jetp
 |---|---|---|
 | iPhone and iPad | 1.1.0 | Submitted to the App Store, waiting for review. Available to testers on TestFlight |
 | Android | 1.1.0 | In closed testing on Google Play |
-| macOS, Windows and Linux | 1.4.0 | Released. [Download](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). The Mac app is signed and notarized |
+| macOS, Windows and Linux | 1.5.0 | Released. [Download](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). The Mac app is signed and notarized |
 
 Store links for the phone apps will be added here and on the [website](https://fahed-alhammadi.github.io/PDFoundry/) when the apps are public.
 
@@ -82,7 +82,7 @@ Store links for the phone apps will be added here and on the [website](https://f
 | **Manage** | Rename, duplicate, share, print, delete. A file opened where it is can be removed from the list or copied into the app; the file itself is not touched. A file opened twice is listed once | Same | Save, Save As, print. A list of recent files |
 | **Storage** | Files you open stay where you keep them, and changes are saved to the same file. Scans, new PDFs and received files go in the app's folder in Files | Files you open stay where you keep them, and changes are saved to the same file. Scans, new PDFs and received files are kept inside the app | Files stay where you keep them. Changes are written when you choose Save |
 | **Passwords** | Protect a PDF with a password (Tools or the reader's More menu), or remove it. A protected PDF can be edited once you enter its password, and every save keeps it | Same | Same |
-| **Permissions** | Camera, asked only when you tap Scan Document. Adding to your photo library, asked only when you tap Save Image in the share sheet after Export as Images | None | None. Goes online only to check for its own updates |
+| **Permissions** | Camera, asked only when you tap Scan Document. Adding to your photo library, asked only when you tap Save Image in the share sheet after Export as Images | None | None. Goes online only to check for its own updates, which you can switch off in Settings |
 
 On every platform, marks and signatures are saved in the PDF itself as standard annotations, so they look the same in every other PDF reader. Passwords are used only while a document is open: they are never stored, and a protected file keeps its password after every edit. A file whose owner restricts changes, with a separate owner password you don't have, opens read-only.
 

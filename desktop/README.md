@@ -40,7 +40,7 @@ The self-test and the screenshots use a temporary data folder, so they never tou
 
 ## Updates
 
-Installed apps check GitHub releases once a day and download a newer version in the background.
+Installed apps check GitHub releases once a day and download a newer version in the background (Settings → Automatic updates turns the daily check off; Check for updates always works).
 
 - **macOS** updates are verified against the app's Developer ID signature.
 - **Windows and Linux** updates are installed only if their checksum is listed in the release's `update-signatures.json`, which is signed with an Ed25519 key. The public half is in `src/main/updateSignature.ts`.
