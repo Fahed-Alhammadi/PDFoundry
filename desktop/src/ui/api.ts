@@ -73,6 +73,7 @@ export const api = {
   addSignature: (png: Uint8Array, kind: InkKind = 'signature'): Promise<string> => bridge.call('addSignature', png, kind),
   removeSignature: (id: string, kind: InkKind = 'signature'): Promise<void> => bridge.call('removeSignature', id, kind),
 
+  setAutoUpdate: (on: boolean): Promise<Settings> => bridge.call('setAutoUpdate', on),
   checkForUpdates: (): Promise<void> => bridge.call('checkForUpdates'),
   installUpdate: (): Promise<void> => bridge.call('installUpdate'),
 
