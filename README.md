@@ -105,6 +105,8 @@ On every platform, marks and signatures are saved in the PDF itself as standard 
   <img src="screenshots/desktop/11-tools.png" width="49%" alt="The Tools page on the desktop">
   <img src="screenshots/desktop/13-split.png" width="49%" alt="Split PDF on the desktop">
   <img src="screenshots/desktop/14-protect.png" width="49%" alt="Password-protect on the desktop">
+  <img src="screenshots/desktop/06-settings.png" width="49%" alt="Settings on the desktop, with the Automatic updates switch">
+  <img src="screenshots/desktop/07-about.png" width="49%" alt="About PDFoundry on the desktop">
 </p>
 
 **Android**
