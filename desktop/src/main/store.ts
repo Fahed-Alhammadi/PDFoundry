@@ -5,11 +5,12 @@ import { existsSync, mkdirSync, openSync, readFileSync, readSync, closeSync, rea
 import path from 'node:path';
 
 export type RecentFile = { path: string; name: string; folder: string; size: number; modified: number; opened: number };
-export type Settings = { appearance: 'system' | 'light' | 'dark'; welcomed: boolean };
+/** `autoUpdate`: look for a new version once a day and download it (off: only when the user asks). */
+export type Settings = { appearance: 'system' | 'light' | 'dark'; welcomed: boolean; autoUpdate: boolean };
 /** Saved signatures and saved initials are kept apart, the same way. */
 export type InkKind = 'signature' | 'initials';
 
-const DEFAULTS: Settings = { appearance: 'system', welcomed: false };
+const DEFAULTS: Settings = { appearance: 'system', welcomed: false, autoUpdate: true };
 const MAX_RECENT = 60;
 
 /** What Split and Export as Images may write into a picked folder. */
@@ -276,6 +277,7 @@ export class Store {
       return {
         appearance: saved.appearance === 'light' || saved.appearance === 'dark' ? saved.appearance : 'system',
         welcomed: saved.welcomed === true,
+        autoUpdate: saved.autoUpdate !== false,
       };
     } catch {
       return { ...DEFAULTS };

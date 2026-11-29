@@ -42,6 +42,17 @@ export class SettingsView {
         }, value === 'system' ? 'System' : value === 'light' ? 'Light' : 'Dark'),
       ),
     );
+    const autoUpdate = h('div.segmented', { role: 'radiogroup', 'aria-label': 'Automatic updates' },
+      ...([true, false] as const).map((on) =>
+        h('button', {
+          type: 'button', role: 'radio', 'aria-checked': String(this.info.settings.autoUpdate === on),
+          onclick: async () => {
+            this.info.settings = await api.setAutoUpdate(on);
+            void this.render();
+          },
+        }, on ? 'On' : 'Off'),
+      ),
+    );
     this.el.replaceChildren(
       h('header.view-header', h('div', h('h1', 'Settings'))),
       h('div.settings-body',
@@ -55,7 +66,9 @@ export class SettingsView {
             h('button.button', { type: 'button', disabled: !recent.length, onclick: () => void api.clearRecent().then(() => this.render()) }, 'Clear list')),
         ),
         h('p.group-note', 'PDFoundry opens your files where they are and saves changes back to the same file when you choose Save. Clearing the list does not delete any file.'),
-        h('div.group', this.updateRow()),
+        h('div.group', this.updateRow(), row('down', 'tile-green', 'Automatic updates',
+          !this.info.settings.autoUpdate ? 'Off. PDFoundry looks for a new version only when you choose Check for updates.'
+            : this.info.canUpdate ? 'Looks for a new version once a day and downloads it.' : 'Looks for a new version once a day.', autoUpdate)),
         h('p.group-note', 'Checking for updates is the only time PDFoundry uses the internet. Your documents are never sent anywhere.'),
         h('div.group', row('info', 'tile-graphite', 'About PDFoundry', null, null, () => this.showAbout())),
       ),

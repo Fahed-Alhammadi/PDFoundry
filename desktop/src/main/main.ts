@@ -62,7 +62,7 @@ function pickedFolder(folder: unknown): string {
   return path.resolve(folder);
 }
 
-const updater = new Updater((state) => send('update', state));
+const updater = new Updater((state) => send('update', state), () => store.settings.autoUpdate);
 
 function send(event: string, data?: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send('pdfoundry:event', event, data);
@@ -282,6 +282,7 @@ const handlers: Record<string, Handler> = {
   removeSignature: (id: string, kind?: string) => store.removeSignature(id, inkKind(kind)),
 
   // Updates
+  setAutoUpdate: (on: boolean) => store.update({ autoUpdate: on === true }),
   checkForUpdates: () => void updater.check(),
   installUpdate: () => updater.install(),
 
