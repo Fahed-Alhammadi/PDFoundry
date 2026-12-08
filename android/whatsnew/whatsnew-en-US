@@ -1,1 +1,1 @@
-Every mark is now a real annotation: tap it later to move, resize or delete it. Markup adds Shapes, Comment and Redact (redacted text is really removed). New tools: Export as Images, Compress, Redact, Make Searchable (English and Arabic OCR, offline), Page Numbers and Watermark, also in the reader's ⋮ menu.
+Maintenance update: newer Jetpack Compose and build tools. No changes to how the app works.
