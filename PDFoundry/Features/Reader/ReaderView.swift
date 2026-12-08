@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(DocumentStore.self) private var store
     @Environment(SignatureStore.self) private var signatures
     @AppStorage(SettingsKey.horizontalScroll) private var horizontalScroll = false
@@ -229,7 +230,7 @@ struct ReaderView: View {
             .ignoresSafeArea()
             .overlay(alignment: .top) { banner }
             .overlay(alignment: .bottomLeading) { pageBadge }
-            .animation(.snappy, value: model.hint)
+            .animation(reduceMotion ? nil : .snappy, value: model.hint)
         }
     }
 

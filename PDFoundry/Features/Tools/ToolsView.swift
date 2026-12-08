@@ -128,7 +128,9 @@ struct ToolsView: View {
     @Environment(DocumentStore.self) private var store
     @Environment(\.horizontalSizeClass) private var sizeClass
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showScanner = false
+    @State private var cameraBlocked = false
     @State private var showPhotoPicker = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var picker: PickerRequest?
@@ -179,7 +181,7 @@ struct ToolsView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Tools")
             .overlay(alignment: .bottom) { banner }
-            .animation(.snappy, value: confirmation)
+            .animation(reduceMotion ? nil : .snappy, value: confirmation)
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: 30, matching: .images)
         .onChange(of: photoItems) { _, items in
@@ -187,12 +189,13 @@ struct ToolsView: View {
             photoItems = []
             perform { confirm(created: try await store.createFromPhotos(items)) }
         }
-        .fullScreenCover(isPresented: $showScanner) {
+        .fullScreenCover(isPresented: $showScanner, onDismiss: { cameraBlocked = CameraAccess.isBlocked }) {
             DocumentScanner { images in
                 perform { confirm(created: try await store.createFromScan(images)) }
             }
             .ignoresSafeArea()
         }
+        .cameraBlockedAlert(isPresented: $cameraBlocked)
         .sheet(item: $picker, onDismiss: openChosen) { request in
             DocumentPicker(
                 title: request.tool.title,
@@ -275,7 +278,7 @@ struct ToolsView: View {
 
     private func run(_ tool: PDFTool) {
         switch tool {
-        case .scan: showScanner = true
+        case .scan: if CameraAccess.isBlocked { cameraBlocked = true } else { showScanner = true }
         case .photos: showPhotoPicker = true
         default: picker = PickerRequest(tool: tool)
         }

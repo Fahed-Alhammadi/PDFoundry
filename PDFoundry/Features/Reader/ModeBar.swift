@@ -17,6 +17,7 @@ struct ModeBar: View {
     var onApplyRedactions: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
 
     /// Highlight colours, the same on every platform.
@@ -58,7 +59,7 @@ struct ModeBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
-        .animation(.snappy, value: model.toolMode)
+        .animation(reduceMotion ? nil : .snappy, value: model.toolMode)
     }
 
     private var closeTitle: String {
@@ -89,14 +90,12 @@ struct ModeBar: View {
 
     /// One row of tools. `titleSize` nil shows icons only.
     private func row(titleSize: CGFloat?, foldMarks: Bool) -> some View {
-        // Evenly spread: equal gaps between the tools and at both ends.
-        HStack(spacing: 0) {
-            Spacer(minLength: 0)
-            ForEach(Array(items(foldMarks: foldMarks).enumerated()), id: \.element.title) { index, item in
-                if index > 0 { Spacer(minLength: 4) }
+        // Each tool takes an equal share of the bar, and the whole share is its tap area (44 pt or more wherever
+        // the row fits), so a tap between two icons still lands on one of them.
+        HStack(spacing: 4) {
+            ForEach(items(foldMarks: foldMarks), id: \.title) { item in
                 item.view(titleSize: titleSize)
             }
-            Spacer(minLength: 0)
         }
         // Titles don't grow past the largest standard size; past that the row shows icons only.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -281,7 +280,7 @@ private struct BarLabel: View {
             }
         }
         .foregroundStyle(.primary)
-        .frame(minWidth: 36, minHeight: 48)
+        .frame(minWidth: 36, maxWidth: .infinity, minHeight: 48)
         .padding(.vertical, 4)
         .contentShape(.rect)
     }

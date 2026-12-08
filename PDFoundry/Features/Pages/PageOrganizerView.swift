@@ -9,6 +9,7 @@ struct PageOrganizerView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(DocumentStore.self) private var store
     @Environment(\.horizontalSizeClass) private var sizeClass
     let model: ReaderModel
@@ -228,7 +229,7 @@ struct PageOrganizerView: View {
         let page = pages[from].page
         document.removePage(at: from)
         document.insert(page, at: to)
-        withAnimation(.snappy) { changed() }
+        withAnimation(reduceMotion ? nil : .snappy) { changed() }
         return true
     }
 }
