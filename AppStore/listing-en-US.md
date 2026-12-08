@@ -92,7 +92,7 @@ PDFoundry is open source under the MIT License.
 
 **Notes for the reviewer:**
 
-PDFoundry works fully on the device. It has no account, no server and makes no network requests.
+PDFoundry works fully on the device. It has no account, no server and makes no network requests. Every feature is in the build itself and available to everyone from the first launch: nothing is unlocked later, by date, by region or remotely. The source code is public at https://github.com/Fahed-Alhammadi/PDFoundry.
 
 How to test:
 1. Launch the app. The Documents tab already holds a sample document, "Welcome to PDFoundry". No setup is needed.
@@ -104,7 +104,7 @@ How to test:
 7. Tools tab: Merge PDFs (first press and hold the sample in Documents and choose Duplicate, then pick both and tap Merge), Split PDF, Extract Pages, Compress, Export as Images, Protect with Password, Make Searchable, Page Numbers and Watermark.
 8. Delete: in Documents, press and hold a document and choose Delete.
 
-Permissions: the camera and adding to the photo library. The system asks for the camera only when the user taps "+" then "Scan Document", and for adding to the photo library only when the user taps Save Image in the share sheet after Tools > Export as Images. There is no onboarding or pre-permission screen. Photos are chosen with the system photo picker, which needs no permission.
+Permissions: the camera and adding to the photo library. The system asks for the camera only when the user taps "+" then "Scan Document", and for adding to the photo library only when the user taps Save Image in the share sheet after Tools > Export as Images. If camera access was turned off, tapping Scan Document shows a short message with an Open Settings button instead. There is no onboarding or pre-permission screen. Photos are chosen with the system photo picker, which needs no permission.
 
 **Contact:** fill in your name, phone and email in App Store Connect.
 
