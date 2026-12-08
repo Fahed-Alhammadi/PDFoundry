@@ -112,7 +112,7 @@ jobs:
   # Mac packages, then signs the list of every package of the release for the in-app updater.
   mac:
     needs: [test, package]
-    runs-on: macos-15
+    runs-on: macos-26
     environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
     defaults:
       run:
