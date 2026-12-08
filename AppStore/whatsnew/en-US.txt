@@ -1,8 +1,15 @@
-New in this build: fixes from an App Store guide review.
+PDFoundry reads, marks up, fills, signs and organizes PDFs on your iPhone or iPad. No account; nothing is uploaded.
 
+Please try:
+• Open a PDF with + > Open from Files. Changes save to the same file; More > Revert to Original undoes them.
+• Markup: highlight text, add shapes, comments and drawings, and redact.
+• Fill & Sign: fill form fields, add your signature, initials, a date or a check mark.
+• Pages: reorder, rotate, duplicate and delete pages.
+• Tools tab: Scan, Create from Photos, Merge, Split, Extract Pages, Compress, Export as Images, Protect with Password, Make Searchable, Page Numbers and Watermark.
+
+New in this build:
 • Scan: if camera access is turned off, PDFoundry now says why Scan can't work and offers Open Settings.
 • Reduce Motion is respected in the reader bar, hints, the Tools banner and the page organizer.
 • Reader bar: each tool's tap area now fills its share of the bar, so taps between icons still land.
-• Privacy manifest updated (disk space check, files opened in place).
 
-Please try: turn off camera access for PDFoundry in Settings, then tap Scan; turn on Reduce Motion and switch reader modes; tap between the icons in Markup and Fill & Sign.
+Send feedback with a screenshot from the TestFlight app. Thank you!
