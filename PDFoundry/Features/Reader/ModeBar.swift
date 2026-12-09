@@ -16,7 +16,6 @@ struct ModeBar: View {
     let onDate: () -> Void
     var onApplyRedactions: () -> Void = {}
 
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
 
@@ -71,20 +70,16 @@ struct ModeBar: View {
     }
 
     /// The first layout that fits: titles at their size, smaller titles, Check and Cross folded into one Mark
-    /// menu, then icons only.
-    @ViewBuilder
+    /// menu, then icons only. The same at the accessibility text sizes (titles stop growing at the largest
+    /// standard size): a bar with room for its titles, like the three-item bar or any bar on iPad, keeps them.
     private var toolRow: some View {
-        if typeSize.isAccessibilitySize {
+        ViewThatFits(in: .horizontal) {
+            row(titleSize: 11, foldMarks: false)
+            row(titleSize: 10, foldMarks: false)
+            row(titleSize: 9, foldMarks: false)
+            row(titleSize: 10, foldMarks: true)
+            row(titleSize: 9, foldMarks: true)
             row(titleSize: nil, foldMarks: true)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                row(titleSize: 11, foldMarks: false)
-                row(titleSize: 10, foldMarks: false)
-                row(titleSize: 9, foldMarks: false)
-                row(titleSize: 10, foldMarks: true)
-                row(titleSize: 9, foldMarks: true)
-                row(titleSize: nil, foldMarks: true)
-            }
         }
     }
 

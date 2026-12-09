@@ -99,7 +99,19 @@ struct SplitView: View {
         }
     }
 
+    private static let rangeError = "rangeError"
+
     private func form(_ plan: Binding<SplitPlan>) -> some View {
+        ScrollViewReader { proxy in
+            formBody(plan)
+                .onChange(of: plan.wrappedValue.error) { _, error in
+                    guard error != nil, plan.wrappedValue.mode == .custom else { return }
+                    proxy.scrollTo(Self.rangeError, anchor: .bottom)
+                }
+        }
+    }
+
+    private func formBody(_ plan: Binding<SplitPlan>) -> some View {
         Form {
             Section {
                 Picker("Split", selection: plan.mode) {
@@ -124,6 +136,13 @@ struct SplitView: View {
                         .keyboardType(.numbersAndPunctuation)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
+                    // The error is the row right under the field and is scrolled into view: at the end of the
+                    // form the keyboard hid it on a short sheet (iPad, large text).
+                    if let error = plan.wrappedValue.error {
+                        Label(error, systemImage: "exclamationmark.circle.fill")
+                            .foregroundStyle(.red)
+                            .id(Self.rangeError)
+                    }
                 } footer: {
                     Text("Each range becomes one file. Separate ranges with commas.")
                 }
@@ -133,8 +152,10 @@ struct SplitView: View {
 
             Section {
                 if let error = plan.wrappedValue.error {
-                    Label(error, systemImage: "exclamationmark.circle.fill")
-                        .foregroundStyle(.red)
+                    if plan.wrappedValue.mode != .custom {
+                        Label(error, systemImage: "exclamationmark.circle.fill")
+                            .foregroundStyle(.red)
+                    }
                 } else if let summary = plan.wrappedValue.summary {
                     Label(summary, systemImage: "doc.on.doc")
                 }
