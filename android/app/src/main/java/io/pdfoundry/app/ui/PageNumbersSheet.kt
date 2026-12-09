@@ -1,5 +1,8 @@
 package io.pdfoundry.app.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -92,8 +95,14 @@ fun PageNumbersSheet(state: ReaderState, onDismiss: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.widthIn(max = 140.dp)
                 )
                 Spacer(Modifier.width(16.dp))
-                Text("Skip the first page", Modifier.weight(1f))
-                Switch(checked = skipFirst, onCheckedChange = { skipFirst = it })
+                // One control for the screen reader: the label names the switch, and the whole row toggles it.
+                Row(
+                    Modifier.weight(1f).heightIn(min = 48.dp).toggleable(value = skipFirst, role = Role.Switch, onValueChange = { skipFirst = it }),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Skip the first page", Modifier.weight(1f))
+                    Switch(checked = skipFirst, onCheckedChange = null)
+                }
             }
             Spacer(Modifier.height(16.dp))
             Button(enabled = start != null, modifier = Modifier.fillMaxWidth(), onClick = {

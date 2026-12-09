@@ -1,5 +1,8 @@
 package io.pdfoundry.app.ui
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.layout.heightIn
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
@@ -1012,7 +1015,7 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                 else -> {
                     PageList(state, source, listState, onFieldText = { typingField = it }, onFieldSign = { signingField = it }, onOpenComment = { page, mark -> openComment = page to mark })
                     Surface(shape = RoundedCornerShape(50), tonalElevation = 6.dp, shadowElevation = 2.dp, modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                        Text("${currentPage + 1} of ${state.pageCount}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        CappedTextSize { Text("${currentPage + 1} of ${state.pageCount}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
                     }
                     if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
                 }
@@ -1274,24 +1277,28 @@ private fun SearchDialog(state: ReaderState, onDismiss: () -> Unit, onOpenPage: 
         value = state.search(query)
         searching = false
     }
-    AlertDialog(
+    // The keyboard opens with the dialog, as before: the field is the reason it was opened.
+    val field = remember { FocusRequester() }
+    LaunchedEffect(Unit) { field.requestFocus() }
+    KeyboardSafeAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Search in document") },
         text = {
             Column {
-                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Word or phrase") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Word or phrase") }, modifier = Modifier.fillMaxWidth().focusRequester(field))
                 Spacer(Modifier.height(8.dp))
                 val results = hits
                 when {
                     searching -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
                     results == null -> Text("Type at least two letters.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     results.isEmpty() -> Text("No matches for “${query.trim()}”.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else -> LazyColumn(Modifier.height(320.dp)) {
+                    // At most 320 dp, less when the keyboard or large text leaves less: Close stays on screen.
+                    else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
                         items(results.size) { index ->
                             val hit = results[index]
                             Column(Modifier.fillMaxWidth().clickable { onOpenPage(hit.page) }.padding(vertical = 8.dp)) {
                                 Text("Page ${hit.page + 1}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                                Text(hit.snippet, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(hit.snippet, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

@@ -262,7 +262,8 @@ fun RowScope.ToolButton(icon: ImageVector, label: String, enabled: Boolean = tru
             Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
             if (trailing != null) Icon(trailing, null, tint = tint, modifier = Modifier.size(16.dp))
         }
-        if (!compact) {
+        // The label's text size stops at 1.3×: at 200% "Fill & Sign" wrapped and pushed its icon out of line.
+        if (!compact) CappedTextSize {
             val density = LocalDensity.current
             val base = MaterialTheme.typography.labelSmall
             Text(

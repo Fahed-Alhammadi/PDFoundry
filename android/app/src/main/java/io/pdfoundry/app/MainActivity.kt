@@ -1,5 +1,6 @@
 package io.pdfoundry.app
 
+import io.pdfoundry.app.ui.CappedTextSize
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -130,9 +131,9 @@ private fun AppRoot(incoming: Uri?, onIncomingHandled: () -> Unit) {
     Scaffold(
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Filled.Description, null) }, label = { Text("Documents") })
-                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Filled.GridView, null) }, label = { Text("Tools") })
-                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") })
+                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Filled.Description, null) }, label = { CappedTextSize { Text("Documents") } })
+                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Filled.GridView, null) }, label = { CappedTextSize { Text("Tools") } })
+                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Filled.Settings, null) }, label = { CappedTextSize { Text("Settings") } })
             }
         }
     ) { padding ->

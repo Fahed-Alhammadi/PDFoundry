@@ -1,5 +1,10 @@
 package io.pdfoundry.app.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,15 +56,19 @@ fun ProtectDialog(name: String, onDismiss: () -> Unit, onProtect: (String) -> Un
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     val secret = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
-    AlertDialog(
+    val field = remember { FocusRequester() }
+    LaunchedEffect(Unit) { field.requestFocus() }
+    KeyboardSafeAlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Filled.Lock, null) },
         title = { Text("Protect with Password") },
         text = {
-            Column {
+            // Scrolls: with the keyboard up in landscape the fields are taller than the room left, and
+            // without this the dialog pushed its own Cancel and Protect buttons under the keyboard.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("“$name” will need this password to open.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = secret, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = secret, modifier = Modifier.fillMaxWidth().focusRequester(field))
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     confirm, { confirm = it }, label = { Text("Confirm") }, singleLine = true,

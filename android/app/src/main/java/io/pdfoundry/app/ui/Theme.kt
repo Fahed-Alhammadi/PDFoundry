@@ -1,5 +1,26 @@
 package io.pdfoundry.app.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Surface
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -129,3 +150,67 @@ fun Context.printPdf(file: File, name: String = file.name) {
 }
 
 // endregion
+
+/**
+ * Draws [content] with the system text size held at [max] times the standard size. For the fixed bars
+ * (bottom tabs, the reader's tool bar, the page counter): their short labels have no room to grow, and at
+ * 200% they wrapped, touched the screen edge or covered the page. Everything else follows the full size.
+ */
+@Composable
+fun CappedTextSize(max: Float = 1.3f, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    if (density.fontScale <= max) content()
+    else CompositionLocalProvider(LocalDensity provides Density(density.density, max), content = content)
+}
+
+/**
+ * An alert dialog that stays clear of the keyboard. Material's AlertDialog sits in a window that does not
+ * shrink for the keyboard, so with large text or in landscape its buttons ended up under it. This one fills
+ * the screen with a transparent window, pads it by the keyboard and system bars, and centres the same card
+ * in what is left; [text] gets the room between the title and the buttons and should scroll if it is long.
+ */
+@Composable
+fun KeyboardSafeAlertDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null
+) {
+    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        // Pointer input, not clickable: a clickable box would take the focus the first text field should get.
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onDismissRequest() } }.safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor, tonalElevation = AlertDialogDefaults.TonalElevation,
+                // Taps on the card are not taps outside it.
+                modifier = Modifier.widthIn(min = 280.dp, max = 560.dp).pointerInput(Unit) { detectTapGestures { } }
+            ) {
+                Column(Modifier.padding(24.dp)) {
+                    if (icon != null) {
+                        CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.iconContentColor) {
+                            Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 16.dp)) { icon() }
+                        }
+                    }
+                    CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
+                        ProvideTextStyle(MaterialTheme.typography.headlineSmall) {
+                            Box(Modifier.align(if (icon != null) Alignment.CenterHorizontally else Alignment.Start).padding(bottom = 16.dp)) { title() }
+                        }
+                    }
+                    CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
+                        ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                            Box(Modifier.weight(1f, fill = false).padding(bottom = 16.dp)) { text() }
+                        }
+                    }
+                    Row(Modifier.align(Alignment.End)) {
+                        dismissButton?.invoke()
+                        confirmButton()
+                    }
+                }
+            }
+        }
+    }
+}
