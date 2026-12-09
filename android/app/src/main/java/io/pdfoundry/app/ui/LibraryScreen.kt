@@ -1,5 +1,6 @@
 package io.pdfoundry.app.ui
 
+import kotlinx.coroutines.withTimeoutOrNull
 import android.app.Activity
 import android.graphics.Bitmap
 import android.net.Uri
@@ -146,7 +147,11 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
     // After files are added, the list scrolls to the first of them, wherever the sort puts it.
     val grid = rememberLazyGridState()
     var added by remember { mutableStateOf<List<File>>(emptyList()) }
-    val actions = rememberDocumentActions(snackbar, onAdded = { added = it })
+    // One PDF picked with "Open PDF" opens straight away: landing back on the list looked as if nothing
+    // had happened. Several picked files are only listed (and scrolled to).
+    val actions = rememberDocumentActions(snackbar, onAdded = { added = it }, onPickedOne = { file ->
+        withTimeoutOrNull(3000) { androidx.compose.runtime.snapshotFlow { store.items.firstOrNull { it.file == file } }.filterNotNull().first() }?.let(onOpen)
+    })
     val currentVisible by androidx.compose.runtime.rememberUpdatedState(visible)
     LaunchedEffect(added) {
         if (added.isEmpty()) return@LaunchedEffect
@@ -334,7 +339,7 @@ class DocumentActions(val openPdf: () -> Unit, val scan: () -> Unit, val createF
  * a document made by Scan or Create from photos (the Tools tab offers to open it).
  */
 @Composable
-fun rememberDocumentActions(snackbar: SnackbarHostState, onCreated: suspend (File) -> Unit = {}, onAdded: (List<File>) -> Unit = {}): DocumentActions {
+fun rememberDocumentActions(snackbar: SnackbarHostState, onCreated: suspend (File) -> Unit = {}, onAdded: (List<File>) -> Unit = {}, onPickedOne: suspend (File) -> Unit = {}): DocumentActions {
     val context = LocalContext.current
     val store = context.app.store
     val scope = rememberCoroutineScope()
@@ -356,8 +361,10 @@ fun rememberDocumentActions(snackbar: SnackbarHostState, onCreated: suspend (Fil
         if (uris.isNotEmpty()) perform {
             // A file already in the list, or picked twice, is not a skipped file: only real failures are reported.
             val skipped = mutableListOf<Skipped>()
-            onAdded(store.open(uris, skipped))
+            val opened = store.open(uris, skipped)
+            onAdded(opened)
             val one = uris.size == 1
+            if (one && opened.size == 1) onPickedOne(opened.first())
             when {
                 skipped.isEmpty() -> Unit
                 skipped.all { it == Skipped.NotPdf } -> snackbar.showSnackbar(if (one) "That file isn't a PDF." else "Some files weren't PDFs and were skipped.")
@@ -496,8 +503,8 @@ internal fun MergeDialog(items: List<PdfItem>, onDismiss: () -> Unit, canDeleteO
                             Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick = { order.add(index - 1, order.removeAt(index)) }, enabled = index > 0, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.ArrowUpward, "Move ${item.name} earlier") }
-                        IconButton(onClick = { order.add(index + 1, order.removeAt(index)) }, enabled = index < order.lastIndex, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.ArrowDownward, "Move ${item.name} later") }
+                        IconButton(onClick = { order.add(index - 1, order.removeAt(index)) }, enabled = index > 0) { Icon(Icons.Filled.ArrowUpward, "Move ${item.name} earlier") }
+                        IconButton(onClick = { order.add(index + 1, order.removeAt(index)) }, enabled = index < order.lastIndex) { Icon(Icons.Filled.ArrowDownward, "Move ${item.name} later") }
                     }
                 }
                 Text("The merged document will have $totalPages pages.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))

@@ -273,7 +273,10 @@ object PdfEngine {
                 val text = stripper.getText(document).replace(Regex("\\s+"), " ")
                 var from = text.indexOf(needle, ignoreCase = true)
                 while (from >= 0 && hits.size < 200) {
-                    val start = (from - 40).coerceAtLeast(0)
+                    // A little text before the match, from a word start: the match must stay inside the
+                    // first lines of the result even at the largest text size.
+                    var start = (from - 24).coerceAtLeast(0)
+                    if (start > 0) text.indexOf(' ', start).let { if (it in 0 until from) start = it + 1 }
                     val end = (from + needle.length + 60).coerceAtMost(text.length)
                     hits += SearchHit(index, (if (start > 0) "…" else "") + text.substring(start, end).trim() + (if (end < text.length) "…" else ""))
                     from = text.indexOf(needle, from + needle.length, ignoreCase = true)

@@ -61,7 +61,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -315,7 +314,7 @@ fun ToolsScreen(onOpen: (PdfItem) -> Unit, onOpenWith: (PdfItem, ReaderStart) ->
     }
 }
 
-/** A tool tile: a white symbol on a coloured rounded tile, the title and one line of description. */
+/** A tool tile: a white symbol on a coloured rounded tile, the title and its description, never cut: the tile grows with the text size. */
 @Composable
 private fun ToolTile(tool: PdfTool, onClick: () -> Unit) {
     Surface(
@@ -329,9 +328,9 @@ private fun ToolTile(tool: PdfTool, onClick: () -> Unit) {
                 Icon(tool.icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
             }
             Spacer(Modifier.height(12.dp))
-            Text(tool.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(tool.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(2.dp))
-            Text(tool.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(tool.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2)
         }
     }
 }
