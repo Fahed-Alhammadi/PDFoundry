@@ -15,6 +15,8 @@ import type { ToolsView } from './tools.ts';
 import type { Route } from './app.ts';
 import { todayText } from '../core/dates.ts';
 import * as pdf from '../core/pdf.ts';
+import { addOutline } from '../core/outline.ts';
+import { documentInfo } from '../core/info.ts';
 
 type App = { library: Library; reader: Reader; settings: SettingsView; tools: ToolsView; show: (route: Route) => void };
 
@@ -349,6 +351,7 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await fillSignTest(check, app);
   await splitTest(check, app);
   await passwordTest(check, app);
+  await saveSafetyTest(check, app);
 
   // The window may touch only files the user opened, and cannot reach the network.
   let refused = false;
@@ -678,7 +681,7 @@ async function newTilesTest(check: Check, app: App): Promise<void> {
   const labels = [...dock.querySelectorAll('.tool')].map((b) => b.textContent?.trim() || b.getAttribute('aria-label'));
   check('Page Numbers, Watermark, Make Searchable and Redact open the file in the reader with their tool on top',
     Object.values(results).every(Boolean) && app.reader.file.endsWith('Tiles test.pdf'), JSON.stringify(results));
-  check('the Markup bar has every tool, in order', JSON.stringify(labels) === JSON.stringify(['Close Markup', 'Highlight', 'Underline', 'Strikethrough', 'Text', 'Draw', 'Shapes', 'Comment', 'Redact', 'Undo']),
+  check('the Markup bar has every tool, in order', JSON.stringify(labels) === JSON.stringify(['Close Markup', 'Highlight', 'Underline', 'Strikethrough', 'Text', 'Draw', 'Shapes', 'Comment', 'Redact', 'Undo', 'Redo']),
     JSON.stringify(labels));
   const more = findButton(reader.querySelector('.reader-bar')!, 'More')!;
   more.click();
@@ -1250,7 +1253,7 @@ async function fillSignTest(check: Check, app: App): Promise<void> {
 
   app.reader.setMode('fillSign');
   const labels = [...dock.querySelectorAll('.tool')].map((b) => b.textContent?.trim() || b.getAttribute('aria-label'));
-  check('the Fill & Sign bar has Signature, Initials, Text, Date, Check and Cross', JSON.stringify(labels) === JSON.stringify(['Close Fill & Sign', 'Signature', 'Initials', 'Text', 'Date', 'Check', 'Cross', 'Undo']),
+  check('the Fill & Sign bar has Signature, Initials, Text, Date, Check and Cross', JSON.stringify(labels) === JSON.stringify(['Close Fill & Sign', 'Signature', 'Initials', 'Text', 'Date', 'Check', 'Cross', 'Undo', 'Redo']),
     JSON.stringify(labels));
 
   // Drags what is being placed so its middle is at (x, y) of page 1, places it, and returns where it landed.
@@ -1877,4 +1880,239 @@ async function screenshots(app: App): Promise<void> {
   await wait(400);
   await shot('08-library-dark');
   await api.setAppearance('system');
+}
+
+/**
+ * Save safety and the small features of 2026-12-12: the conflict dialog after the file changed on disk (Cancel,
+ * Replace, Save a Copy, Reload), Redo, Recovery, Contents, Document Info, pinned files and Crop.
+ */
+async function saveSafetyTest(check: Check, app: App): Promise<void> {
+  const reader = document.querySelector('.reader') as HTMLElement;
+  const bar = reader.querySelector('.reader-bar') as HTMLElement;
+  const dock = reader.querySelector('.dock') as HTMLElement;
+  const red = await solid('#ff0000');
+  const blue = await solid('#0000ff');
+  const stampAt = (png: Uint8Array, x: number) => app.reader.change((b) => pdf.stamp(b, 0, png, { x, y: 0.1, width: 0.2, height: 0.1 }));
+  const dialogTitle = () => lastDialog().querySelector('h2')?.textContent ?? '';
+  const answer = async (heading: RegExp | string, label: string) => {
+    await until(() => (typeof heading === 'string' ? dialogTitle() === heading : heading.test(dialogTitle())), `the question “${heading}”`);
+    clickButton(lastDialog(), label);
+  };
+  const menu = async (label: string) => {
+    clickButton(bar, 'More');
+    await until(() => !!document.querySelector('.menu'), 'the More menu');
+    clickButton(document.querySelector('.menu')!, label);
+  };
+  const leave = async () => {
+    const closing = app.reader.close();
+    if (app.reader.dirty) await answer(/Save the changes to/, 'Don’t Save');
+    await closing;
+  };
+
+  // The conflict dialog: another app changes the file after it was opened.
+  const file = await api.devCreate('Conflict test', await blank(300, 500, 1));
+  await app.reader.open(file);
+  await stampAt(red, 0.1);
+  const elsewhere = await blank(400, 400, 2);
+  await api.devWriteOver(file, elsewhere);
+  let saving = app.reader.save();
+  await until(() => /was changed outside PDFoundry/.test(dialogTitle()), 'the conflict dialog');
+  const buttons = [...lastDialog().querySelectorAll('.dialog-actions button')].map((b) => b.textContent);
+  const text = lastDialog().querySelector('p')?.textContent ?? '';
+  const titled = dialogTitle();
+  clickButton(lastDialog(), 'Cancel');
+  const cancelled = await saving;
+  check('Save after the file changed on disk asks first and writes nothing; Cancel keeps the edits',
+    titled === '“Conflict test” was changed outside PDFoundry' && text === 'Another app or device changed this file after you opened it. Your edits haven’t been saved to it.'
+    && JSON.stringify(buttons) === JSON.stringify(['Cancel', 'Replace', 'Reload', 'Save a Copy…']) && !cancelled && app.reader.dirty && sameBytes(await api.devRead(file), elsewhere),
+    JSON.stringify({ titled, text, buttons }));
+
+  // Replace: asks again, then writes over the other version.
+  saving = app.reader.save();
+  await answer(/was changed outside/, 'Replace');
+  await answer('Replace the other version with yours?', 'Replace');
+  const replaced = await saving;
+  check('Replace writes the edits over the other version', replaced && !app.reader.dirty && sameBytes(await api.devRead(file), app.reader.data));
+
+  // A file rewritten with the same contents (a new date only) is no conflict.
+  await stampAt(blue, 0.5);
+  await api.devWriteOver(file, await api.devRead(file));
+  const quiet = await app.reader.save();
+  check('a file touched but not changed saves without asking', quiet && !app.reader.dirty && sameBytes(await api.devRead(file), app.reader.data));
+
+  // Save a Copy: the edits go to a new file, the original is not touched, and the reader goes on in the copy.
+  await stampAt(red, 0.7);
+  await api.devWriteOver(file, elsewhere);
+  const copy = file.replace('Conflict test.pdf', 'Conflict copy.pdf');
+  await api.devAnswer({ save: copy });
+  saving = app.reader.save();
+  await answer(/was changed outside/, 'Save a Copy…');
+  const copied = await saving;
+  check('Save a Copy writes the edits to a new file and continues there; the changed file stays as it is',
+    copied && app.reader.file === copy && !app.reader.dirty && sameBytes(await api.devRead(copy), app.reader.data) && sameBytes(await api.devRead(file), elsewhere),
+    JSON.stringify({ copied, file: app.reader.file }));
+
+  // Reload: asks, drops the edits and opens the file as it is now.
+  await stampAt(blue, 0.1);
+  await api.devWriteOver(copy, elsewhere);
+  saving = app.reader.save();
+  await answer(/was changed outside/, 'Reload');
+  await answer('Discard your edits and open the changed file?', 'Reload');
+  await saving;
+  await until(() => reader.querySelectorAll('.page').length === 2, 'the reloaded file');
+  check('Reload drops the edits and opens the changed file', !app.reader.dirty && sameBytes(app.reader.data, elsewhere) && !app.reader.canUndo && !app.reader.canRedo);
+
+  // Redo: after Undo, Redo puts the change back; a new change clears it.
+  await stampAt(red, 0.1);
+  const afterRed = app.reader.data;
+  await stampAt(blue, 0.5);
+  const afterBlue = app.reader.data;
+  const labels = [...dock.querySelectorAll('.tool')].map((b) => b.textContent?.trim() || b.getAttribute('aria-label'));
+  const redoOff = findButton(dock, 'Redo')?.disabled === true;
+  clickButton(dock, 'Undo');
+  await until(() => app.reader.canRedo && !reader.classList.contains('busy'), 'the undo');
+  const undone = sameBytes(app.reader.data, afterRed);
+  clickButton(dock, 'Redo');
+  await until(() => !app.reader.canRedo, 'the redo');
+  check('Redo, next to Undo, puts back what Undo took away', labels.join() === 'Markup,Fill & Sign,Pages,Undo,Redo' && redoOff && undone && sameBytes(app.reader.data, afterBlue),
+    JSON.stringify(labels));
+  clickButton(dock, 'Undo');
+  await until(() => app.reader.canRedo, 'the undo');
+  await stampAt(red, 0.7);
+  check('a new change clears Redo', !app.reader.canRedo && findButton(dock, 'Redo')?.disabled === true);
+
+  // Recovery: a couple of seconds after an edit the unsaved bytes are kept; Don't Save removes them.
+  await wait(2600);
+  const kept = (await api.recoveries()).find((r) => r.path === copy);
+  const keptBytes = kept ? (await api.recover(kept.id)).bytes : null;
+  check('unsaved changes are kept in Recovery a moment after an edit', !!keptBytes && sameBytes(keptBytes, app.reader.data), JSON.stringify(kept));
+  await leave();
+  check('Don’t Save removes them from Recovery', !(await api.recoveries()).length);
+
+  // After a crash: the question on start, and Recover opens the file with the changes, unsaved.
+  const unsaved = await pdf.stamp(elsewhere, 1, blue, { x: 0.4, y: 0.4, width: 0.2, height: 0.2 });
+  await api.devRecovery(copy, unsaved);
+  const offering = app.reader.offerRecoveries();
+  await until(() => /PDFoundry closed before/.test(dialogTitle()), 'the recovery question');
+  const asked = dialogTitle();
+  clickButton(lastDialog(), 'Recover');
+  await offering;
+  check('after a crash PDFoundry asks, and Recover opens the file with the unsaved changes; the file is not touched',
+    asked === 'PDFoundry closed before “Conflict copy” was saved.' && app.reader.file === copy && app.reader.dirty && sameBytes(app.reader.data, unsaved) && sameBytes(await api.devRead(copy), elsewhere),
+    JSON.stringify({ asked, file: app.reader.file }));
+  await leave();
+
+  // A document opened with a password is never kept in Recovery (its unsaved bytes are decrypted).
+  const secret = await api.devCreate('Recovery secret', await pdf.protect(await blank(300, 500, 1), 'pw'));
+  const opening = app.reader.open(secret);
+  await until(() => /This PDF is protected/.test(dialogTitle()), 'the password question');
+  typeInto(lastDialog().querySelector('input')!, 'pw');
+  clickButton(lastDialog(), 'Unlock');
+  await opening;
+  await stampAt(red, 0.1);
+  await wait(2600);
+  check('a document opened with a password is never kept in Recovery', app.reader.dirty && !(await api.recoveries()).length);
+  await leave();
+
+  // Contents: shown only when the document has an outline; an entry goes to its page.
+  const outlined = await api.devCreate('Outline test', await addOutline(await blank(300, 400, 3), [
+    { title: 'Start', page: 0 }, { title: 'Terms', page: 1, items: [{ title: 'Payment', page: 2 }] },
+  ]));
+  const contents = () => findButton(bar, 'Contents')!;
+  await app.reader.open(file);
+  await wait(300);
+  const noOutlineHidden = contents().hidden;
+  await app.reader.open(outlined);
+  await until(() => !contents().hidden, 'the Contents button');
+  contents().click();
+  await until(() => !!document.querySelector('.dialog.contents'), 'Contents');
+  const entries = [...document.querySelectorAll('.dialog.contents .contents-entry')].map((b) => b.querySelector('span')?.textContent);
+  const nested = !!document.querySelector('.dialog.contents .contents-list .contents-list .contents-entry');
+  clickButton(document.querySelector('.dialog.contents')!, 'Payment, page 3');
+  await until(() => app.reader.currentPage() === 2, 'page 3');
+  check('Contents lists the outline, nested, and an entry goes to its page; hidden without an outline',
+    noOutlineHidden && JSON.stringify(entries) === '["Start","Terms","Payment"]' && nested && !document.querySelector('.dialog.contents'), JSON.stringify(entries));
+
+  // Document Info: Title changed, Author cleared, a custom key kept; one Undo step.
+  const made = await PDFDocument.load(await blank(612, 792, 1));
+  made.setTitle('Old title');
+  made.setAuthor('Someone');
+  made.setProducer('Producer X');
+  const infoFile = await api.devCreate('Info test', await made.save({ updateFieldAppearances: false }));
+  await app.reader.open(infoFile);
+  await menu('Document Info…');
+  await until(() => !!document.querySelector('.dialog.document-info'), 'Document Info');
+  const sheet = document.querySelector('.dialog.document-info') as HTMLElement;
+  const shown = sheet.textContent ?? '';
+  typeInto(sheet.querySelector('input[aria-label="Title"]')!, 'New title');
+  typeInto(sheet.querySelector('input[aria-label="Author"]')!, '');
+  clickButton(sheet, 'Done');
+  await until(() => app.reader.dirty, 'the change');
+  const info = await documentInfo(app.reader.data);
+  check('Document Info shows the file and page details and changes Title and Author as one edit',
+    /8\.5 × 11 in/.test(shown) && /Producer X/.test(shown) && /Info test\.pdf/.test(shown) && info.title === 'New title' && info.author === '' && info.producer === 'Producer X',
+    JSON.stringify({ info, shown: shown.slice(0, 300) }));
+  clickButton(dock, 'Undo');
+  await until(() => !app.reader.dirty, 'the undo');
+  check('Undo takes the Document Info change back', (await documentInfo(app.reader.data)).title === 'Old title');
+  await leave();
+
+  // Pinned files: Pin from a file's context menu puts it first under "Pinned"; it is kept; Unpin takes it off.
+  app.show('documents');
+  await app.library.refresh();
+  const cardOf = (name: string) => document.querySelector(`.card[aria-label^="${name}"]`) as HTMLElement | null;
+  cardOf('Info test')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  await until(() => !!document.querySelector('.menu'), 'the card menu');
+  clickButton(document.querySelector('.menu')!, 'Pin');
+  await until(() => !!document.querySelector('.library .grid-heading'), 'the Pinned heading');
+  const firstCard = document.querySelector('.library .grid .card')?.getAttribute('aria-label') ?? '';
+  const heading = document.querySelector('.library .grid-heading')?.textContent;
+  const stored = (await api.recent()).find((f) => f.path === infoFile)?.pin;
+  check('Pin puts a file first under “Pinned”, and the pin is stored', heading === 'Pinned' && firstCard === 'Info test, pinned' && stored === 0, JSON.stringify({ heading, firstCard, stored }));
+  cardOf('Info test')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  await until(() => !!document.querySelector('.menu'), 'the card menu');
+  clickButton(document.querySelector('.menu')!, 'Unpin');
+  await until(() => !document.querySelector('.library .grid-heading'), 'the heading to go');
+  check('Unpin puts it back in the list', (await api.recent()).every((f) => f.pin === -1));
+
+  // Crop in the organizer: page 2 is turned 90°. Drag the rectangle's lower-right corner, This page, Crop.
+  const turned = await pdf.rotatePages(await blank(400, 600, 2), [1], 90);
+  const cropFile = await api.devCreate('Crop test', turned);
+  await app.reader.open(cropFile);
+  clickButton(dock, 'Pages');
+  await until(() => document.querySelectorAll('.organizer-page').length === 2, 'the organizer');
+  const organizerEl = document.querySelector('.dialog.organizer') as HTMLElement;
+  (document.querySelectorAll('.organizer-page')[1] as HTMLElement).click();
+  clickButton(organizerEl, 'Crop');
+  await until(() => !!document.querySelector('.dialog.crop'), 'the crop sheet');
+  const cropSheetEl = document.querySelector('.dialog.crop') as HTMLElement;
+  const note = cropSheetEl.querySelector('.hint')?.textContent;
+  const corner = cropSheetEl.querySelector('.corner.se') as HTMLElement;
+  const area = cropSheetEl.querySelector('.crop-preview')!.getBoundingClientRect();
+  const from = corner.getBoundingClientRect();
+  // From (0.95, 0.95) of the page as shown to (0.5, 0.95): the rectangle keeps x 0.05–0.5, y 0.05–0.95.
+  pointer(corner, 'pointerdown', from.left + from.width / 2, from.top + from.height / 2);
+  pointer(corner, 'pointermove', area.left + area.width * 0.5, from.top + from.height / 2);
+  pointer(corner, 'pointerup', area.left + area.width * 0.5, from.top + from.height / 2);
+  clickButton(cropSheetEl, 'Crop');
+  await until(() => !document.querySelector('.dialog.crop') && !reader.classList.contains('busy') && app.reader.dirty, 'the crop');
+  await wait(200);
+  const expected = (await PDFDocument.load(await pdf.cropPages(turned, [1], { x: 0.05, y: 0.05, width: 0.45, height: 0.9 }))).getPage(1).getCropBox();
+  const cropped = await PDFDocument.load(app.reader.data);
+  const box = cropped.getPage(1).getCropBox();
+  const near = (a: number, b: number) => Math.abs(a - b) < 3;
+  check('Crop sets the CropBox of a turned page from the rectangle, with the note, and leaves the other page alone',
+    note === 'Cropping hides the edges; the content is still in the file. Use Redact to remove content.'
+    && near(box.x, expected.x) && near(box.y, expected.y) && near(box.width, expected.width) && near(box.height, expected.height)
+    && JSON.stringify(cropped.getPage(0).getCropBox()) === JSON.stringify(cropped.getPage(0).getMediaBox()),
+    JSON.stringify({ note, box, expected }));
+  clickButton(organizerEl, 'Crop'); // page 2 is still selected
+  await until(() => !!document.querySelector('.dialog.crop'), 'the crop sheet');
+  clickButton(document.querySelector('.dialog.crop')!, 'Reset Crop');
+  await until(() => !document.querySelector('.dialog.crop') && !reader.classList.contains('busy'), 'the reset');
+  await wait(200);
+  const reset = (await PDFDocument.load(app.reader.data)).getPage(1);
+  check('Reset Crop shows the whole page again', JSON.stringify(reset.getCropBox()) === JSON.stringify(reset.getMediaBox()));
+  clickButton(organizerEl, 'Done');
+  await leave();
 }
