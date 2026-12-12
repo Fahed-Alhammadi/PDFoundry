@@ -73,6 +73,9 @@ open class OutsideFiles(private val context: Context) {
         }
     }
 
+    /** SHA-256 of the file's bytes as they are now; null when it can't be read. */
+    open fun hash(uri: Uri): String? = runCatching { resolver.openInputStream(uri)?.use { sha256(it) } }.getOrNull()
+
     /** Replaces the file's contents with [source]. */
     open fun write(source: File, uri: Uri) {
         try {

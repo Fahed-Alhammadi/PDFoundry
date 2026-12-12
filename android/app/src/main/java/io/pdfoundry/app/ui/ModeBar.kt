@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Abc
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -91,14 +92,16 @@ val ShapeColors = listOf(HighlightColor("Graphite", io.pdfoundry.app.data.MarkIn
 val MarkRed: Int = android.graphics.Color.rgb(255, 59, 48)
 
 /**
- * The reader's bottom bar. Reading: Markup, Fill & Sign, Pages and Undo. In a mode: close (×), that
- * mode's tools, and Undo, always at the right end. Fill & Sign: Signature, Initials, Text, Date, ✓, ✗;
+ * The reader's bottom bar. Reading: Markup, Fill & Sign, Pages, Undo and Redo. In a mode: close (×), that
+ * mode's tools, and Undo and Redo, always at the right end. Fill & Sign: Signature, Initials, Text, Date, ✓, ✗;
  * where the bar is too narrow for all of them (most phones, or large text), ✓ and ✗ share one "Mark" menu.
  */
 @Composable
 fun ModeBar(
     mode: ToolMode,
     canUndo: Boolean,
+    canRedo: Boolean = false,
+    onRedo: () -> Unit = {},
     onMode: (ToolMode) -> Unit,
     onPages: () -> Unit,
     onUndo: () -> Unit,
@@ -167,6 +170,7 @@ fun ModeBar(
                 }
             }
             ToolButton(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, iconOnlyWhenLarge = mode != ToolMode.None, onClick = onUndo)
+            ToolButton(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, iconOnlyWhenLarge = mode != ToolMode.None, onClick = onRedo)
         }
       }
     }

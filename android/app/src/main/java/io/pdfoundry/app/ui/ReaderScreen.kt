@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.AlertDialog
@@ -103,6 +104,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.pdfoundry.app.app
 import io.pdfoundry.app.data.DocumentStore
+import io.pdfoundry.app.data.Held
+import io.pdfoundry.app.data.SaveHeldException
 import io.pdfoundry.app.data.FieldKind
 import io.pdfoundry.app.data.FormField
 import io.pdfoundry.app.data.InkStroke
@@ -190,6 +193,16 @@ class ReaderState(
         private set
     var canUndo by mutableStateOf(false)
         private set
+    var canRedo by mutableStateOf(false)
+        private set
+    /**
+     * Set when changes could not be written to the file opened in place (changed elsewhere, or out of
+     * reach): they are kept in the working copy, autosave is paused, and the user is asked what to do.
+     */
+    var held by mutableStateOf<Held?>(null)
+        private set
+    /** True while the question about [held] changes should be on screen. */
+    var askHeld by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
 
     /**
@@ -246,6 +259,8 @@ class ReaderState(
 
     private val undoFolder = File(context.cacheDir, "undo/${file.path.hashCode()}").apply { deleteRecursively(); mkdirs() }
     private val undoStack = ArrayDeque<File>()
+    /** Filled by Undo, emptied by any new change. */
+    private val redoStack = ArrayDeque<File>()
     /** The file exactly as it was when opened, kept until it is closed, for Revert to Original. */
     private val original = File(undoFolder, "original")
 
@@ -254,8 +269,21 @@ class ReaderState(
 
     fun open() {
         scope.launch {
-            // A file opened where it lives may have been changed by another app: show it as it is now.
-            if (!store.sync(file)) {
+            // Changes kept in the app from an earlier time: save them now if the real file is as it was, or ask.
+            if (store.isHeld(file)) {
+                when (val reason = store.check(file)) {
+                    null -> try {
+                        store.push(file)
+                    } catch (e: SaveHeldException) {
+                        holdBack(e.reason)
+                    } catch (e: Exception) {
+                        message = e.message
+                        holdBack(Held.Unreachable)
+                    }
+                    else -> holdBack(reason)
+                }
+            } else if (!store.sync(file)) {
+                // A file opened where it lives may have been changed by another app: show it as it is now.
                 readOnly = true
                 notice = "This file can't be reached right now. It may have been moved or deleted. It is shown as last seen."
             }
@@ -341,20 +369,126 @@ class ReaderState(
     private suspend fun save() {
         val password = password
         if (password == null) {
-            store.push(file)
+            push()
             return
         }
         val before = File(undoFolder, "before-save")
         file.copyTo(before, overwrite = true)
         try {
             PdfEngine.protect(unlockedCopy, password, file)
-            store.push(file)
+            push()
         } catch (e: Exception) {
             file.replaceWith(before)
             throw e
         } finally {
             before.delete()
         }
+    }
+
+    /**
+     * Writes [file] back to where it lives, unless changes are being held. A real file changed elsewhere
+     * (or out of reach) is not written: the change stays in [file] and the user is asked.
+     */
+    private suspend fun push() {
+        if (held != null) return
+        try {
+            store.push(file)
+        } catch (e: SaveHeldException) {
+            holdBack(e.reason)
+        }
+    }
+
+    private suspend fun holdBack(reason: Held) {
+        store.hold(file)
+        held = reason
+        askHeld = true
+    }
+
+    /** Replace: writes the document over the version made elsewhere, and saving resumes. */
+    fun replaceHeld() {
+        askHeld = false
+        queue {
+            try {
+                store.push(file, replace = true)
+                held = null
+            } catch (e: Exception) {
+                message = e.message ?: "The change could not be saved."
+            }
+        }
+    }
+
+    /** Reload: drops the kept changes and shows the real file as it is now. Undo and Redo start empty. */
+    fun reloadHeld() {
+        askHeld = false
+        forgetRedactions()
+        queue {
+            if (!store.reload(file)) {
+                message = DocumentStore.heldMessage(file.nameWithoutExtension, Held.Unreachable)
+                return@queue
+            }
+            held = null
+            withContext(Dispatchers.IO) {
+                clear(undoStack)
+                clear(redoStack)
+                runCatching { file.copyTo(original, overwrite = true) }
+                val password = password
+                if (password != null && PdfEngine.unlock(file, password, unlockedCopy) != UnlockResult.Full) {
+                    // The other version has another password (or none): it is opened afresh.
+                    this@ReaderState.password = null
+                    showsUnlocked = false
+                    unlockedCopy.delete()
+                }
+            }
+            canUndo = false
+            canRedo = false
+            settle()
+        }
+    }
+
+    /**
+     * Save a Copy: the document with its kept changes becomes a new file in the library ([onSaved] gets
+     * it, to continue there); the real file is not touched, and its list entry shows it as it is again.
+     */
+    fun saveHeldCopy(onSaved: (File) -> Unit) {
+        askHeld = false
+        queue {
+            try {
+                val copy = store.saveCopy(file)
+                store.letGo(file)
+                held = null
+                withContext(Dispatchers.Main) { onSaved(copy) }
+            } catch (e: Exception) {
+                message = "The copy could not be saved."
+            }
+        }
+    }
+
+    /** From the notice: saves now if the real file is back as it was, otherwise asks again. */
+    fun recheckHeld() {
+        val reason = held ?: return
+        queue {
+            when (val now = store.check(file)) {
+                null -> try {
+                    store.push(file)
+                    held = null
+                    message = "Saved."
+                } catch (e: SaveHeldException) {
+                    holdBack(e.reason)
+                } catch (e: Exception) {
+                    message = e.message ?: "The change could not be saved."
+                    askHeld = true
+                }
+                else -> {
+                    if (now != reason) held = now
+                    askHeld = true
+                }
+            }
+        }
+    }
+
+    private fun clear(stack: ArrayDeque<File>) {
+        stack.forEach { it.delete() }
+        stack.clear()
     }
 
     /**
@@ -381,8 +515,10 @@ class ReaderState(
                     }
                     undoStack.addLast(snapshot)
                     while (undoStack.size > 10) undoStack.removeFirst().delete()
+                    clear(redoStack)
                 }
                 canUndo = true
+                canRedo = false
                 settle()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -416,30 +552,44 @@ class ReaderState(
         undoQueued()
     }
 
-    private fun undoQueued() = queue {
-        val snapshot = undoStack.removeLastOrNull() ?: return@queue
+    private fun undoQueued() = queue { step(from = undoStack, to = redoStack) }
+
+    /** Puts back the last change Undo took away; saved like any change. */
+    fun redo() {
+        forgetRedactions()
+        queue { step(from = redoStack, to = undoStack) }
+    }
+
+    /**
+     * One Undo or Redo: the document goes back to the newest copy in [from], and the document as it was
+     * goes onto [to] (at most 10 kept), so the step can be reversed.
+     */
+    private suspend fun step(from: ArrayDeque<File>, to: ArrayDeque<File>) {
+        val snapshot = from.removeLastOrNull() ?: return
         try {
             withContext(Dispatchers.IO) {
                 val target = content
-                val current = File(undoFolder, "current")
+                val current = File(undoFolder, "${System.nanoTime()}.pdf")
                 target.copyTo(current, overwrite = true)
                 try {
                     target.replaceWith(snapshot)
                     save()
                 } catch (e: Exception) {
-                    // Nothing was saved: the document stays as it was, and the step can be undone later.
+                    // Nothing was saved: the document stays as it was, and the step can be tried again later.
                     target.replaceWith(current)
-                    throw e
-                } finally {
                     current.delete()
+                    throw e
                 }
                 snapshot.delete()
+                to.addLast(current)
+                while (to.size > 10) to.removeFirst().delete()
             }
         } catch (e: Exception) {
-            undoStack.addLast(snapshot)
+            from.addLast(snapshot)
             message = e.message ?: "The change could not be saved."
         }
         canUndo = undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
         settle()
     }
 
@@ -460,7 +610,7 @@ class ReaderState(
                     file.copyTo(before, overwrite = true)
                     try {
                         PdfEngine.protect(unlockedCopy, newPassword, file)
-                        store.push(file)
+                        push()
                     } catch (e: Exception) {
                         file.replaceWith(before)
                         unlockedCopy.delete()
@@ -489,7 +639,7 @@ class ReaderState(
                     file.copyTo(before, overwrite = true)
                     try {
                         file.replaceWith(unlockedCopy)
-                        store.push(file)
+                        push()
                     } catch (e: Exception) {
                         file.replaceWith(before)
                         throw e
@@ -765,7 +915,7 @@ class ReaderState(
                             }
                         }
                         if (restored == opened) file.replaceWith(original) else PdfEngine.protect(unlockedCopy, restored!!, file)
-                        store.push(file)
+                        push()
                     } catch (e: Exception) {
                         file.replaceWith(before)
                         target.replaceWith(snapshot)
@@ -776,7 +926,9 @@ class ReaderState(
                     }
                     undoStack.addLast(snapshot)
                     while (undoStack.size > 10) undoStack.removeFirst().delete()
+                    clear(redoStack)
                 }
+                canRedo = false
                 password = restored
                 showsUnlocked = restored != null
                 if (restored == null) withContext(Dispatchers.IO) { unlockedCopy.delete() }
@@ -833,7 +985,7 @@ class ReaderState(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStart.None) {
+fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStart.None, onOpenFile: (File) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember(file) { ReaderState(context.applicationContext, file, scope) }
@@ -870,7 +1022,15 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     var confirmRevert by remember { mutableStateOf(false) }
     var askPassword by remember { mutableStateOf(false) }
     var confirmRemovePassword by remember { mutableStateOf(false) }
+    // Back was pressed while changes are held: the question is asked, and a choice that settles it leaves.
+    var leaving by remember { mutableStateOf(false) }
     val store = context.app.store
+    val leave = {
+        if (state.held != null) {
+            leaving = true
+            state.askHeld = true
+        } else onBack()
+    }
     val location = store.location(file)
 
     DisposableEffect(state) {
@@ -916,6 +1076,8 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
         PagesScreen(state = state, onDone = { showPages = false })
         return
     }
+    // Leaving with changes that are not saved to the file asks what to do with them first.
+    BackHandler(enabled = state.held != null) { leave() }
     // Back closes a mode before it closes the document.
     BackHandler(enabled = state.toolMode != ToolMode.None) { state.toolMode = ToolMode.None }
     // And a selection before that.
@@ -931,7 +1093,7 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                         if (location != null) Text(location, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     if (state.source != null) {
                         IconButton(onClick = { showSearch = true }) { Icon(Icons.Filled.Search, "Search in document") }
@@ -983,6 +1145,8 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                     ModeBar(
                         mode = state.toolMode,
                         canUndo = state.canUndo && !state.busy,
+                        canRedo = state.canRedo && !state.busy,
+                        onRedo = { state.redo() },
                         onMode = { state.toolMode = it },
                         onPages = { showPages = true },
                         onUndo = { state.undo() },
@@ -1001,7 +1165,9 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
             }
         }
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Column(Modifier.padding(padding).fillMaxSize()) {
+        state.held?.let { reason -> HeldNotice(reason, enabled = !state.busy) { state.recheckHeld() } }
+        Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             val source = state.source
             when {
                 state.locked -> LockedView(busy = state.busy) { password, onWrong -> state.unlock(password, onWrong) }
@@ -1021,6 +1187,30 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                 }
             }
         }
+        }
+    }
+
+    val heldReason = state.held
+    if (state.askHeld && heldReason != null) {
+        HeldDialog(
+            name = file.nameWithoutExtension,
+            reason = heldReason,
+            onSaveCopy = {
+                state.saveHeldCopy { copy -> if (leaving) onBack() else onOpenFile(copy) }
+            },
+            onReload = {
+                state.reloadHeld()
+                if (leaving) onBack()
+            },
+            onReplace = {
+                state.replaceHeld()
+                if (leaving) onBack()
+            },
+            onCancel = {
+                leaving = false
+                state.askHeld = false
+            }
+        )
     }
 
     if (confirmRevert) {
@@ -1320,5 +1510,67 @@ internal fun File.replaceWith(source: File) {
         if (!temp.renameTo(this)) temp.copyTo(this, overwrite = true)
     } finally {
         temp.delete()
+    }
+}
+
+/** The reader's persistent note while changes are held, with a button that brings the question back. */
+@Composable
+private fun HeldNotice(reason: Held, enabled: Boolean, onResolve: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Warning, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                if (reason == Held.Changed) "Not saved: file changed elsewhere" else "Not saved: file can't be reached",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp)
+            )
+            TextButton(onClick = onResolve, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Resolve") }
+        }
+    }
+}
+
+/**
+ * Asked when changes could not be written to the file opened in place. Save a Copy is the safe choice and
+ * comes first; Reload and Replace each ask once more, since each loses one version.
+ */
+@Composable
+private fun HeldDialog(name: String, reason: Held, onSaveCopy: () -> Unit, onReload: () -> Unit, onReplace: () -> Unit, onCancel: () -> Unit) {
+    var confirm by remember { mutableStateOf<String?>(null) }
+    when (confirm) {
+        "reload" -> AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Discard your edits and open the changed file?") },
+            confirmButton = { TextButton(onClick = { confirm = null; onReload() }) { Text("Reload", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } }
+        )
+        "replace" -> AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Replace the other version with yours?") },
+            text = { Text("The changes made elsewhere will be lost.") },
+            confirmButton = { TextButton(onClick = { confirm = null; onReplace() }) { Text("Replace", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } }
+        )
+        else -> AlertDialog(
+            onDismissRequest = onCancel,
+            title = { Text(DocumentStore.heldMessage(name, reason)) },
+            text = {
+                Text(
+                    if (reason == Held.Changed) "Another app or device changed this file after you opened it. Your edits haven't been saved to it."
+                    else "Your edits haven't been saved to it. Save a copy in PDFoundry to keep them."
+                )
+            },
+            // Four choices don't fit in a row on a phone: one under another, the safe one first.
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = onSaveCopy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save a Copy") }
+                    if (reason == Held.Changed) {
+                        TextButton(onClick = { confirm = "reload" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reload") }
+                        TextButton(onClick = { confirm = "replace" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Replace", color = MaterialTheme.colorScheme.error) }
+                    }
+                    TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                }
+            }
+        )
     }
 }
