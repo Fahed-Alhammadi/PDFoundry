@@ -2,7 +2,7 @@
 // touch only files the user opened.
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -344,6 +344,89 @@ test('pinned files come first in the order pinned, survive a restart, and drop o
     assert.equal(again.recent().find((f) => f.name === 'C.pdf')!.pin, -1, 'removing a file from the list drops its pin');
     assert.throws(() => again.pin(join(t.desk, 'Never opened.pdf')), /not open/);
     assert.ok(existsSync(b) && existsSync(c), 'pinning never touches files');
+  } finally {
+    t.done();
+  }
+});
+
+// Review fixes: a recovery record is never lost before the user answers, and recovered edits never overwrite a file
+// changed since the crash.
+
+test('a recovery record survives opening its file, and editing it again does not overwrite it before the user answers', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.setCurrent(report);
+    t.store.open(report);
+    t.store.writeRecovery(report, bytes(PDF('edits before the crash')));
+    const after = new Store(join(t.root, 'data')); // the next run
+    after.open(report); // opened (double-click) before the question is answered
+    after.setCurrent(report);
+    after.dropRecovery(report); // e.g. the reader reports the freshly opened, unedited document
+    after.writeRecovery(report, bytes(PDF('new edits')));
+    const [record] = after.recoveries();
+    assert.ok(record, 'the record is still there');
+    assert.equal(new TextDecoder().decode(after.takeRecovery(record.id).bytes), PDF('edits before the crash'));
+    after.discardRecovery(record.id);
+    assert.deepEqual(after.recoveries(), []);
+  } finally {
+    t.done();
+  }
+});
+
+test('records written in this run go when that document is saved or dropped', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.setCurrent(report);
+    t.store.open(report);
+    t.store.writeRecovery(report, bytes(PDF('edits')));
+    t.store.save(report, bytes(PDF('saved')));
+    assert.deepEqual(t.store.recoveries(), [], 'Save removes it');
+    t.store.writeRecovery(report, bytes(PDF('more edits')));
+    t.store.dropRecovery(report); // Don't Save
+    assert.deepEqual(t.store.recoveries(), []);
+  } finally {
+    t.done();
+  }
+});
+
+test('recovered edits keep the baseline from before the crash: a file changed since then is a conflict', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.setCurrent(report);
+    t.store.open(report);
+    t.store.writeRecovery(report, bytes(PDF('edits')));
+    writeFileSync(report, PDF('changed by another app after the crash'));
+    const after = new Store(join(t.root, 'data'));
+    const [record] = after.recoveries();
+    after.takeRecovery(record.id); // Recover
+    after.open(report); // the reader reads the file to show the edits over it
+    assert.deepEqual(after.save(report, bytes(PDF('edits'))), { conflict: 'changed' });
+    // Opening it again later (not as a recovery) takes the file as it is now.
+    after.open(report);
+    assert.deepEqual(after.save(report, bytes(PDF('edits'))), { saved: true });
+  } finally {
+    t.done();
+  }
+});
+
+test('saving over a link to a PDF writes the file it points to and keeps the link', { skip: process.platform === 'win32' }, () => {
+  const t = setup();
+  try {
+    const real = t.file('Real.pdf', 'original');
+    const link = join(t.desk, 'Link.pdf');
+    symlinkSync(real, link);
+    t.store.remember(link);
+    t.store.open(link);
+    assert.deepEqual(t.store.save(link, bytes(PDF('saved'))), { saved: true });
+    assert.ok(lstatSync(link).isSymbolicLink(), 'the link is still a link');
+    assert.equal(readFileSync(real, 'utf8'), PDF('saved'));
+    assert.deepEqual(t.store.save(link, bytes(PDF('again'))), { saved: true }, 'and the next save is no conflict');
   } finally {
     t.done();
   }

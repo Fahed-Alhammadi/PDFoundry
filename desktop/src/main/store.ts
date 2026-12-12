@@ -2,7 +2,7 @@
 // Documents themselves stay wherever the user keeps them: a PDF is opened in place and saved back to the same file.
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync,
+  closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import path from 'node:path';
 
@@ -71,6 +71,17 @@ function sameFile(a: string, b: string): boolean {
   }
 }
 
+/** A file's bytes and its stamp, both from the same open file (so they belong to the same version). */
+function readStamped(file: string): { bytes: Uint8Array; stamp: { modified: number; size: number } } {
+  const fd = openSync(file, 'r');
+  try {
+    const stat = fstatSync(fd);
+    return { bytes: readFileSync(fd), stamp: { modified: stat.mtimeMs, size: stat.size } };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Flushes a folder's entries (the rename) to the disk. Windows can't open folders for this: errors are ignored. */
 function syncFolder(folder: string): void {
   let fd: number | null = null;
@@ -101,6 +112,13 @@ export class Store {
   private readonly recoveryFolder: string;
   /** Per file the window has open for editing: what it was when read or last written (spec: check before every write). */
   private readonly baselines = new Map<string, Baseline>();
+  /** Recover: the baseline kept with the record (the file before the crash), used by the next `open` of that file. */
+  private readonly recoveredBaselines = new Map<string, Baseline>();
+  /**
+   * Recovery records this run wrote or recovered. Only these are replaced or removed by the document's own saves and
+   * edits; a record left by an earlier run stays until the user answers (Recover or Discard).
+   */
+  private readonly ownRecoveries = new Set<string>();
 
   constructor(root: string) {
     this.ownFolder = path.join(root, 'Documents');
@@ -251,16 +269,19 @@ export class Store {
     return readFileSync(path.resolve(file));
   }
 
-  /** Reads a file to edit it, and keeps its baseline: Save writes only while the file is still what was read here. */
+  /**
+   * Reads a file to edit it, and keeps its baseline: Save writes only while the file is still what was read here.
+   * Right after Recover the baseline is the one kept with the record (the file as it was before the crash), so a
+   * file changed since then is a conflict at the first Save.
+   */
   open(file: string): Uint8Array {
-    const bytes = this.read(file);
-    this.rememberBaseline(path.resolve(file), bytes);
+    if (!this.knows(file)) throw new Error('That file is not open in PDFoundry.');
+    const resolved = path.resolve(file);
+    const { bytes, stamp } = readStamped(resolved);
+    const recovered = this.recoveredBaselines.get(resolved);
+    this.recoveredBaselines.delete(resolved);
+    this.baselines.set(resolved, recovered ?? { ...stamp, hash: sha256(bytes) });
     return bytes;
-  }
-
-  private rememberBaseline(file: string, bytes: Uint8Array): void {
-    const stat = statSync(file);
-    this.baselines.set(file, { modified: stat.mtimeMs, size: stat.size, hash: sha256(bytes) });
   }
 
   /**
@@ -280,14 +301,14 @@ export class Store {
     }
     if (!base) return 'unchanged';
     if (stat.mtimeMs === base.modified && stat.size === base.size) return 'unchanged';
-    let bytes: Uint8Array;
+    let read: { bytes: Uint8Array; stamp: { modified: number; size: number } };
     try {
-      bytes = readFileSync(resolved);
+      read = readStamped(resolved);
     } catch {
       return 'missing';
     }
-    if (sha256(bytes) !== base.hash) return 'changed';
-    this.baselines.set(resolved, { ...base, modified: stat.mtimeMs, size: stat.size });
+    if (sha256(read.bytes) !== base.hash) return 'changed';
+    this.baselines.set(resolved, { ...base, ...read.stamp });
     return 'unchanged';
   }
 
@@ -302,8 +323,9 @@ export class Store {
     const state = this.check(resolved);
     if (state === 'missing') return { conflict: 'missing' };
     if (state === 'changed' && !replace) return { conflict: 'changed' };
-    this.writeFile(resolved, bytes);
-    this.rememberBaseline(resolved, bytes);
+    const stamp = this.writeFile(resolved, bytes);
+    this.baselines.set(resolved, { ...stamp, hash: sha256(bytes) });
+    this.dropRecovery(resolved); // saved: the kept changes of this run are no longer needed
     return { saved: true };
   }
 
@@ -320,9 +342,9 @@ export class Store {
       throw new Error('Choose another name: that would replace a file it is made from, or the open document.');
     }
     if (!typed && existsSync(target)) throw new Error(`“${path.basename(target)}” already exists. Choose another name.`);
-    this.writeFile(target, bytes);
+    const stamp = this.writeFile(target, bytes);
     const saved = this.remember(target);
-    this.rememberBaseline(saved, bytes); // Save As continues in the new file: it is what was last written
+    this.baselines.set(saved, { ...stamp, hash: sha256(bytes) }); // Save As continues in the new file: it is what was last written
     return saved;
   }
 
@@ -361,8 +383,17 @@ export class Store {
   /**
    * Writes a file durably: a new temporary file beside it (created exclusively, with the target's mode, 0600 for a new
    * file), flushed to the disk, renamed over the target, then the folder flushed (where the system allows it).
+   * A link is followed: the file it points to is replaced and the link stays. Returns the written file's stamp (the
+   * rename keeps it).
    */
-  private writeFile(target: string, bytes: Uint8Array): void {
+  private writeFile(file: string, bytes: Uint8Array): { modified: number; size: number } {
+    let target = file;
+    try {
+      target = realpathSync(file);
+    } catch {
+      // a new file
+    }
+    let stamp = { modified: 0, size: bytes.length };
     const partial = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.part`);
     let mode = 0o600;
     try {
@@ -380,6 +411,8 @@ export class Store {
       }
       for (let at = 0; at < bytes.length;) at += writeSync(fd, bytes, at, bytes.length - at);
       fsyncSync(fd);
+      const written = fstatSync(fd);
+      stamp = { modified: written.mtimeMs, size: written.size };
       closeSync(fd);
       fd = null;
       renameSync(partial, target);
@@ -398,6 +431,7 @@ export class Store {
       throw e;
     }
     syncFolder(path.dirname(target));
+    return stamp;
   }
 
   // Recovery: while the open document has unsaved changes, the window hands its bytes here (a couple of seconds after
@@ -408,19 +442,36 @@ export class Store {
     return sha256(new TextEncoder().encode(path.resolve(file))).slice(0, 32);
   }
 
-  /** Keeps the open document's unsaved bytes. Only the document open in the window. */
-  writeRecovery(file: string, bytes: Uint8Array): void {
+  /**
+   * Keeps the open document's unsaved bytes, with the file's baseline (so Recover can tell whether the file changed
+   * since). Only the document open in the window. A record left by an earlier run and not yet answered is never
+   * replaced. `own` false: the record is left as an earlier run would leave it (the self-test).
+   */
+  writeRecovery(file: string, bytes: Uint8Array, own = true): void {
     if (typeof file !== 'string' || !this.current || path.resolve(file) !== this.current) throw new Error('That file is not open in PDFoundry.');
+    const resolved = path.resolve(file);
+    const id = this.recoveryId(resolved);
+    if (!this.ownRecoveries.has(id) && existsSync(path.join(this.recoveryFolder, `${id}.json`))) return;
     mkdirSync(this.recoveryFolder, { recursive: true });
-    const id = this.recoveryId(file);
     this.writeFile(path.join(this.recoveryFolder, `${id}.pdf`), bytes);
-    this.writeFile(path.join(this.recoveryFolder, `${id}.json`), new TextEncoder().encode(JSON.stringify({ path: path.resolve(file), time: Date.now() })));
+    const record = { path: resolved, time: Date.now(), baseline: this.baselines.get(resolved) ?? null };
+    this.writeFile(path.join(this.recoveryFolder, `${id}.json`), new TextEncoder().encode(JSON.stringify(record)));
+    if (own) this.ownRecoveries.add(id);
   }
 
-  /** Removes the kept bytes of `file`, if any (saved, not saved on purpose, or closed without changes). */
+  /**
+   * Removes the kept bytes of `file` written (or recovered) in this run: it was saved, or its changes were given up.
+   * A record from an earlier run that the user hasn't answered yet is left alone (only Discard removes it).
+   */
   dropRecovery(file: string): void {
     if (typeof file !== 'string' || !file) return;
     const id = this.recoveryId(file);
+    if (!this.ownRecoveries.has(id)) return;
+    this.removeRecord(id);
+  }
+
+  private removeRecord(id: string): void {
+    this.ownRecoveries.delete(id);
     rmSync(path.join(this.recoveryFolder, `${id}.json`), { force: true });
     rmSync(path.join(this.recoveryFolder, `${id}.pdf`), { force: true });
   }
@@ -443,17 +494,31 @@ export class Store {
     return found.sort((a, b) => a.time - b.time);
   }
 
-  /** The kept bytes of a record and the file they belong to. The record stays until it is dropped. */
+  /**
+   * Recover: the kept bytes of a record and the file they belong to. From now on the record belongs to this run (it
+   * goes when the document is saved or its changes are given up), and the next `open` of the file uses the baseline
+   * kept with it.
+   */
   takeRecovery(id: string): { path: string; bytes: Uint8Array } {
     const record = typeof id === 'string' ? this.recoveries().find((r) => r.id === id) : undefined;
     if (!record) throw new Error('Those changes could not be found.');
-    return { path: record.path, bytes: readFileSync(path.join(this.recoveryFolder, `${record.id}.pdf`)) };
+    const bytes = readFileSync(path.join(this.recoveryFolder, `${record.id}.pdf`));
+    try {
+      const { baseline } = JSON.parse(readFileSync(path.join(this.recoveryFolder, `${record.id}.json`), 'utf8'));
+      if (baseline && typeof baseline.hash === 'string' && typeof baseline.modified === 'number' && typeof baseline.size === 'number') {
+        this.recoveredBaselines.set(path.resolve(record.path), { modified: baseline.modified, size: baseline.size, hash: baseline.hash });
+      }
+    } catch {
+      // no baseline kept: the file is taken as it is when opened
+    }
+    this.ownRecoveries.add(record.id);
+    return { path: record.path, bytes };
   }
 
   /** Discard: the record and its bytes are deleted. */
   discardRecovery(id: string): void {
     const record = typeof id === 'string' ? this.recoveries().find((r) => r.id === id) : undefined;
-    if (record) this.dropRecovery(record.path);
+    if (record) this.removeRecord(record.id);
   }
 
   // Signatures and initials: PNG files named by a random id, each kind in its own folder.
