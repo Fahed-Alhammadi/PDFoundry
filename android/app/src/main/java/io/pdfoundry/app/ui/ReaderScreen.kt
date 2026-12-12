@@ -36,6 +36,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.BrandingWatermark
@@ -224,6 +226,10 @@ class ReaderState(
     var fields by mutableStateOf<List<FormField>>(emptyList())
         private set
 
+    /** The document's outline (table of contents); empty when it has none. Read again after every change. */
+    var outline by mutableStateOf<List<io.pdfoundry.app.data.OutlineEntry>>(emptyList())
+        private set
+
     /** The marks (annotations) on each page, by page index. Read again after every change. */
     var marks by mutableStateOf<Map<Int, List<MarkInfo>>>(emptyMap())
         private set
@@ -322,6 +328,7 @@ class ReaderState(
         }
         fields = if (opened == null) emptyList() else withContext(Dispatchers.IO) { runCatching { PdfEngine.fields(viewFile) }.getOrDefault(emptyList()) }
         marks = if (opened == null) emptyMap() else withContext(Dispatchers.IO) { runCatching { PdfEngine.allMarks(viewFile) }.getOrDefault(emptyMap()) }
+        outline = if (opened == null) emptyList() else withContext(Dispatchers.IO) { runCatching { PdfEngine.outline(viewFile) }.getOrDefault(emptyList()) }
         // A selected mark follows its new place (after Undo, say); one that is gone is no longer selected.
         selected = selected?.let { old -> marks[old.page]?.firstOrNull { it.id == old.mark.id }?.let { Selection(old.page, it) } }
         source = opened
@@ -732,6 +739,18 @@ class ReaderState(
     /** A watermark on every page: one change, one Undo step. */
     fun addWatermark(style: WatermarkStyle) = edit { PdfEngine.addWatermark(it, style) }
 
+    /** Crops [pages] to [rect] (fractions of each page as shown): one change, one Undo step. */
+    fun crop(pages: List<Int>, rect: RectF) = edit { PdfEngine.crop(it, pages, rect) }
+
+    /** Puts the crop of [pages] back to the whole page: one change, one Undo step. */
+    fun resetCrop(pages: List<Int>) = edit { PdfEngine.resetCrop(it, pages) }
+
+    /** Document Info's contents, read from the document as it is now. */
+    suspend fun info(): io.pdfoundry.app.data.DocumentInfo? = withContext(Dispatchers.IO) { runCatching { PdfEngine.info(viewFile) }.getOrNull() }
+
+    /** Saves Document Info's fields: an ordinary change (saved at once, undoable). */
+    fun setMetadata(edit: io.pdfoundry.app.data.MetadataEdit) = edit { PdfEngine.setMetadata(it, edit) }
+
     /** Make Searchable's progress: pages done and to do, while it runs. */
     var ocrProgress by mutableStateOf<Pair<Int, Int>?>(null)
         private set
@@ -1000,6 +1019,8 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     // The text dialog: null when closed, otherwise what it starts with ("" for Text, today's date for Date).
     var textDraft by remember { mutableStateOf<TextDraft?>(null) }
     var showSearch by remember { mutableStateOf(false) }
+    var showContents by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
     // The comment open for reading or editing: its page and mark.
     var openComment by remember { mutableStateOf<Pair<Int, MarkInfo>?>(null) }
     // The page tool sheet on top, if any.
@@ -1100,6 +1121,10 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                if (state.outline.isNotEmpty()) {
+                                    DropdownMenuItem(text = { Text("Contents") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) }, onClick = { menu = false; showContents = true })
+                                }
+                                DropdownMenuItem(text = { Text("Document Info") }, leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { menu = false; showInfo = true })
                                 DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Filled.Share, null) }, onClick = { menu = false; context.sharePdfs(listOf(file)) })
                                 DropdownMenuItem(text = { Text("Print") }, leadingIcon = { Icon(Icons.Filled.Print, null) }, onClick = { menu = false; context.printPdf(state.viewFile, file.name) })
                                 if (location != null) {
@@ -1322,6 +1347,17 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                 state.updateComment(page, mark.id, "")
             }
         )
+    }
+
+    if (showContents) {
+        ContentsSheet(state.outline, onDismiss = { showContents = false }) { page ->
+            showContents = false
+            scope.launch { listState.scrollToItem(page) }
+        }
+    }
+
+    if (showInfo) {
+        DocumentInfoDialog(state, file, location, onDismiss = { showInfo = false })
     }
 
     if (showSearch) {

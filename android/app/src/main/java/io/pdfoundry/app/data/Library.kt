@@ -130,6 +130,12 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
 
     var items by mutableStateOf<List<PdfItem>>(emptyList())
         private set
+
+    // Pinned documents, by identity ("doc:<file name>" in the library, "link:<id>" for a file opened in
+    // place), in the order they were pinned. Pinning never copies or moves a file.
+    private val pinsFile = File(root, "pins.json")
+    var pins by mutableStateOf(loadPins())
+        private set
     var loaded by mutableStateOf(false)
         private set
 
@@ -165,6 +171,49 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         }
         items = scanned
         loaded = true
+        // A pin goes with its file: removed from the list, deleted, or its link dropped.
+        val present = scanned.mapNotNull { key(it.file) }.toSet()
+        val kept = pins.filter { it in present }
+        if (kept != pins) {
+            pins = kept
+            withContext(Dispatchers.IO) { savePins() }
+        }
+    }
+
+    // Pins -------------------------------------------------------------------------------------
+
+    private fun key(file: File): String? = when {
+        file.parentFile == directory -> "doc:${file.name}"
+        file.parentFile?.parentFile == openedDirectory -> "link:${file.parentFile!!.name}"
+        else -> null
+    }
+
+    fun isPinned(item: PdfItem): Boolean = key(item.file) in pins
+
+    fun pin(item: PdfItem) {
+        val key = key(item.file) ?: return
+        pins = pins - key + key
+        savePins()
+    }
+
+    fun unpin(item: PdfItem) {
+        val key = key(item.file) ?: return
+        pins = pins - key
+        savePins()
+    }
+
+    /** The pinned documents in the list, in the order they were pinned. */
+    fun pinned(from: List<PdfItem> = items): List<PdfItem> = pins.mapNotNull { key -> from.firstOrNull { key(it.file) == key } }
+
+    private fun loadPins(): List<String> = runCatching {
+        val saved = JSONArray(pinsFile.readText())
+        (0 until saved.length()).map { saved.getString(it) }
+    }.getOrDefault(emptyList())
+
+    private fun savePins() {
+        val draft = File(pinsFile.parentFile, pinsFile.name + ".new")
+        draft.writeText(JSONArray(pins).toString())
+        draft.renameTo(pinsFile)
     }
 
     private fun describe(file: File, location: String?): PdfItem {
@@ -807,7 +856,18 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     suspend fun rename(item: PdfItem, newName: String) {
         val clean = sanitized(newName)
         if (clean.isEmpty() || clean == item.name || item.inPlace) return
-        withContext(Dispatchers.IO) { item.file.renameTo(uniqueFile(clean)) }
+        withContext(Dispatchers.IO) {
+            val target = uniqueFile(clean)
+            if (item.file.renameTo(target)) {
+                // A pinned document stays pinned under its new name.
+                val old = key(item.file)
+                val new = key(target)
+                if (old != null && new != null && old in pins) {
+                    pins = pins.map { if (it == old) new else it }
+                    savePins()
+                }
+            }
+        }
         refresh()
     }
 

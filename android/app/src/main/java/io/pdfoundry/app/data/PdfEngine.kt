@@ -26,6 +26,7 @@ import com.tom_roush.pdfbox.pdmodel.graphics.blend.BlendMode
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import com.tom_roush.pdfbox.util.Matrix
@@ -54,6 +55,26 @@ data class TextWord(val text: String, val rect: RectF, val lower: Edge = Edge.Bo
 enum class TextMark { Highlight, Underline, Strikethrough }
 
 class PdfException(message: String) : IOException(message)
+
+/** One entry of a document's outline; [depth] 0 is the top level. */
+data class OutlineEntry(val title: String, val page: Int?, val depth: Int)
+
+/** Document Info's contents. Dates are milliseconds since 1970; [firstPage] is page 1 as shown, in points. */
+data class DocumentInfo(
+    val title: String,
+    val author: String,
+    val subject: String,
+    val keywords: String,
+    val creator: String,
+    val producer: String,
+    val created: Long?,
+    val modified: Long?,
+    val pages: Int,
+    val firstPage: android.util.SizeF?
+)
+
+/** The four fields Document Info can change. */
+data class MetadataEdit(val title: String, val author: String, val subject: String, val keywords: String)
 
 /** What a password opens. [Full]: it is the owner password (or user and owner are the same), so the file can be changed. */
 enum class UnlockResult { Full, Limited, Wrong }
@@ -322,6 +343,102 @@ object PdfEngine {
     fun addBlankPage(file: File, after: Int) = edit(file) { document ->
         val neighbor = document.getPage(after.coerceIn(0, document.numberOfPages - 1))
         document.pages.insertAfter(PDPage(neighbor.mediaBox), neighbor)
+    }
+
+    /**
+     * Crops [pages] to [rect], given as fractions of each page as it is shown now (from the top-left;
+     * rotation and any earlier crop applied). The CropBox is set in the page's own, unrotated coordinates,
+     * kept inside the MediaBox. The content outside stays in the file.
+     */
+    fun crop(file: File, pages: Collection<Int>, rect: RectF) = edit(file) { document ->
+        for (index in pages) {
+            val page = document.getPage(index)
+            val box = page.cropBox
+            val rotation = ((page.rotation % 360) + 360) % 360
+            val w = box.width
+            val h = box.height
+            // A point shown at (x, y) is at (u, v) points from the unrotated box's top-left corner.
+            fun unrotated(x: Float, y: Float): Pair<Float, Float> = when (rotation) {
+                90 -> y * w to (1 - x) * h
+                180 -> (1 - x) * w to (1 - y) * h
+                270 -> (1 - y) * w to x * h
+                else -> x * w to y * h
+            }
+            val (u1, v1) = unrotated(rect.left, rect.top)
+            val (u2, v2) = unrotated(rect.right, rect.bottom)
+            val media = page.mediaBox
+            val left = (box.lowerLeftX + minOf(u1, u2)).coerceIn(media.lowerLeftX, media.upperRightX)
+            val right = (box.lowerLeftX + maxOf(u1, u2)).coerceIn(media.lowerLeftX, media.upperRightX)
+            val bottom = (box.upperRightY - maxOf(v1, v2)).coerceIn(media.lowerLeftY, media.upperRightY)
+            val top = (box.upperRightY - minOf(v1, v2)).coerceIn(media.lowerLeftY, media.upperRightY)
+            if (right - left < 1f || top - bottom < 1f) throw PdfException("The crop area is too small.")
+            page.cropBox = PDRectangle(left, bottom, right - left, top - bottom)
+        }
+    }
+
+    /** Puts the CropBox of [pages] back to their MediaBox. */
+    fun resetCrop(file: File, pages: Collection<Int>) = edit(file) { document ->
+        for (index in pages) {
+            val page = document.getPage(index)
+            page.cropBox = page.mediaBox
+        }
+    }
+
+    // endregion
+    // region Document details
+
+    /**
+     * The document's embedded outline (table of contents), flattened in reading order with each entry's
+     * depth. An entry whose destination is not a page in this document has no page. Empty without one.
+     */
+    fun outline(file: File): List<OutlineEntry> = PDDocument.load(file, memory()).use { document ->
+        val root = document.documentCatalog.documentOutline ?: return@use emptyList()
+        val found = mutableListOf<OutlineEntry>()
+        val seen = HashSet<COSDictionary>()
+        fun walk(first: PDOutlineItem?, depth: Int) {
+            var item = first
+            // A damaged outline can loop: each entry is visited once, and the list has a limit.
+            while (item != null && found.size < 5000 && seen.add(item.cosObject)) {
+                val page = runCatching { item.findDestinationPage(document) }.getOrNull()?.let { document.pages.indexOf(it) }?.takeIf { it >= 0 }
+                found += OutlineEntry(item.title?.trim().orEmpty().ifEmpty { "Untitled" }, page, depth)
+                if (depth < 16) walk(item.firstChild, depth + 1)
+                item = item.nextSibling
+            }
+        }
+        walk(root.firstChild, 0)
+        found
+    }
+
+    /** What Document Info shows. Missing text fields are empty. */
+    fun info(file: File): DocumentInfo = PDDocument.load(file, memory()).use { document ->
+        val info = document.documentInformation
+        val first = if (document.numberOfPages > 0) PageFrame(document.getPage(0)) else null
+        DocumentInfo(
+            title = info.title.orEmpty(),
+            author = info.author.orEmpty(),
+            subject = info.subject.orEmpty(),
+            keywords = info.keywords.orEmpty(),
+            creator = info.creator.orEmpty(),
+            producer = info.producer.orEmpty(),
+            created = runCatching { info.creationDate?.timeInMillis }.getOrNull(),
+            modified = runCatching { info.modificationDate?.timeInMillis }.getOrNull(),
+            pages = document.numberOfPages,
+            firstPage = first?.let { android.util.SizeF(it.width, it.height) }
+        )
+    }
+
+    /**
+     * Sets the title, author, subject and keywords (trimmed; an empty one removes its key). Every other
+     * entry, the XMP metadata stream and custom keys stay as they were.
+     */
+    fun setMetadata(file: File, edit: MetadataEdit) = edit(file) { document ->
+        val info = document.documentInformation
+        fun clean(text: String) = text.trim().ifEmpty { null }
+        info.title = clean(edit.title)
+        info.author = clean(edit.author)
+        info.subject = clean(edit.subject)
+        info.keywords = clean(edit.keywords)
+        document.documentInformation = info
     }
 
     // endregion
