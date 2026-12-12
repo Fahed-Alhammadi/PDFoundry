@@ -1,8 +1,8 @@
 // The reader's floating bar. While reading it offers three modes and Undo:
-//   Markup  Fill & Sign  Pages   Undo
-// A mode swaps the bar for its own tools, with a close button on the left and Undo at the right end:
-//   Markup:      ×  Highlight▾  Underline  Strikethrough  Text  Draw  Shapes▾  Comment  Redact   Undo
-//   Fill & Sign: ×  Signature  Initials  Text  Date  ✓  ✗   Undo
+//   Markup  Fill & Sign  Pages   Undo  Redo
+// A mode swaps the bar for its own tools, with a close button on the left and Undo and Redo at the right end:
+//   Markup:      ×  Highlight▾  Underline  Strikethrough  Text  Draw  Shapes▾  Comment  Redact   Undo  Redo
+//   Fill & Sign: ×  Signature  Initials  Text  Date  ✓  ✗   Undo  Redo
 // Pages is not a mode: it opens the page organizer. The same names and grouping as the phone apps.
 import { h, icon } from './dom.ts';
 import type { Rgba, ShapeKind, TextMark } from '../core/pdf.ts';
@@ -51,6 +51,7 @@ export type ModeBarActions = {
   mark: (mark: 'check' | 'cross') => void;
   pages: () => void;
   undo: () => void;
+  redo: () => void;
 };
 
 function tool(name: string, label: string, onclick: (e: MouseEvent) => void, options: { disabled?: boolean; pressed?: boolean; menu?: boolean; title?: string } = {}): HTMLButtonElement {
@@ -62,8 +63,12 @@ function tool(name: string, label: string, onclick: (e: MouseEvent) => void, opt
 }
 
 /** The buttons of the bar for `mode`. `armed` is the text tool waiting for a selection, if any. */
-export function modeBar(mode: ToolMode, state: { canUndo: boolean; armed: Armed; pending: number }, actions: ModeBarActions): HTMLElement[] {
-  const undo = [h('span.dock-divider'), tool('undo', 'Undo', () => actions.undo(), { disabled: !state.canUndo })];
+export function modeBar(mode: ToolMode, state: { canUndo: boolean; canRedo: boolean; armed: Armed; pending: number }, actions: ModeBarActions): HTMLElement[] {
+  const undo = [
+    h('span.dock-divider'),
+    tool('undo', 'Undo', () => actions.undo(), { disabled: !state.canUndo }),
+    tool('redo', 'Redo', () => actions.redo(), { disabled: !state.canRedo }),
+  ];
   if (mode === 'none') {
     return [
       tool('markup', 'Markup', () => actions.setMode('markup')),

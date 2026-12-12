@@ -7,7 +7,7 @@
 // A protected file opened with a password that gives full access is decrypted once: every change, and every Undo
 // step, works on the decrypted bytes in memory, and Save and Save As encrypt them again with the same password. The
 // password is kept here only while the document is open.
-import { api, revealLabel, title } from './api.ts';
+import { SaveConflict, api, revealLabel, title } from './api.ts';
 import { button, choose, confirm, dialog, h, icon, iconButton, message, prompt, showMenu, toast } from './dom.ts';
 import type { MenuItem } from './dom.ts';
 import { TEXT_INK, fieldTextPng, markPng, paintStrokes, placedFromPng, textImage, toPng } from './images.ts';
@@ -17,6 +17,10 @@ import type { ShapeTool, TextTool, ToolMode } from './modebar.ts';
 import { organizer } from './organizer.ts';
 import { alreadyProtected, protectSheet } from './protect.ts';
 import { PasswordNeeded, openPdf, pageSizes, renderFormLayer, renderPage, renderTextLayer, search } from './pdfview.ts';
+import { infoSheet } from './info.ts';
+import { readOutline } from '../core/outline.ts';
+import type { OutlineEntry } from '../core/outline.ts';
+import { documentInfo, setDocumentInfo } from '../core/info.ts';
 import type { Match, PDFDocumentProxy, Size, Widget } from './pdfview.ts';
 import { signatureDialog } from './sign.ts';
 import { todayText } from '../core/dates.ts';
@@ -30,6 +34,8 @@ import { addInvisibleText, pagesWithoutText } from '../core/ocrtext.ts';
 import type { TextDirection } from '../core/rects.ts';
 
 const UNDO_STEPS = 10;
+/** Unsaved changes are kept in Recovery this long after the last edit. */
+const RECOVERY_DELAY = 2000;
 const PENS = [
   { name: 'Black', color: TEXT_INK },
   { name: 'Blue', color: '#1a3fb0' },
@@ -115,6 +121,11 @@ export class Reader {
   private sizes: Size[] = [];
   private editable = true;
   private undoStack: Uint8Array[] = [];
+  /** Versions taken back by Undo, for Redo. Any new change clears it. */
+  private redoStack: Uint8Array[] = [];
+  /** The document's outline (Contents); empty when it has none. */
+  private outline: OutlineEntry[] = [];
+  private recoveryTimer: ReturnType<typeof setTimeout> | undefined;
   /**
    * A field change is written into `bytes` without redrawing the pages (the inputs already show it), so the open
    * pdf.js document is older than `bytes` until the next redraw. Printing and the organizer redraw first.
@@ -169,6 +180,7 @@ export class Reader {
   private readonly heading = h('h1.doc-title');
   private readonly edited = h('span.edited', { hidden: true }, 'Edited');
   private readonly locked = h('span.locked', { hidden: true, title: 'Protected with a password', 'aria-label': 'Protected with a password', role: 'img' }, icon('lock', 16));
+  private readonly contentsButton = iconButton('contents', 'Contents', () => this.showContents());
   private readonly saveButton = h('button.button.save', { type: 'button', disabled: true, title: 'Save (Ctrl+S)', onclick: () => void this.save() }, 'Save');
   private readonly counter = h('span.page-counter', { role: 'status' });
   private readonly zoomLabel = h('span.zoom-label');
@@ -189,6 +201,7 @@ export class Reader {
         this.edited,
         this.counter,
         h('span.spacer'),
+        this.contentsButton,
         iconButton('search', 'Search in document', () => this.toggleFind()),
         iconButton('zoomOut', 'Zoom out', () => this.zoomBy(1 / 1.2)),
         this.zoomLabel,
@@ -225,6 +238,7 @@ export class Reader {
     });
     // Pressing a tool must not take away the text selection it is meant for.
     this.dock.addEventListener('mousedown', (e) => e.preventDefault());
+    this.contentsButton.hidden = true;
     new ResizeObserver(() => {
       if (this.doc && this.zoom === 'fit') this.layout(true);
     }).observe(this.scroller);
@@ -236,22 +250,35 @@ export class Reader {
   async open(file: string): Promise<boolean> {
     if (file === this.file) return true;
     if (!(await this.leave())) return false;
+    return this.load(file);
+  }
+
+  /**
+   * Reads `file` from disk (the main process keeps what it was, for the check before every save) and shows it.
+   * `recovered`: unsaved changes kept from a run that ended before they were saved; they are shown as unsaved
+   * changes over the file, which itself is not touched.
+   */
+  private async load(file: string, recovered?: Uint8Array): Promise<boolean> {
+    const known = file === this.file ? this.password : null; // Reload: try the password it was opened with first
     try {
-      const bytes = await api.read(file);
+      const bytes = await api.openDocument(file);
       let tried: string | null = null; // the password pdf.js was last given: the one that worked, once it opens
-      const doc = await openPdf(bytes, async (wrong) => (tried = await prompt(wrong ? 'That password didn’t work' : 'This PDF is protected', 'Password', '', 'Unlock', 'password')));
+      const doc = await openPdf(bytes, async (wrong) => (tried = !wrong && known && tried === null ? known
+        : await prompt(wrong ? 'That password didn’t work' : 'This PDF is protected', 'Password', '', 'Unlock', 'password')));
       // Protected: editable only when the password gives full access. Then the document is worked on decrypted.
       // Anything else (a password that only opens it, protection PDFoundry can't undo itself) is shown read-only.
       const access = await pdf.access(bytes, tried);
+      const shown = recovered ? await openPdf(recovered) : doc;
+      if (recovered) void doc.loadingTask.destroy();
       this.reset();
       this.file = file;
-      this.bytes = access.bytes;
+      this.bytes = recovered ?? access.bytes;
       this.savedBytes = access.bytes;
       this.password = access.password;
       this.passwordNote = access.changesPassword;
-      this.doc = doc;
-      this.sizes = await pageSizes(doc);
-      this.editable = access.editable;
+      this.doc = shown;
+      this.sizes = await pageSizes(shown);
+      this.editable = access.editable && (!recovered || (await pdf.isEditable(recovered)));
       this.heading.textContent = title(file);
       this.heading.title = file;
       this.showProtection();
@@ -259,11 +286,41 @@ export class Reader {
       this.layout(false);
       this.drawDock();
       this.report();
+      void this.loadOutline();
       this.host.opened(file);
       return true;
     } catch (e) {
       if (!(e instanceof PasswordNeeded)) toast(message(e), true);
       return false;
+    }
+  }
+
+  /**
+   * After a run that ended with unsaved changes: asks about each one (Recover / Discard). Recover opens the file
+   * with those changes, unsaved; the file itself is not touched.
+   */
+  async offerRecoveries(): Promise<void> {
+    for (const record of await api.recoveries()) {
+      const answer = await choose<'discard' | 'recover' | 'later'>(`PDFoundry closed before “${title(record.name)}” was saved.`,
+        'Recover opens it with the changes that weren’t saved. The file itself hasn’t been changed.', [
+          { label: 'Discard', value: 'discard' },
+          { label: 'Recover', value: 'recover', kind: 'primary' },
+        ], 'later'); // dismissed: asked again next time
+      if (answer === 'discard') await api.discardRecovery(record.id);
+      if (answer !== 'recover') continue;
+      try {
+        const found = await api.recover(record.id);
+        if (found.missing) {
+          // The file is gone: the changes can only become a new file.
+          const saved = await api.saveAs(title(record.name), found.bytes);
+          if (saved) {
+            await api.discardRecovery(record.id);
+            await this.open(saved);
+          }
+        } else if (await this.leave()) await this.load(found.path, found.bytes);
+      } catch (e) {
+        toast(message(e), true);
+      }
     }
   }
 
@@ -287,6 +344,9 @@ export class Reader {
     void this.doc?.loadingTask.destroy();
     this.doc = null;
     this.undoStack = [];
+    this.redoStack = [];
+    this.outline = [];
+    this.contentsButton.hidden = true;
     this.ink = null;
     this.placement = null;
     this.toolMode = 'none';
@@ -334,6 +394,20 @@ export class Reader {
     this.saveButton.disabled = !this.dirty;
     this.saveButton.classList.toggle('primary', this.dirty);
     void api.setDocument(this.file || null, this.dirty, this.pendingCount);
+    this.keepForRecovery();
+  }
+
+  /**
+   * A couple of seconds after the last edit, the unsaved bytes are kept in Recovery (in case PDFoundry ends before
+   * they are saved). Never for a document opened with a password: its bytes in memory are decrypted.
+   */
+  private keepForRecovery(): void {
+    clearTimeout(this.recoveryTimer);
+    if (!this.dirty || this.password) return;
+    const file = this.file;
+    this.recoveryTimer = setTimeout(() => {
+      if (this.dirty && !this.password && this.file === file) void api.writeRecovery(file, this.bytes).catch(() => {});
+    }, RECOVERY_DELAY);
   }
 
   /** Before closing or opening something else: with unsaved changes, asks whether to save them. False = stay. */
@@ -362,7 +436,7 @@ export class Reader {
     }
     const bytes = this.bytes;
     try {
-      await api.save(this.file, await this.encrypted(bytes));
+      if (!(await this.writeSource(await this.encrypted(bytes)))) return false;
       this.savedBytes = bytes;
       this.passwordNote = false; // done: the file now opens with the password that was entered
       this.showProtection();
@@ -375,6 +449,57 @@ export class Reader {
     }
   }
 
+  /**
+   * Writes `disk` over the open file, unless another app changed (or removed) it since it was read: then nothing is
+   * written and the user chooses. Save a Copy (the default) writes it as a new file and continues there; Reload
+   * drops the edits and opens the changed file; Replace writes over the other version; Cancel keeps the edits
+   * unsaved. True when `disk` was written (to the file or to the copy).
+   */
+  private async writeSource(disk: Uint8Array): Promise<boolean> {
+    let replace = false;
+    for (;;) {
+      try {
+        await api.save(this.file, disk, replace);
+        return true;
+      } catch (e) {
+        if (!(e instanceof SaveConflict)) throw e;
+        const name = title(this.file);
+        const answer = e.reason === 'missing'
+          ? await choose(`“${name}” can’t be reached right now.`, 'Your edits haven’t been saved to it.', [
+            { label: 'Cancel', value: 'cancel' },
+            { label: 'Save a Copy…', value: 'copy', kind: 'primary' },
+          ], 'cancel')
+          : await choose(`“${name}” was changed outside PDFoundry`, 'Another app or device changed this file after you opened it. Your edits haven’t been saved to it.', [
+            { label: 'Cancel', value: 'cancel' },
+            { label: 'Replace', value: 'replace', kind: 'danger' },
+            { label: 'Reload', value: 'reload' },
+            { label: 'Save a Copy…', value: 'copy', kind: 'primary' },
+          ], 'cancel');
+        if (answer === 'copy') {
+          const saved = await api.saveAs(name, disk, this.file, [this.file]);
+          if (!saved) return false;
+          this.continueIn(saved);
+          return true;
+        }
+        if (answer === 'reload') {
+          if (await confirm('Discard your edits and open the changed file?', 'Your edits will be lost.', 'Reload')) await this.load(this.file);
+          return false;
+        }
+        if (answer !== 'replace') return false;
+        if (!(await confirm('Replace the other version with yours?', 'The changes made elsewhere will be lost.', 'Replace'))) return false;
+        replace = true;
+      }
+    }
+  }
+
+  /** The reader goes on in `file` (written by Save As or Save a Copy); the file it came from is left as it is. */
+  private continueIn(file: string): void {
+    this.file = file;
+    this.heading.textContent = title(file);
+    this.heading.title = file;
+    this.host.opened(file);
+  }
+
   /** Saves the document, changes included, as a new file and continues in that file. The original is left as it was. */
   async saveAs(): Promise<boolean> {
     await this.commitFields();
@@ -384,14 +509,11 @@ export class Reader {
     try {
       const saved = await api.saveAs(title(this.file), await this.encrypted(bytes), this.file);
       if (!saved) return false;
-      this.file = saved;
+      this.continueIn(saved);
       this.savedBytes = bytes;
       this.passwordNote = false;
       this.showProtection();
-      this.heading.textContent = title(saved);
-      this.heading.title = saved;
       this.report();
-      this.host.opened(saved);
       toast('Saved.');
       return true;
     } catch (e) {
@@ -443,7 +565,7 @@ export class Reader {
     if (!password || !this.file) return false;
     const bytes = this.bytes;
     try {
-      await api.save(this.file, await pdf.protect(bytes, password));
+      if (!(await this.writeSource(await pdf.protect(bytes, password)))) return false;
       this.password = password;
       this.savedBytes = bytes;
       this.passwordNote = false;
@@ -471,7 +593,7 @@ export class Reader {
     if (!ok || !this.file) return false;
     const bytes = this.bytes;
     try {
-      await api.save(this.file, bytes);
+      if (!(await this.writeSource(bytes))) return false;
       this.password = null;
       this.savedBytes = bytes;
       this.passwordNote = false;
@@ -614,6 +736,7 @@ export class Reader {
       if (after !== before) {
         this.undoStack.push(before);
         if (this.undoStack.length > UNDO_STEPS) this.undoStack.shift();
+        this.redoStack = []; // a new edit: what was undone can no longer be redone
         if (quiet) {
           this.bytes = after;
           this.stale = true;
@@ -646,6 +769,7 @@ export class Reader {
     this.signatureFields = null;
     this.matches = [];
     this.layout(true);
+    void this.loadOutline();
   }
 
   /** Redraws from `bytes` when field changes were written without a redraw (before printing or organizing). */
@@ -660,11 +784,29 @@ export class Reader {
     // they are settled first. Apply is a change of its own, so Undo stops there.
     const redactions = await this.askRedactions();
     if (redactions === 'stay' || redactions === 'applied' || this.busy) return;
+    await this.step(this.undoStack, this.redoStack);
+  }
+
+  /** Redo: puts back the last version Undo took away. Like any edit it is saved with Save (which checks the file first). */
+  async redo(): Promise<void> {
+    await this.fieldWork;
+    if (this.busy || !this.redoStack.length || this.ink || this.placement) return;
+    const redactions = await this.askRedactions();
+    if (redactions === 'stay' || redactions === 'applied' || this.busy) return;
+    await this.step(this.redoStack, this.undoStack);
+  }
+
+  /** Shows the last version of `from` and keeps the current one on `to` (Undo: from undo to redo; Redo: back). */
+  private async step(from: Uint8Array[], to: Uint8Array[]): Promise<void> {
     this.deselect();
     this.busy = true;
     try {
-      const previous = this.undoStack.pop()!;
-      await this.show(previous);
+      const target = from[from.length - 1];
+      const current = this.bytes;
+      await this.show(target);
+      from.pop();
+      to.push(current);
+      if (to.length > UNDO_STEPS) to.shift();
     } catch (e) {
       toast(message(e), true);
     } finally {
@@ -672,6 +814,14 @@ export class Reader {
       this.drawDock();
       this.report();
     }
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
   }
 
   get data(): Uint8Array {
@@ -717,6 +867,7 @@ export class Reader {
     } else {
       this.dock.replaceChildren(...modeBar(this.toolMode, {
         canUndo: this.undoStack.length > 0,
+        canRedo: this.redoStack.length > 0,
         armed: { text: this.textTool, shape: this.shapeTool, comment: this.commentTool, redact: this.redactTool },
         pending: this.pendingCount,
       }, {
@@ -741,6 +892,7 @@ export class Reader {
         mark: (mark) => void this.placeMark(mark),
         pages: () => this.organize(),
         undo: () => void this.undo(),
+        redo: () => void this.redo(),
       }));
       const hint = this.textTool ? MARK_HINTS[this.textTool.mark]
         : this.shapeTool ? `Drag on the page to draw ${this.shapeTool.kind === 'ellipse' || this.shapeTool.kind === 'arrow' ? 'an' : 'a'} ${SHAPE_NAMES[this.shapeTool.kind].toLowerCase()}.`
@@ -1747,6 +1899,8 @@ export class Reader {
 
   private moreMenu(): MenuItem[] {
     return [
+      ...(this.outline.length ? [{ label: 'Contents…', icon: 'contents', action: () => this.showContents() }] : []),
+      { label: 'Document Info…', icon: 'info', action: () => void this.documentInfo() },
       { label: 'Organize pages', icon: 'pages', action: () => this.organize() },
       ...(this.editable ? [
         { label: 'Make Searchable…', icon: 'searchable', action: () => void this.makeSearchable() },
@@ -1766,6 +1920,54 @@ export class Reader {
       'separator',
       { label: 'Close document', icon: 'close', action: () => void this.close() },
     ];
+  }
+
+  // Contents (the document's own outline) and Document Info
+
+  /** Reads the outline of the document shown; the Contents button shows only when it has one. */
+  private async loadOutline(): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return;
+    const outline = await readOutline(doc as never);
+    if (doc !== this.doc) return;
+    this.outline = outline;
+    this.contentsButton.hidden = !outline.length;
+  }
+
+  get hasContents(): boolean {
+    return this.outline.length > 0;
+  }
+
+  /** Contents: the outline's entries, nested; choosing one goes to its page. */
+  showContents(): void {
+    if (!this.outline.length) return;
+    const list = (entries: OutlineEntry[]): HTMLElement =>
+      h('ul.contents-list', ...entries.map((entry) => h('li',
+        h('button.contents-entry', {
+          type: 'button', disabled: entry.page === null, 'aria-label': entry.page === null ? entry.title : `${entry.title}, page ${entry.page + 1}`,
+          onclick: () => {
+            d.close();
+            if (entry.page !== null) this.scrollToPage(entry.page);
+          },
+        }, h('span', entry.title), entry.page === null ? null : h('span.contents-page', String(entry.page + 1))),
+        entry.items.length ? list(entry.items) : null)));
+    const d = dialog('Contents', [list(this.outline)], [button('Close', () => d.close())]);
+    d.el.classList.add('contents');
+  }
+
+  /** Document Info (More menu): what the file and the document say about themselves; Title, Author, Subject and Keywords can be changed (one Undo step, saved with Save). */
+  async documentInfo(): Promise<boolean> {
+    if (!this.doc || this.busy) return false;
+    await this.commitFields();
+    await this.fresh();
+    const file = this.file;
+    const info = await documentInfo(this.bytes);
+    const onDisk = (await api.recent()).find((f) => f.path === file);
+    const change = await infoSheet({
+      file, size: onDisk?.size ?? this.savedBytes.length, modifiedOnDisk: onDisk?.modified ?? null, pages: this.sizes.length, firstPage: this.sizes[0], info,
+    }, this.editable);
+    if (!change || file !== this.file) return false;
+    return this.change((bytes) => setDocumentInfo(bytes, change));
   }
 
   /** Page Numbers (More menu, Tools › Enhance): the sheet, then one change to the open document. */

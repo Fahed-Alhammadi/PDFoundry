@@ -1,8 +1,9 @@
-// Organize Pages: reorder (drag, or the arrows), rotate, duplicate, extract, add a blank page and delete.
+// Organize Pages: reorder (drag, or the arrows), rotate, crop, duplicate, extract, add a blank page and delete.
 // Like every other edit, these change the open document in memory; the file changes when the user saves.
 import { api, title } from './api.ts';
 import { button, confirm, dialog, h, icon, message, pages, toast } from './dom.ts';
 import { renderPage } from './pdfview.ts';
+import { cropSheet } from './crop.ts';
 import type { Reader } from './reader.ts';
 import * as pdf from '../core/pdf.ts';
 
@@ -27,12 +28,15 @@ export function organizer(reader: Reader): void {
     const count = reader.pageSizes.length;
     const picked = chosen();
     const single = picked.length === 1 ? picked[0] : null;
+    undo.disabled = !reader.canUndo;
+    redo.disabled = !reader.canRedo;
     status.textContent = picked.length ? `${picked.length} of ${pages(count)} selected` : `${pages(count)}. Select pages to change them, or drag a page to move it.`;
     tools.replaceChildren(
       tool('rotateLeft', 'Rotate left', () => void run((b) => pdf.rotatePages(b, picked, -90), picked), !picked.length),
       tool('rotateRight', 'Rotate right', () => void run((b) => pdf.rotatePages(b, picked, 90), picked), !picked.length),
       tool('back', 'Move earlier', () => void run((b) => pdf.movePage(b, single!, single! - 1), [single! - 1]), single === null || single === 0),
       tool('forward', 'Move later', () => void run((b) => pdf.movePage(b, single!, single! + 1), [single! + 1]), single === null || single === count - 1),
+      tool('crop', 'Crop', () => void crop(picked[0]), !picked.length),
       tool('copy', 'Duplicate', () => void run((b) => pdf.duplicatePages(b, picked)), !picked.length),
       tool('extract', 'Extract', () => void extract(picked), !picked.length),
       tool('blank', 'Blank page', () => void run((b) => pdf.addBlankPage(b, picked.length ? picked[picked.length - 1] : count - 1)), false),
@@ -76,6 +80,17 @@ export function organizer(reader: Reader): void {
     );
   };
 
+  const undo = button('Undo', async () => {
+    await reader.undo();
+    selected.clear();
+    draw();
+  });
+  const redo = button('Redo', async () => {
+    await reader.redo();
+    selected.clear();
+    draw();
+  });
+
   const extract = async (picked: number[]) => {
     try {
       // A protected document's pages stay protected, with the same password.
@@ -88,17 +103,22 @@ export function organizer(reader: Reader): void {
     }
   };
 
+  /** Crop: the sheet for the first selected page, then one change (Undo takes it back). */
+  const crop = async (index: number) => {
+    const choice = await cropSheet(reader.pdf, index, reader.pageSizes);
+    if (!choice) return;
+    if ('reset' in choice) await run((b) => pdf.resetCrop(b, choice.pages), [index]);
+    else await run((b) => pdf.cropPages(b, choice.pages, choice.rect), [index]);
+  };
+
   const remove = async (picked: number[]) => {
     const question = picked.length === 1 ? 'Delete this page?' : `Delete ${picked.length} pages?`;
     if (await confirm(question, 'You can bring it back with Undo. The file itself changes only when you save.', 'Delete')) await run((b) => pdf.deletePages(b, picked));
   };
 
   const d = dialog('Organize pages', [tools, status, grid], [
-    button('Undo', async () => {
-      await reader.undo();
-      selected.clear();
-      draw();
-    }),
+    undo,
+    redo,
     button('Done', () => d.close(), 'primary'),
   ], { wide: true });
   d.el.classList.add('organizer');
