@@ -41,11 +41,19 @@ internal class FolderFiles(context: Context) : OutsideFiles(context) {
     var writable = true
     /** The next save stops halfway, as when the app is closed or storage runs out while saving. */
     var cutShort = false
+    /** Saves arrive in full but are reported as failed, as when the app is closed right after writing. */
+    var failAfterWrite = false
+    /** Plays a provider that reports no modification date (some cloud apps). */
+    var noDate = false
+    /** How many writes reached the file. */
+    var writes = 0
+    /** Copying the file fails (a cloud app hiccup), although its hash could be read. */
+    var failReads = false
 
     override fun keep(uri: Uri): Boolean = !handover && kept.add(uri)
     override fun release(uri: Uri) { kept.remove(uri) }
     override fun kept(): Set<Uri> = kept.toSet()
-    override fun stamp(uri: Uri): Stamp? = File(uri.path!!).takeIf { it.exists() }?.let { Stamp(it.lastModified(), it.length()) }
+    override fun stamp(uri: Uri): Stamp? = File(uri.path!!).takeIf { it.exists() }?.let { Stamp(if (noDate) 0 else it.lastModified(), it.length()) }
     override fun write(source: File, uri: Uri) {
         if (!writable) throw IOException("This file couldn't be saved where it is.")
         if (cutShort) {
@@ -53,7 +61,10 @@ internal class FolderFiles(context: Context) : OutsideFiles(context) {
             throw IOException("This file couldn't be saved where it is.")
         }
         super.write(source, uri)
+        writes++
+        if (failAfterWrite) throw IOException("This file couldn't be saved where it is.")
     }
+    override fun read(uri: Uri, destination: File): Boolean = !failReads && super.read(uri, destination)
     override fun location(uri: Uri): String = "On this device › ${File(uri.path!!).parentFile!!.name}"
 }
 

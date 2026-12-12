@@ -28,6 +28,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
@@ -125,7 +129,13 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
     var deleteTargets by remember { mutableStateOf<List<PdfItem>>(emptyList()) }
     var mergeTargets by remember { mutableStateOf<List<PdfItem>?>(null) }
 
-    val visible = store.sorted(settings.sort, query)
+    val sorted = store.sorted(settings.sort, query)
+    // Pinned documents first, in the order they were pinned; the rest keep the chosen sort.
+    val pinnedItems = store.pinned(sorted)
+    val others = sorted.filterNot { it in pinnedItems }
+    val visible = pinnedItems + others
+    /** Where a document of [visible] sits in the grid, after the headings shown above it. */
+    fun gridIndex(index: Int) = if (pinnedItems.isEmpty()) index else if (index < pinnedItems.size) index + 1 else index + 2
     val selected = visible.filter { it.file.path in selection }
 
     fun endSelection() {
@@ -157,8 +167,13 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
         if (added.isEmpty()) return@LaunchedEffect
         // Waits for the new cards to be in the list (it refreshes on its own), then scrolls once.
         val index = androidx.compose.runtime.snapshotFlow { scrollTarget(currentVisible, added) }.filterNotNull().first()
-        grid.animateScrollToItem(index)
+        grid.animateScrollToItem(gridIndex(index))
     }
+
+    // After a pin, the list goes to the top, where the pin is: it would otherwise keep its place by the card
+    // that was on top, leaving the new pin out of sight.
+    var pinsAdded by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(pinsAdded) { if (pinsAdded > 0) grid.scrollToItem(0) }
 
     BackHandler(enabled = selecting) { endSelection() }
 
@@ -236,7 +251,8 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    items(visible, key = { it.file.path }) { item ->
+                    @Composable
+                    fun card(item: PdfItem) {
                         val isSelected = item.file.path in selection
                         DocumentCard(
                             item = item,
@@ -256,9 +272,24 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                             onDuplicate = { perform { store.duplicate(item) } },
                             onSaveCopy = { perform { store.saveCopy(item.file) } },
                             onShare = { context.sharePdfs(listOf(item.file)) },
-                            onDelete = { deleteTargets = listOf(item) }
+                            onDelete = { deleteTargets = listOf(item) },
+                            pinned = item in pinnedItems,
+                            onPin = {
+                                scope.launch {
+                                    if (item in pinnedItems) store.unpin(item) else {
+                                        store.pin(item)
+                                        pinsAdded++
+                                    }
+                                }
+                            }
                         )
                     }
+                    if (pinnedItems.isNotEmpty()) {
+                        item(key = "heading-pinned", span = { GridItemSpan(maxLineSpan) }) { SectionHeading("Pinned") }
+                        items(pinnedItems, key = { it.file.path }) { card(it) }
+                        if (others.isNotEmpty()) item(key = "heading-others", span = { GridItemSpan(maxLineSpan) }) { SectionHeading("Other documents") }
+                    }
+                    items(others, key = { it.file.path }) { card(it) }
                 }
             }
         }
@@ -296,6 +327,7 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
             text = {
                 Text(
                     when {
+                        targets.any { it.unsaved } -> "Edits that were not saved to ${if (targets.size == 1) "the file" else "these files"} will be lost. Open it and choose Save a Copy to keep them."
                         targets.all { it.inPlace } -> if (targets.size == 1) "The file stays where it is: ${targets[0].location}." else "The files stay where they are."
                         targets.any { it.inPlace } -> "Files opened from other places stay where they are. The others are deleted, which can't be undone."
                         else -> "This can't be undone."
@@ -325,13 +357,23 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
     }
 }
 
-/** Open PDF, Scan document and Create from photos: used by the + menu and by the Tools tab. */
+@Composable
+private fun SectionHeading(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp).semantics { heading() }
+    )
+}
+
 /** Where the library scrolls after [added] files came in: the first of them in the list, or null. */
 fun scrollTarget(visible: List<PdfItem>, added: List<File>): Int? {
     val paths = added.map { it.path }.toSet()
     return visible.indexOfFirst { it.file.path in paths }.takeIf { it >= 0 }
 }
 
+/** Open PDF, Scan document and Create from photos: used by the + menu and by the Tools tab. */
 class DocumentActions(val openPdf: () -> Unit, val scan: () -> Unit, val createFromPhotos: () -> Unit)
 
 /**
@@ -425,10 +467,12 @@ private fun DocumentCard(
     onDuplicate: () -> Unit,
     onSaveCopy: () -> Unit,
     onShare: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    pinned: Boolean = false,
+    onPin: () -> Unit = {}
 ) {
     var menu by remember { mutableStateOf(false) }
-    Column(modifier.clip(RoundedCornerShape(12.dp)).semantics { contentDescription = listOfNotNull(item.name, item.detail, item.location).joinToString(", ") }) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).semantics { contentDescription = listOfNotNull(item.name, item.detail, item.location, if (item.unsaved) "Not saved" else null).joinToString(", ") }) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.76f).clip(RoundedCornerShape(12.dp)).background(Color.White)
                 .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
@@ -447,10 +491,13 @@ private fun DocumentCard(
                 Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 item.location?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                // Edits that could not be written to the real file: open it to save them as a copy.
+                if (item.unsaved) Text("Not saved", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             if (!selecting) Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, "More actions for ${item.name}") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(if (pinned) "Unpin" else "Pin") }, leadingIcon = { Icon(if (pinned) Icons.Outlined.PushPin else Icons.Filled.PushPin, null) }, onClick = { menu = false; onPin() })
                     if (item.inPlace) {
                         // The file belongs to another location: it is renamed and deleted there, not here.
                         DropdownMenuItem(text = { Text("Save a copy in PDFoundry") }, onClick = { menu = false; onSaveCopy() })

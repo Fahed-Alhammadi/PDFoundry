@@ -124,7 +124,10 @@ private fun AppRoot(incoming: Uri?, onIncomingHandled: () -> Unit) {
             Unit
         }
         BackHandler(onBack = close)
-        ReaderScreen(file = java.io.File(open), onBack = close, start = openWith)
+        ReaderScreen(file = java.io.File(open), onBack = close, start = openWith, onOpenFile = {
+            openWith = io.pdfoundry.app.ui.ReaderStart.None
+            openDocument = it.path
+        })
         return
     }
 
