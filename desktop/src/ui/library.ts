@@ -87,6 +87,9 @@ export class Library {
 
   private render(): void {
     const shown = this.visible();
+    // Pinned files first, in the order they were pinned; the rest as sorted.
+    const pinned = shown.filter((f) => f.pin >= 0).sort((a, b) => a.pin - b.pin);
+    const others = shown.filter((f) => f.pin < 0);
     this.count.textContent = this.files.length === 1 ? '1 file' : `${this.files.length} files`;
     this.el.classList.toggle('selecting', this.selecting);
     (this.el.querySelector('.select-toggle') as HTMLElement).textContent = this.selecting ? 'Cancel' : 'Select';
@@ -101,7 +104,9 @@ export class Library {
       );
       return;
     }
-    this.grid.replaceChildren(...shown.map((file) => this.card(file)));
+    this.grid.replaceChildren(...(pinned.length
+      ? [h('h2.grid-heading', 'Pinned'), ...pinned.map((file) => this.card(file)), ...(others.length ? [h('h2.grid-heading', 'Recent files')] : []), ...others.map((file) => this.card(file))]
+      : shown.map((file) => this.card(file))));
   }
 
   private card(file: RecentFile): HTMLElement {
@@ -120,10 +125,10 @@ export class Library {
       e.stopPropagation();
       showMenu(more, this.menu(file));
     }, 'more');
-    const card = h('article.card', { class: chosen ? 'selected' : '', tabIndex: 0, role: 'button', title: file.path, 'aria-label': `${title(file.name)}${chosen ? ', selected' : ''}` },
+    const card = h('article.card', { class: chosen ? 'selected' : '', tabIndex: 0, role: 'button', title: file.path, 'aria-label': `${title(file.name)}${file.pin >= 0 ? ', pinned' : ''}${chosen ? ', selected' : ''}` },
       picture,
       h('span.tick', icon('check', 16)),
-      h('div.card-text', h('span.name', title(file.name)), detail, h('span.detail.folder', folderName(file.folder))),
+      h('div.card-text', h('span.name', file.pin >= 0 ? h('span.pin-mark', { title: 'Pinned', 'aria-hidden': 'true' }, icon('pin', 13)) : null, title(file.name)), detail, h('span.detail.folder', folderName(file.folder))),
       more,
     );
     const activate = (e: MouseEvent | KeyboardEvent) => {
@@ -152,6 +157,9 @@ export class Library {
     return [
       { label: 'Open', icon: 'documents', action: () => this.host.openDocument(file.path) },
       { label: revealLabel(), icon: 'folder', action: () => void api.reveal(file.path) },
+      file.pin >= 0
+        ? { label: 'Unpin', icon: 'pin', action: () => void this.run(() => api.unpin(file.path)) }
+        : { label: 'Pin', icon: 'pin', action: () => void this.run(() => api.pin(file.path)) },
       'separator' as const,
       { label: 'Remove from this list', icon: 'close', action: () => void this.run(() => api.forget(file.path)) },
     ];

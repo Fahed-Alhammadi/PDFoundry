@@ -1,6 +1,6 @@
 // The Tools view: whole-file tools as tiles in sections, the same grouping as the phone apps' Tools tab. A section
 // without tools is not shown.
-import { api, title } from './api.ts';
+import { SaveConflict, api, title } from './api.ts';
 import type { PickedPdf } from './api.ts';
 import { h, icon, message, toast } from './dom.ts';
 import { extractPages, pickDocuments } from './extract.ts';
@@ -166,12 +166,17 @@ export class ToolsView {
     });
     if (typeof picked !== 'string') return;
     if (picked === this.host.openFile()) return void (await this.host.protectOpen());
-    const bytes = await api.read(picked);
+    const bytes = await api.openDocument(picked); // read to be written: the save checks it wasn't changed meanwhile
     if (await pdf.isProtected(bytes)) return alreadyProtected(picked);
     if (!(await pdf.isEditable(bytes))) return void toast('This PDF can’t be changed by PDFoundry.', true);
     const password = await protectSheet(picked);
     if (!password) return;
-    await api.save(picked, await pdf.protect(bytes, password));
+    try {
+      await api.save(picked, await pdf.protect(bytes, password));
+    } catch (e) {
+      // Changed by another app while the sheet was open (or gone): nothing was written.
+      return void toast(e instanceof SaveConflict ? `${e.message.replace(/\.$/, '')}. Nothing was changed; try again.` : message(e), true);
+    }
     toast(`“${title(picked)}” is now protected with a password.`);
     await this.library.refresh();
   }

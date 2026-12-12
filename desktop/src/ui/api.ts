@@ -1,9 +1,19 @@
 // The window's typed view of the main process (handlers in src/main/main.ts).
-import type { InkKind, PartExtension, RecentFile, Settings } from '../main/store.ts';
+import type { InkKind, PartExtension, RecentFile, RecoveryRecord, SaveResult, Settings } from '../main/store.ts';
 import type { UpdateState } from '../main/updater.ts';
 import type { OcrWord } from '../main/ocr.ts';
 
-export type { InkKind, RecentFile, Settings, UpdateState };
+export type { InkKind, RecentFile, RecoveryRecord, Settings, UpdateState };
+
+/** Save did not write: another app changed the file since it was read (`changed`), or it can't be reached (`missing`). */
+export class SaveConflict extends Error {
+  readonly reason: 'changed' | 'missing';
+  constructor(reason: 'changed' | 'missing', file: string) {
+    const name = file.replace(/^.*[\\/]/, '');
+    super(reason === 'changed' ? `“${name}” was changed outside PDFoundry` : `“${name}” can’t be reached right now.`);
+    this.reason = reason;
+  }
+}
 export type { OcrWord };
 
 export type AppInfo = {
@@ -40,7 +50,13 @@ export const api = {
   openDialog: (): Promise<Opened> => bridge.call('openDialog'),
   openPaths: (paths: string[]): Promise<Opened> => bridge.call('openPaths', paths),
   read: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('read', file)),
-  save: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('save', file, bytes),
+  /** Reads a file to edit it: the main process keeps its baseline, so a later Save can tell whether it changed. */
+  openDocument: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('openDocument', file)),
+  /** Writes over the file, unless it changed since it was opened: then throws SaveConflict. `replace`: write anyway. */
+  save: async (file: string, bytes: Uint8Array, replace = false): Promise<void> => {
+    const result = (await bridge.call('save', file, bytes, replace)) as SaveResult | undefined;
+    if (result && 'conflict' in result) throw new SaveConflict(result.conflict, file);
+  },
   /** Asks where to save, writes the file and returns its path; null when the user cancels. */
   /** `keep`: files the new one must not replace (its sources, the open document). */
   saveAs: (suggested: string, bytes: Uint8Array, beside?: string, keep: string[] = []): Promise<string | null> => bridge.call('saveAs', suggested, bytes, beside, keep),
@@ -55,6 +71,18 @@ export const api = {
   saveParts: (folder: string, parts: { name: string; bytes: Uint8Array }[], keepBoth: boolean, keep: string[] = [], extension: PartExtension = 'pdf'): Promise<string[]> =>
     bridge.call('saveParts', folder, parts, keepBoth, keep, extension),
   forget: (file: string): Promise<void> => bridge.call('forget', file),
+  pin: (file: string): Promise<void> => bridge.call('pin', file),
+  unpin: (file: string): Promise<void> => bridge.call('unpin', file),
+  /** Keeps the open document's unsaved bytes for a crash (never those of a document opened with a password). */
+  writeRecovery: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('writeRecovery', file, bytes),
+  recoveries: (): Promise<RecoveryRecord[]> => bridge.call('recoveries'),
+  /** This run's kept changes of `file` are no longer needed (saved elsewhere, given up, or none left). */
+  dropRecovery: (file: string): Promise<void> => bridge.call('dropRecovery', file),
+  recover: async (id: string): Promise<{ path: string; bytes: Uint8Array; missing: boolean }> => {
+    const found = await bridge.call('recover', id);
+    return { ...found, bytes: new Uint8Array(found.bytes) };
+  },
+  discardRecovery: (id: string): Promise<void> => bridge.call('discardRecovery', id),
   clearRecent: (): Promise<void> => bridge.call('clearRecent'),
   reveal: (file: string): Promise<void> => bridge.call('reveal', file),
   pickImages: (): Promise<PickedImage[]> => bridge.call('pickImages'),
@@ -81,6 +109,8 @@ export const api = {
   devWrite: (name: string, bytes: Uint8Array): Promise<string> => bridge.call('devWrite', name, bytes),
   devAnswer: (answer: { save?: string; pick?: string; folder?: string }): Promise<void> => bridge.call('devAnswer', answer),
   devRead: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('devRead', file)),
+  devWriteOver: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('devWriteOver', file, bytes),
+  devRecovery: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('devRecovery', file, bytes),
   devCapture: (name: string): Promise<void> => bridge.call('devCapture', name),
   devDone: (result: unknown): Promise<void> => bridge.call('devDone', result),
 

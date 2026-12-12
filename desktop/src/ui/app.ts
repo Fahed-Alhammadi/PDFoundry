@@ -109,6 +109,11 @@ async function start(): Promise<void> {
     },
     print: () => void reader.print(),
     undo: () => void reader.undo(),
+    redo: () => void reader.redo(),
+    contents: () => reader.showContents(),
+    info: () => {
+      if (reader.file) void reader.documentInfo();
+    },
     find: () => reader.toggleFind(true),
     zoomIn: () => reader.zoomBy(1.2),
     zoomOut: () => reader.zoomBy(1 / 1.2),
@@ -136,9 +141,21 @@ async function start(): Promise<void> {
     }
   });
 
+  // Redo's second shortcut on Windows and Linux (the Edit menu has Ctrl+Y). Not while typing in a field.
+  window.addEventListener('keydown', (e) => {
+    if (info.platform === 'darwin' || !e.ctrlKey || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.('input, textarea, select, [contenteditable="true"]') || !reader.file) return;
+    e.preventDefault();
+    void reader.redo();
+  });
+
   setUpdate(info.update);
   show('documents');
   await library.refresh();
+  // Unsaved changes left by a run that ended before they were saved (never during the self-test's own run): asked
+  // about before any file the system asked us to open is handed over (`ready`), so opening never races the question.
+  if (!info.selfTest && !info.shots) await reader.offerRecoveries();
   api.ready();
 
   if (info.selfTest || info.shots) void runDemo(info, { library, reader, settings, tools, show });

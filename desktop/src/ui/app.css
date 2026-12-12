@@ -524,3 +524,41 @@ button.row:hover { background: var(--hover); }
 }
 .sign-field:hover { background: rgba(0, 54, 255, 0.14); }
 .reader:is(.placing, .inking, .marking) :is(.annotationLayer section, .sign-field) { pointer-events: none; }
+
+/* Pinned files: a heading above each part of the recent list, and a small pin beside the name. */
+.grid-heading { grid-column: 1 / -1; margin: 4px 0 -10px; font-size: 13px; font-weight: 650; color: var(--muted); }
+.pin-mark { display: inline-grid; place-items: center; margin-right: 4px; color: var(--ember); vertical-align: -1px; }
+
+/* Contents: the document's outline, nested. */
+.dialog.contents { width: min(520px, 100%); }
+.contents-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 1px; }
+.contents-list .contents-list { padding-left: 18px; }
+.contents-entry { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: none; text-align: left; }
+.contents-entry:hover:not(:disabled) { background: var(--hover); }
+.contents-entry span:first-child { flex: 1; min-width: 0; }
+.contents-page { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+/* Document Info: grouped rows, like Settings. */
+.dialog.document-info { width: min(520px, 100%); }
+.info-group { display: grid; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+.info-row { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 12px; min-height: 40px; padding: 6px 14px; }
+.info-row + .info-row { border-top: 1px solid var(--line); }
+.info-row > span:first-child { color: var(--muted); font-size: 13px; }
+.info-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.info-row.editable input { width: 100%; border-color: transparent; background: none; padding-left: 0; }
+.info-row.editable input:focus { border-color: var(--line); background: var(--paper); padding-left: 8px; }
+
+/* Crop: the page with the rectangle to keep; outside it is shaded. */
+.crop-layout { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: start; }
+.crop-preview { position: relative; background: #fff; box-shadow: var(--page-shadow); overflow: hidden; touch-action: none; }
+.crop-sheet { position: absolute; inset: 0; width: 100%; height: 100%; }
+.crop-box { position: absolute; border: 1.5px solid var(--ember); box-shadow: 0 0 0 999px rgba(18, 20, 28, 0.42); cursor: move; touch-action: none; }
+.crop-box .corner { position: absolute; width: 14px; height: 14px; border: 1.5px solid var(--ember); border-radius: 50%; background: #fff; }
+.crop-box .corner.nw { left: -7px; top: -7px; cursor: nwse-resize; }
+.crop-box .corner.se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.crop-box .corner.ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.crop-box .corner.sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+.crop-fields .split-options { margin-top: 0; }
+.crop-fields .split-option input[type="text"] { max-width: 160px; }
+.dialog.crop .dialog-actions .spacer { flex: 1; }
+@media (max-width: 620px) { .crop-layout { grid-template-columns: 1fr; } }

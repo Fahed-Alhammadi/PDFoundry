@@ -150,7 +150,7 @@ test('the open document stays on the recent list, and parts never replace a rece
 test('aFailedProtectedSaveLeavesTheOldFile', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pdfoundry-protected-save-'));
   const fs = createRequire(import.meta.url)('node:fs') as typeof import('node:fs');
-  const real = { rename: fs.renameSync, write: fs.writeFileSync };
+  const real = { rename: fs.renameSync, write: fs.writeSync };
   try {
     const file = join(root, 'Lease.pdf');
     writeFileSync(file, await pdf.protect(await sample(3), 'pw'));
@@ -161,16 +161,13 @@ test('aFailedProtectedSaveLeavesTheOldFile', async () => {
     const edited = await pdf.protect(await pdf.deletePages(open.bytes, [0]), 'pw');
 
     // The disk fills up half way through writing, and then the last step (the rename) fails.
-    fs.writeFileSync = ((target: string, data: Uint8Array, ...rest: unknown[]) => {
-      if (String(target).endsWith('.part')) {
-        real.write(target, data.subarray(0, data.length >> 1));
-        throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
-      }
-      return (real.write as (...a: unknown[]) => void)(target, data, ...rest);
-    }) as typeof fs.writeFileSync;
+    fs.writeSync = ((fd: number, data: Uint8Array) => {
+      real.write(fd, data, 0, data.length >> 1);
+      throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+    }) as unknown as typeof fs.writeSync;
     syncBuiltinESMExports();
     assert.throws(() => store.save(file, edited), /no space left/);
-    fs.writeFileSync = real.write;
+    fs.writeSync = real.write;
     fs.renameSync = (() => {
       throw Object.assign(new Error('rename failed'), { code: 'EIO' });
     }) as typeof fs.renameSync;
@@ -191,7 +188,7 @@ test('aFailedProtectedSaveLeavesTheOldFile', async () => {
     assert.equal(await pdf.pageCount((await pdf.unlock(readFileSync(file), 'pw'))!.bytes), 2);
   } finally {
     fs.renameSync = real.rename;
-    fs.writeFileSync = real.write;
+    fs.writeSync = real.write;
     syncBuiltinESMExports();
     rmSync(root, { recursive: true, force: true });
   }
