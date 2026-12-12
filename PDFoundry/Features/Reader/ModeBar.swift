@@ -2,7 +2,8 @@ import PDFKit
 import SwiftUI
 
 /// The reader's bottom bar. While reading it offers the modes (Markup, Fill & Sign, Pages) and Undo; in a mode it
-/// shows that mode's tools, with a close button on the left. Undo stays at the right end in every state.
+/// shows that mode's tools, with a close button on the left. Undo and Redo stay at the right end in every state
+/// (Command-Z and Shift-Command-Z on a hardware keyboard).
 ///
 /// Every button carries a title under its icon. When the titles don't fit (a small phone, large text) they get
 /// smaller, and at accessibility text sizes the bar shows icons only; the title is then still read out by
@@ -53,7 +54,13 @@ struct ModeBar: View {
 
                 RoundBarButton(title: "Undo", symbol: "arrow.uturn.backward") { model.undo() }
                     .disabled(!model.canUndo)
+                    .keyboardShortcut("z", modifiers: .command)
                     .glassEffectID("undo", in: glass)
+
+                RoundBarButton(title: "Redo", symbol: "arrow.uturn.forward") { model.redo() }
+                    .disabled(!model.canRedo)
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .glassEffectID("redo", in: glass)
             }
         }
         .padding(.horizontal, 16)
@@ -281,7 +288,7 @@ private struct BarLabel: View {
     }
 }
 
-/// A round glass button at either end of the bar: close and Undo.
+/// A round glass button at either end of the bar: close, Undo and Redo.
 private struct RoundBarButton: View {
     let title: String
     let symbol: String
