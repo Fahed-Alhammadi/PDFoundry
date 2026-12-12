@@ -172,7 +172,7 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
 
     // After a pin, the list goes to the top, where the pin is: it would otherwise keep its place by the card
     // that was on top, leaving the new pin out of sight.
-    var pinsAdded by remember { mutableStateOf(0) }
+    var pinsAdded by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     LaunchedEffect(pinsAdded) { if (pinsAdded > 0) grid.scrollToItem(0) }
 
     BackHandler(enabled = selecting) { endSelection() }
