@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(DocumentStore.self) private var store
     @Environment(SignatureStore.self) private var signatures
@@ -200,7 +201,20 @@ struct ReaderView: View {
                     open(tool)
                 }
             }
-            .onDisappear { model.syncFields() }
+            .onChange(of: scenePhase) { _, _ in
+                // Leaving the foreground: the last edit is written now, under a background task. Coming back:
+                // anything left waiting when background time ran out is written.
+                model.flushSaves()
+            }
+            .onDisappear {
+                model.syncFields()
+                // The Documents list refreshes at once; once the last save is on disk it refreshes again, so the
+                // thumbnail and size show the saved file.
+                Task {
+                    await model.saved()
+                    await store.refresh()
+                }
+            }
     }
 
     /// Opens a tool on the document. A document that can't be changed shows the read-only notice instead.

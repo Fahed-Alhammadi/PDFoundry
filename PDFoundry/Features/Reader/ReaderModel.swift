@@ -1016,6 +1016,8 @@ final class ReaderModel {
     /// Protect, Remove Password, Revert, Replace). Anything queued is dropped: this write holds the newest state.
     private func writeNow(_ data: Data, force: Bool = false) -> SaveChannel.Outcome {
         queuedData = nil
+        let task = backgroundGuard.begin {}
+        defer { task.finish() }
         return channel.write(job(data, force: force))
     }
 
@@ -1070,10 +1072,25 @@ final class ReaderModel {
         }
         guard savesInBackground else { return apply(writeNow(data)) }
         queuedData = data
-        if writer == nil {
-            writer = Task { await drainQueue() }
-        }
+        startDraining()
         return true
+    }
+
+    /// Asks the system for time to finish a save when the app leaves the foreground. Tests use a stand-in.
+    @ObservationIgnored var backgroundGuard: BackgroundGuard = AppBackgroundGuard()
+    /// The system ran out of background time: no new write is started until the app comes back.
+    @ObservationIgnored private var timeIsUp = false
+
+    private func startDraining() {
+        guard writer == nil, queuedData != nil else { return }
+        writer = Task { await drainQueue() }
+    }
+
+    /// The app is leaving the foreground (or coming back): a field still being typed in is taken, and the newest
+    /// waiting bytes are written now, under a background task.
+    func flushSaves() {
+        syncFields()
+        startDraining()
     }
 
     /// Saves now and returns whether the file was written, for actions that need to know (Protect, Remove
@@ -1092,7 +1109,11 @@ final class ReaderModel {
     /// Writes the queued bytes one batch after another, away from the main thread, until none are left or a
     /// write didn't go through.
     private func drainQueue() async {
-        while let data = queuedData, saveProblem == nil {
+        // Held until the queue is empty, so iOS doesn't suspend the app half way through overwriting a file.
+        timeIsUp = false
+        let task = backgroundGuard.begin { [weak self] in self?.timeIsUp = true }
+        defer { task.finish() }
+        while !timeIsUp, let data = queuedData, saveProblem == nil {
             queuedData = nil
             let outcome = await channel.writeInBackground(job(data, force: false))
             guard apply(outcome) else { break }

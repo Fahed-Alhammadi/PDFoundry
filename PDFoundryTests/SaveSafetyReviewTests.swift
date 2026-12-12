@@ -171,3 +171,95 @@ struct SaveSafetyReviewTests {
         #expect(store.pinned.isEmpty, "removing the file from PDFoundry drops its pin")
     }
 }
+
+/// Background saves keep the app alive until they are on disk, stop starting new writes when time runs out, and
+/// show a failed write the same way as before; the next edit tries again.
+@MainActor
+struct BackgroundSaveTests {
+    private let folder: URL
+
+    init() throws {
+        folder = try MarkupFixture.folder("BackgroundSaveTests")
+    }
+
+    /// Stands in for UIApplication's background tasks.
+    final class FakeGuard: BackgroundGuard {
+        var begun = 0
+        var ended = 0
+        var expireAtBegin = false
+
+        func begin(onExpire: @escaping @MainActor () -> Void) -> BackgroundToken {
+            begun += 1
+            let token = BackgroundToken { [weak self] in self?.ended += 1 }
+            if expireAtBegin { onExpire() }
+            return token
+        }
+    }
+
+    private func open() async throws -> (ReaderModel, URL, FakeGuard) {
+        let url = try MarkupFixture.write(MarkupFixture.textPDF(["First page", "Second page"]), named: "Doc.pdf", in: folder)
+        let (model, _) = await MarkupFixture.open(url, savesInBackground: true)
+        model.recovery = Recovery(folder: folder.appending(path: "Recovery"))
+        let fake = FakeGuard()
+        model.backgroundGuard = fake
+        return (model, url, fake)
+    }
+
+    private func sign(_ model: ReaderModel, y: CGFloat) {
+        MarkupFixture.place(MarkupFixture.signature, in: model, at: CGRect(x: 80, y: y, width: 150, height: 60))
+    }
+
+    private func saved(_ url: URL) -> Int { PDFDocument(url: url)?.page(at: 0)?.annotations.count ?? -1 }
+
+    @Test func everyBackgroundWriteRunsInsideABackgroundTask() async throws {
+        let (model, url, fake) = try await open()
+        sign(model, y: 150)
+        sign(model, y: 250)
+        await model.saved()
+        #expect(saved(url) == 2)
+        #expect(fake.begun >= 1)
+        #expect(fake.begun == fake.ended, "every task is ended")
+    }
+
+    @Test func whenTimeRunsOutNoNewWriteStartsAndForegroundCarriesOn() async throws {
+        let (model, url, fake) = try await open()
+        fake.expireAtBegin = true
+        sign(model, y: 150)
+        await model.saved()
+        #expect(saved(url) == 0, "no write is started once the system says time is up")
+        #expect(fake.begun == fake.ended)
+
+        fake.expireAtBegin = false
+        model.flushSaves() // back in the foreground
+        await model.saved()
+        #expect(saved(url) == 1, "the waiting edit is written")
+        #expect(fake.begun == fake.ended)
+    }
+
+    @Test func aFailedBackgroundWriteShowsTheErrorAndTheNextEditRetries() async throws {
+        let (model, url, fake) = try await open()
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+        sign(model, y: 150)
+        await model.saved()
+        #expect(model.errorMessage == "This file can't be changed where it is. You can save a copy in PDFoundry instead.")
+        #expect(model.saveProblem == nil, "not a conflict: saving isn't paused")
+        #expect(saved(url) == 0)
+
+        model.errorMessage = nil
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        sign(model, y: 250)
+        await model.saved()
+        #expect(saved(url) == 2, "the next edit writes everything")
+        #expect(model.errorMessage == nil)
+        #expect(fake.begun == fake.ended)
+    }
+
+    @Test func aConflictInTheBackgroundShowsTheDialog() async throws {
+        let (model, url, _) = try await open()
+        try MarkupFixture.textPDF(["Changed elsewhere"]).write(to: url)
+        sign(model, y: 150)
+        await model.saved()
+        #expect(model.saveProblem == .changedElsewhere)
+        #expect(model.showSaveProblem)
+    }
+}

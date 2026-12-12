@@ -1,4 +1,5 @@
 import CryptoKit
+import UIKit
 import Foundation
 
 /// What the file system says about a file without reading it: its modification date and size. Some providers
@@ -254,5 +255,46 @@ nonisolated final class SaveChannel: @unchecked Sendable {
             if let written { baseline = written }
             return outcome
         }
+    }
+}
+
+/// Ends a background task once, whichever comes first: the work finishing or the system running out of time.
+final class BackgroundToken {
+    private var end: (() -> Void)?
+
+    init(end: @escaping () -> Void) {
+        self.end = end
+    }
+
+    func finish() {
+        end?()
+        end = nil
+    }
+}
+
+/// Asks the system for time to finish work after the app leaves the foreground.
+protocol BackgroundGuard: AnyObject {
+    /// Begins a task. `onExpire` runs on the main actor if the system runs out of time first; the task is then
+    /// already ended.
+    func begin(onExpire: @escaping @MainActor () -> Void) -> BackgroundToken
+}
+
+/// UIApplication's background tasks.
+final class AppBackgroundGuard: BackgroundGuard {
+    func begin(onExpire: @escaping @MainActor () -> Void) -> BackgroundToken {
+        var identifier = UIBackgroundTaskIdentifier.invalid
+        var token: BackgroundToken?
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Save PDF") {
+            MainActor.assumeIsolated {
+                onExpire()
+                token?.finish()
+            }
+        }
+        let made = BackgroundToken {
+            if identifier != .invalid { UIApplication.shared.endBackgroundTask(identifier) }
+            identifier = .invalid
+        }
+        token = made
+        return made
     }
 }
