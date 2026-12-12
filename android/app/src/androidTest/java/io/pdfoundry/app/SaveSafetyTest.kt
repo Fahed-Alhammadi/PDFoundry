@@ -337,6 +337,159 @@ class SaveSafetyTest {
         }
     }
 
+    /** A save that is interrupted before it touches the real file. */
+    private fun interruptedPush(working: File) {
+        PdfEngine.addBlankPage(working, 0)
+        outside.writable = false
+        assertThrows(IOException::class.java) { runBlocking { store.push(working) } }
+        outside.writable = true
+    }
+
+    @Test
+    fun aValidPdfFromElsewhereWithoutAnEndMarkerIsNotTakenForOurHalfWrittenFile() {
+        runBlocking {
+            val lease = makePdf("Lease", 1)
+            val working = open(lease)
+            interruptedPush(working)
+            // Another app's valid PDF, followed by more than a kilobyte of trailing bytes after %%EOF.
+            lease.writeBytes(pdf("Elsewhere", 3) + ByteArray(4096) { ' '.code.toByte() })
+            val theirs = lease.readBytes()
+
+            val restarted = DocumentStore(context, outside, root)
+            restarted.start()
+
+            assertArrayEquals(theirs, lease.readBytes())
+            assertTrue(restarted.isHeld(working))
+            assertEquals(2, pageCount(working))
+        }
+    }
+
+    @Test
+    fun aFailedReadOfTheRealFileIsOutOfReachNotHalfWritten() {
+        runBlocking {
+            val lease = makePdf("Lease", 1)
+            val working = open(lease)
+            interruptedPush(working)
+            changeElsewhere(lease)
+            val theirs = lease.readBytes()
+            outside.failReads = true
+
+            val restarted = DocumentStore(context, outside, root)
+            restarted.start()
+            assertArrayEquals(theirs, lease.readBytes())
+            PdfEngine.addBlankPage(working, 0)
+            val error = assertThrows(SaveHeldException::class.java) { runBlocking { restarted.push(working) } }
+            assertEquals(Held.Unreachable, error.reason)
+            assertArrayEquals(theirs, lease.readBytes())
+
+            // Once it can be read, it is seen for what it is: changed elsewhere.
+            outside.failReads = false
+            assertEquals(Held.Changed, DocumentStore(context, outside, root).check(working))
+        }
+    }
+
+    @Test
+    fun anEmptiedRealFileAfterAnInterruptedSaveIsWrittenAgain() {
+        runBlocking {
+            val lease = makePdf("Lease", 1)
+            val working = open(lease)
+            interruptedPush(working)
+            lease.writeBytes(ByteArray(0))
+
+            val restarted = DocumentStore(context, outside, root)
+            restarted.start()
+
+            assertArrayEquals(working.readBytes(), lease.readBytes())
+            assertFalse(restarted.isHeld(working))
+        }
+    }
+
+    @Test
+    fun aHalfWrittenFileIsFinishedEvenAfterTheReaderWentBackToItsSnapshot() {
+        val lease = makePdf("Lease", 1)
+        val working = open(lease)
+        reader(working) { state ->
+            outside.cutShort = true
+            val version = state.version
+            state.edit { PdfEngine.addBlankPage(it, 0) }
+            state.settled(version)
+            outside.cutShort = false
+            // The reader went back to the document as it was; the real file holds half of the new one.
+            assertEquals(1, pageCount(working))
+        }
+        val restarted = DocumentStore(context, outside, root)
+        runBlocking { restarted.start() }
+        assertArrayEquals(working.readBytes(), lease.readBytes())
+        assertFalse(runBlocking { restarted.isHeld(working) })
+    }
+
+    @Test
+    fun anOldInterruptedSaveWithoutHashesDoesNotLookLikeAConflict() {
+        runBlocking {
+            val lease = makePdf("Lease", 1)
+            val working = open(lease)
+            // opened.json as 1.1.2 wrote it in the middle of a save: pushing, and no hashes.
+            val links = File(root, "opened.json")
+            val old = org.json.JSONArray(links.readText())
+            (0 until old.length()).forEach { index ->
+                val entry = old.getJSONObject(index)
+                listOf("hash", "before", "after", "held", "stale").forEach { entry.remove(it) }
+                entry.put("pushing", true)
+            }
+            links.writeText(old.toString())
+
+            val restarted = DocumentStore(context, outside, root)
+            PdfEngine.addBlankPage(working, 0)
+            outside.writable = false
+            assertThrows(IOException::class.java) { runBlocking { restarted.push(working) } }
+            outside.writable = true
+
+            val again = DocumentStore(context, outside, root)
+            again.start()
+            assertFalse(again.isHeld(working))
+            assertArrayEquals(working.readBytes(), lease.readBytes())
+        }
+    }
+
+    // Links whose file went away -----------------------------------------------------------------
+
+    @Test
+    fun heldEditsAreKeptWhenAccessToTheFileIsTakenAway() = runBlocking {
+        val lease = makePdf("Lease", 1)
+        val working = open(lease)
+        changeElsewhere(lease)
+        PdfEngine.addBlankPage(working, 0)
+        assertThrows(SaveHeldException::class.java) { runBlocking { store.push(working) } }
+        store.hold(working)
+
+        outside.kept.clear()
+        store.refresh()
+
+        val item = store.items.single()
+        assertTrue(item.unsaved)
+        assertTrue(working.exists())
+        assertEquals(2, pageCount(working))
+        assertEquals(Held.Unreachable, store.check(working))
+        // Save a Copy still works.
+        assertEquals(2, pageCount(store.saveCopy(working)))
+    }
+
+    @Test
+    fun anUnfinishedSaveIsKeptWhenAccessToTheFileIsTakenAway() {
+        runBlocking {
+            val lease = makePdf("Lease", 1)
+            val working = open(lease)
+            interruptedPush(working)
+
+            outside.kept.clear()
+            store.refresh()
+
+            assertTrue(store.items.single().unsaved)
+            assertTrue(store.isHeld(working))
+            assertEquals(2, pageCount(working))
+        }
+    }
+
     @Test
     fun aSaveInterruptedInThisSessionDoesNotLookLikeAChangeElsewhere() {
         runBlocking {

@@ -27,7 +27,7 @@ import java.io.File
  * One PDF in the list. [location] is set for a file opened where it lives ("On this device › Documents"):
  * [file] is then the app's working copy of it, and every change is written back to the real file.
  */
-data class PdfItem(val file: File, val pages: Int, val size: Long, val modified: Long, val locked: Boolean, val location: String? = null) {
+data class PdfItem(val file: File, val pages: Int, val size: Long, val modified: Long, val locked: Boolean, val location: String? = null, val unsaved: Boolean = false) {
     val name: String get() = file.nameWithoutExtension
     val inPlace: Boolean get() = location != null
     val detail: String
@@ -74,6 +74,9 @@ fun sameContents(a: File, b: File): Boolean {
         }
     }
 }
+
+/** How a save that did not finish ended, judged from the real file. */
+private enum class Interrupted { Finished, NeverStarted, HalfWritten, Changed, Unreachable }
 
 /** Why changes were kept in the app instead of being written to a file opened where it lives. */
 enum class Held { Changed, Unreachable }
@@ -162,23 +165,36 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                 loadLinks()
                 // Only links that are certainly dead are removed (the file was deleted, or access was
                 // taken away), one by one, so a file being opened at this moment is never lost.
+                // Changes not written to the real file (held, or a save that did not finish) are never
+                // deleted this way: the link stays, shown as not saved, and its file reads as out of reach,
+                // so the reader offers Save a Copy.
                 val kept = outside.kept()
-                links.filter { it.uri !in kept || !workingFile(it).exists() }.forEach { drop(it) }
+                links.filter { !workingFile(it).exists() || (it.uri !in kept && !it.held && !it.pushing) }.forEach { drop(it) }
+                val orphaned = links.filter { it.uri !in kept && it.pushing && !it.held }
+                if (orphaned.isNotEmpty()) {
+                    orphaned.forEach { it.held = true }
+                    saveLinks()
+                }
                 links.toList()
             }
-            directory.listFiles { file -> file.extension.equals("pdf", ignoreCase = true) }.orEmpty().map { describe(it, null) } +
-                opened.map { describe(workingFile(it), it.location) }
+            val library = directory.listFiles { file -> file.extension.equals("pdf", ignoreCase = true) }
+            Listing(library?.map { describe(it, null) }, opened.map { describe(workingFile(it), it.location, it.held) })
         }
-        items = scanned
+        items = scanned.library.orEmpty() + scanned.opened
         loaded = true
-        // A pin goes with its file: removed from the list, deleted, or its link dropped.
-        val present = scanned.mapNotNull { key(it.file) }.toSet()
-        val kept = pins.filter { it in present }
-        if (kept != pins) {
-            pins = kept
-            withContext(Dispatchers.IO) { savePins() }
+        // A pin goes with its file: removed from the list, deleted, or its link dropped. Not when the library
+        // folder could not be read this time: that would unpin every library document.
+        if (scanned.library != null) {
+            val present = items.mapNotNull { key(it.file) }.toSet()
+            val kept = pins.filter { it in present }
+            if (kept != pins) {
+                pins = kept
+                withContext(Dispatchers.IO) { savePins() }
+            }
         }
     }
+
+    private class Listing(val library: List<PdfItem>?, val opened: List<PdfItem>)
 
     // Pins -------------------------------------------------------------------------------------
 
@@ -190,16 +206,16 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
 
     fun isPinned(item: PdfItem): Boolean = key(item.file) in pins
 
-    fun pin(item: PdfItem) {
+    suspend fun pin(item: PdfItem) {
         val key = key(item.file) ?: return
         pins = pins - key + key
-        savePins()
+        withContext(Dispatchers.IO) { savePins() }
     }
 
-    fun unpin(item: PdfItem) {
+    suspend fun unpin(item: PdfItem) {
         val key = key(item.file) ?: return
         pins = pins - key
-        savePins()
+        withContext(Dispatchers.IO) { savePins() }
     }
 
     /** The pinned documents in the list, in the order they were pinned. */
@@ -216,7 +232,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         draft.renameTo(pinsFile)
     }
 
-    private fun describe(file: File, location: String?): PdfItem {
+    private fun describe(file: File, location: String?, unsaved: Boolean = false): PdfItem {
         var pages = 0
         var locked = false
         try {
@@ -228,7 +244,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         } catch (e: Exception) {
             pages = 0
         }
-        return PdfItem(file, pages, file.length(), file.lastModified(), locked, location)
+        return PdfItem(file, pages, file.length(), file.lastModified(), locked, location, unsaved)
     }
 
     // Files opened in place ------------------------------------------------------------------
@@ -317,9 +333,11 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
             }
             val after = sha256(file)
             // Noted first, so a save that is cut short (the app is closed, storage runs out) can be told
-            // apart later: finished (the file is [after]), never started ([before]), half-written (not a
-            // whole PDF), or overtaken by another app (anything else).
-            link.before = link.hash
+            // apart later: finished (the file is [after]), never started ([before]), half-written (empty, or
+            // the start of the bytes being written, kept beside the working copy until the outcome is known:
+            // the reader may put the working copy back), or overtaken by another app (anything else).
+            file.copyTo(pushingCopy(link), overwrite = true)
+            link.before = link.hash ?: outside.hash(link.uri)
             link.after = after
             link.pushing = true
             saveLinks()
@@ -329,6 +347,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     }
 
     private fun written(link: Link, hash: String) {
+        pushingCopy(link).delete()
         link.pushing = false
         link.before = null
         link.after = null
@@ -344,27 +363,30 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
      * matching date and size, or the same contents); a provider that reports no date is always read.
      */
     private fun check(link: Link): Held? {
+        // Access taken away (the file was deleted, or its app removed): the edits can only be saved as a copy.
+        if (link.uri !in outside.kept()) return Held.Unreachable
         val stamp = outside.stamp(link.uri) ?: return Held.Unreachable
         if (link.stale) return Held.Changed
         if (link.pushing) {
             // Left by an older version, which kept no hashes: its rule was to write the working copy again.
             if (link.after == null) return null
-            val now = outside.hash(link.uri) ?: return Held.Unreachable
-            return when {
-                now == link.after -> {
-                    link.pushing = false
-                    link.hash = now
-                    link.stamp = stamp
+            return when (interrupted(link)) {
+                Interrupted.Finished -> {
+                    finished(link, stamp)
                     null
                 }
-                now == link.before -> {
+                Interrupted.NeverStarted -> {
                     link.pushing = false
+                    link.before = null
+                    link.after = null
                     link.stamp = stamp
+                    pushingCopy(link).delete()
                     null
                 }
                 // Our own half-written file: written over now.
-                !realIsWholePdf(link) -> null
-                else -> Held.Changed
+                Interrupted.HalfWritten -> null
+                Interrupted.Changed -> Held.Changed
+                Interrupted.Unreachable -> Held.Unreachable
             }
         }
         val baseline = link.hash ?: return Held.Changed
@@ -375,14 +397,38 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         return null
     }
 
-    /** True when the real file reads as a whole PDF (a header and an end-of-file marker). */
-    private fun realIsWholePdf(link: Link): Boolean {
-        val probe = File(workingFile(link).parentFile, "probe-${System.nanoTime()}.pdf")
+    /** Where the bytes of a save in progress are kept, beside the working copy (no document name starts with a dot). */
+    private fun pushingCopy(link: Link) = File(openedDirectory, "${link.id}/.pushing.pdf")
+
+    /**
+     * After a save that was started and not seen to finish: what the real file says happened. Half-written
+     * means empty, or a strict start of the bytes that were being written; anything else that is neither
+     * version is another app's. A file that can't be read is out of reach, never taken for half-written.
+     */
+    private fun interrupted(link: Link): Interrupted {
+        val now = outside.hash(link.uri) ?: return Interrupted.Unreachable
+        if (now == link.after) return Interrupted.Finished
+        if (now == link.before) return Interrupted.NeverStarted
+        val probe = File(workingFile(link).parentFile, ".probe-${System.nanoTime()}.pdf")
         return try {
-            outside.read(link.uri, probe) && isWholePdf(probe)
+            if (!outside.read(link.uri, probe)) Interrupted.Unreachable
+            else if (probe.length() == 0L || isStrictPrefix(probe, pushingCopy(link))) Interrupted.HalfWritten
+            else Interrupted.Changed
+        } catch (e: Exception) {
+            Interrupted.Unreachable
         } finally {
             probe.delete()
         }
+    }
+
+    /** The save finished; only the note that it did was lost. */
+    private fun finished(link: Link, stamp: Stamp) {
+        link.pushing = false
+        link.hash = link.after
+        link.before = null
+        link.after = null
+        link.stamp = stamp
+        pushingCopy(link).delete()
     }
 
     /** Remembers that the working copy holds changes the real file doesn't have, until they are written, reloaded or saved as a copy. */
@@ -414,7 +460,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
             val stamp = outside.stamp(link.uri) ?: return@withLock false
             val incoming = File(file.parentFile, file.name + ".incoming")
             try {
-                if (!outside.read(link.uri, incoming) || !isWholePdf(incoming)) return@withLock false
+                if (!outside.read(link.uri, incoming) || !isPdf(incoming)) return@withLock false
                 val hash = sha256(incoming)
                 if (!incoming.renameTo(file)) return@withLock false
                 link.hash = hash
@@ -427,6 +473,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
             link.after = null
             link.held = false
             link.stale = false
+            pushingCopy(link).delete()
             saveLinks()
             true
         }
@@ -474,22 +521,17 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                     false
                 }
             }
-            val now = outside.hash(link.uri) ?: return false
-            when {
-                // The save finished; only the note that it did was lost.
-                now == link.after -> {
-                    link.pushing = false
-                    link.before = null
-                    link.after = null
-                    link.hash = now
-                    link.stamp = stamp
+            when (interrupted(link)) {
+                Interrupted.Finished -> {
+                    val hash = link.after
+                    finished(link, stamp)
                     saveLinks()
                     // The reader may have gone back to the version before it (it was told the save failed).
-                    if (!file.exists() || sha256(file) != now) replaceWorkingCopy(link, stamp)
+                    if (!file.exists() || sha256(file) != hash) replaceWorkingCopy(link, stamp)
                     return true
                 }
                 // The write never reached the file, or left it half-written: write the working copy.
-                now == link.before || !realIsWholePdf(link) -> return try {
+                Interrupted.NeverStarted, Interrupted.HalfWritten -> return try {
                     outside.write(file, link.uri)
                     written(link, sha256(file))
                     true
@@ -497,14 +539,16 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                     false
                 }
                 // Another app wrote its own version meanwhile: keep the working copy, write nothing.
-                else -> {
+                Interrupted.Changed -> {
                     link.pushing = false
                     link.before = null
                     link.after = null
                     link.held = true
+                    pushingCopy(link).delete()
                     saveLinks()
                     return true
                 }
+                Interrupted.Unreachable -> return false
             }
         }
         if (!link.stale && stamp == link.stamp && stamp.modified != 0L && file.exists()) {
@@ -589,13 +633,26 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         draft.renameTo(linksFile)
     }
 
-    /** A PDF that was written to the end: the header, and an end-of-file marker in its last kilobyte. */
-    private fun isWholePdf(file: File): Boolean {
-        if (!isPdf(file)) return false
-        val length = file.length()
-        val tail = ByteArray(minOf(1024L, length).toInt())
-        java.io.RandomAccessFile(file, "r").use { it.seek(length - tail.size); it.readFully(tail) }
-        return String(tail, Charsets.ISO_8859_1).contains("%%EOF")
+    /** True when [part] is shorter than [whole] and holds exactly its first bytes. */
+    private fun isStrictPrefix(part: File, whole: File): Boolean {
+        if (!whole.exists() || part.length() >= whole.length()) return false
+        part.inputStream().use { a ->
+            whole.inputStream().use { b ->
+                val x = ByteArray(64 * 1024)
+                val y = ByteArray(64 * 1024)
+                while (true) {
+                    val read = a.read(x)
+                    if (read < 0) return true
+                    var filled = 0
+                    while (filled < read) {
+                        val more = b.read(y, filled, read - filled)
+                        if (more < 0) return false
+                        filled += more
+                    }
+                    for (index in 0 until read) if (x[index] != y[index]) return false
+                }
+            }
+        }
     }
 
     private fun isPdf(file: File): Boolean {

@@ -47,6 +47,8 @@ internal class FolderFiles(context: Context) : OutsideFiles(context) {
     var noDate = false
     /** How many writes reached the file. */
     var writes = 0
+    /** Copying the file fails (a cloud app hiccup), although its hash could be read. */
+    var failReads = false
 
     override fun keep(uri: Uri): Boolean = !handover && kept.add(uri)
     override fun release(uri: Uri) { kept.remove(uri) }
@@ -62,6 +64,7 @@ internal class FolderFiles(context: Context) : OutsideFiles(context) {
         writes++
         if (failAfterWrite) throw IOException("This file couldn't be saved where it is.")
     }
+    override fun read(uri: Uri, destination: File): Boolean = !failReads && super.read(uri, destination)
     override fun location(uri: Uri): String = "On this device › ${File(uri.path!!).parentFile!!.name}"
 }
 

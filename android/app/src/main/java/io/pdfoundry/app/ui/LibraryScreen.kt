@@ -275,9 +275,11 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                             onDelete = { deleteTargets = listOf(item) },
                             pinned = item in pinnedItems,
                             onPin = {
-                                if (item in pinnedItems) store.unpin(item) else {
-                                    store.pin(item)
-                                    pinsAdded++
+                                scope.launch {
+                                    if (item in pinnedItems) store.unpin(item) else {
+                                        store.pin(item)
+                                        pinsAdded++
+                                    }
                                 }
                             }
                         )
@@ -325,6 +327,7 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
             text = {
                 Text(
                     when {
+                        targets.any { it.unsaved } -> "Edits that were not saved to ${if (targets.size == 1) "the file" else "these files"} will be lost. Open it and choose Save a Copy to keep them."
                         targets.all { it.inPlace } -> if (targets.size == 1) "The file stays where it is: ${targets[0].location}." else "The files stay where they are."
                         targets.any { it.inPlace } -> "Files opened from other places stay where they are. The others are deleted, which can't be undone."
                         else -> "This can't be undone."
@@ -469,7 +472,7 @@ private fun DocumentCard(
     onPin: () -> Unit = {}
 ) {
     var menu by remember { mutableStateOf(false) }
-    Column(modifier.clip(RoundedCornerShape(12.dp)).semantics { contentDescription = listOfNotNull(item.name, item.detail, item.location).joinToString(", ") }) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).semantics { contentDescription = listOfNotNull(item.name, item.detail, item.location, if (item.unsaved) "Not saved" else null).joinToString(", ") }) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.76f).clip(RoundedCornerShape(12.dp)).background(Color.White)
                 .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
@@ -488,6 +491,8 @@ private fun DocumentCard(
                 Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 item.location?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                // Edits that could not be written to the real file: open it to save them as a copy.
+                if (item.unsaved) Text("Not saved", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             if (!selecting) Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, "More actions for ${item.name}") }
