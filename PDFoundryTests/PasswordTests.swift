@@ -43,7 +43,7 @@ struct PasswordTests {
 
     /// A model showing the document in a real PDFView, as the reader does.
     private func open(_ url: URL, password: String? = nil) async throws -> ReaderModel {
-        let model = ReaderModel(url: url)
+        let model = ReaderModel(url: url, savesInBackground: false)
         await model.load()
         if let password { #expect(model.unlock(with: password)) }
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
@@ -191,7 +191,7 @@ struct PasswordTests {
 
         try await store.protect(lease, password: "pw")
         #expect(try identity() == before, "the file is overwritten, not replaced, so its bookmark keeps working")
-        let model = ReaderModel(url: lease)
+        let model = ReaderModel(url: lease, savesInBackground: false)
         await model.load()
         #expect(model.unlock(with: "pw"))
         model.pagesDidChange() // a save from the reader

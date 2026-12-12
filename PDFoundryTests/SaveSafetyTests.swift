@@ -222,13 +222,13 @@ struct SaveSafetyTests {
         #expect(seen.isEmpty)
     }
 
-    @Test func anInterruptedWriteIsOfferedAndCanBeRestored() throws {
+    @Test func anInterruptedWriteIsOfferedAndCanBeRestored() async throws {
         let url = try MarkupFixture.write(Data("%PDF-1.4 old".utf8), named: "Lease.pdf", in: folder)
         // The app is killed half way: the file is cut short and the record stays behind.
         let record = try recovery.begin(target: url, previous: Data("%PDF-1.4 old".utf8), writing: Data("%PDF-1.4 new!".utf8))
         try Data("%PDF".utf8).write(to: url)
 
-        let pending = recovery.pending()
+        let pending = await recovery.pending()
         #expect(pending.count == 1)
         #expect(pending.first?.record.name == "Lease")
         #expect(pending.first?.record.id == record.id)
@@ -238,21 +238,21 @@ struct SaveSafetyTests {
         #expect(recovery.records().isEmpty)
     }
 
-    @Test func keepingTheCurrentFileDeletesTheRecord() throws {
+    @Test func keepingTheCurrentFileDeletesTheRecord() async throws {
         let url = try MarkupFixture.write(Data("%PDF-1.4 old".utf8), named: "Lease.pdf", in: folder)
         _ = try recovery.begin(target: url, previous: Data("%PDF-1.4 old".utf8), writing: Data("%PDF-1.4 new!".utf8))
         try Data("%PDF".utf8).write(to: url)
-        let pending = try #require(recovery.pending().first)
+        let pending = try #require(await recovery.pending().first)
         recovery.discard(pending)
         #expect(recovery.records().isEmpty)
         #expect(try Data(contentsOf: url) == Data("%PDF".utf8))
     }
 
-    @Test func aWriteThatFinishedBeforeTheCrashIsNotOffered() throws {
+    @Test func aWriteThatFinishedBeforeTheCrashIsNotOffered() async throws {
         let url = try MarkupFixture.write(Data("%PDF-1.4 old".utf8), named: "Lease.pdf", in: folder)
         _ = try recovery.begin(target: url, previous: Data("%PDF-1.4 old".utf8), writing: Data("%PDF-1.4 new!".utf8))
         try Data("%PDF-1.4 new!".utf8).write(to: url)
-        #expect(recovery.pending().isEmpty)
+        #expect(await recovery.pending().isEmpty)
         #expect(recovery.records().isEmpty, "the finished record is cleaned up")
     }
 

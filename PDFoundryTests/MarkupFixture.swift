@@ -39,8 +39,9 @@ enum MarkupFixture {
     }
 
     /// A model showing the file in a real PDFView, as the reader does.
-    static func open(_ url: URL, password: String? = nil) async -> (ReaderModel, PDFView) {
-        let model = ReaderModel(url: url)
+    /// Saves finish before each edit returns unless `savesInBackground` (the app's way) is asked for.
+    static func open(_ url: URL, password: String? = nil, savesInBackground: Bool = false) async -> (ReaderModel, PDFView) {
+        let model = ReaderModel(url: url, savesInBackground: savesInBackground)
         await model.load()
         if let password { _ = model.unlock(with: password) }
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))

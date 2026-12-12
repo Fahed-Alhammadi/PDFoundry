@@ -84,6 +84,8 @@ nonisolated struct Recovery: Sendable {
         var bookmark: Data
         /// SHA-256 of the bytes being written.
         var expected: Data
+        /// SHA-256 of the bytes the file held before (the copy), so a write that never started isn't offered.
+        var previous: Data?
         /// The file's name without ".pdf", for the question at launch.
         var name: String
         var created: Date
@@ -94,6 +96,9 @@ nonisolated struct Recovery: Sendable {
         let record: Record
         /// The file, if it can still be found.
         let target: URL?
+        /// The file was written again well after this save began (another app or device changed it since), so
+        /// putting the old version back would throw that newer change away.
+        var changedSince = false
         var id: String { record.id }
     }
 
@@ -104,7 +109,8 @@ nonisolated struct Recovery: Sendable {
     func begin(target: URL, previous: Data, writing data: Data) throws -> Record {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let record = Record(id: UUID().uuidString, bookmark: try target.bookmarkData(), expected: FileCheck.hash(data),
-                            name: target.deletingPathExtension().lastPathComponent, created: .now)
+                            previous: FileCheck.hash(previous), name: target.deletingPathExtension().lastPathComponent,
+                            created: .now)
         do {
             try previous.write(to: copyURL(for: record), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             try JSONEncoder().encode(record).write(to: recordURL(for: record.id), options: .atomic)
@@ -128,24 +134,37 @@ nonisolated struct Recovery: Sendable {
             .sorted { $0.created < $1.created }
     }
 
-    /// Records left by interrupted writes. A record whose file already holds the new bytes (the write finished
-    /// but the app stopped before cleaning up) is removed here.
-    func pending() -> [Pending] {
+    /// Records left by interrupted writes, read away from the main thread. A record is removed without asking when
+    /// its file holds the new bytes (the write finished, the clean-up didn't) or still the old ones (the write never
+    /// started). A file that can't be read right now (not downloaded, its provider signed out) is left for later.
+    @concurrent
+    func pending() async -> [Pending] {
         records().compactMap { record in
-            var stale = false
-            let target = try? URL(resolvingBookmarkData: record.bookmark, bookmarkDataIsStale: &stale)
-            if let target {
-                let current = FileAccess.with(target) { try? Data(contentsOf: target) }
-                if let current, FileCheck.hash(current) == record.expected {
-                    finish(record)
-                    return nil
-                }
-            }
             guard FileManager.default.fileExists(atPath: copyURL(for: record).path) else {
                 finish(record)
                 return nil
             }
-            return Pending(record: record, target: target)
+            var stale = false
+            guard let target = try? URL(resolvingBookmarkData: record.bookmark, bookmarkDataIsStale: &stale) else {
+                // The file is gone: the old version can still be kept as a new document.
+                return Pending(record: record, target: nil)
+            }
+            let current: Data? = FileAccess.with(target) {
+                var data: Data?
+                var error: NSError?
+                // Coordinated, so a file in iCloud is downloaded first rather than taken for a broken one.
+                NSFileCoordinator().coordinate(readingItemAt: target, options: [], error: &error) { data = try? Data(contentsOf: $0) }
+                return data
+            }
+            guard let current else { return nil }
+            let hash = FileCheck.hash(current)
+            if hash == record.expected || hash == record.previous {
+                finish(record)
+                return nil
+            }
+            let modified = FileStamp.read(target)?.date
+            let changedSince = modified.map { $0.timeIntervalSince(record.created) > 120 } ?? false
+            return Pending(record: record, target: target, changedSince: changedSince)
         }
     }
 
@@ -162,7 +181,8 @@ nonisolated struct Recovery: Sendable {
             var written = false
             var error: NSError?
             NSFileCoordinator().coordinate(writingItemAt: target, options: .forReplacing, error: &error) { url in
-                written = (try? previous.write(to: url)) != nil
+                // Read back: only a file that certainly holds the old version again counts as restored.
+                written = (try? previous.write(to: url)) != nil && (try? Data(contentsOf: url)) == previous
             }
             return written
         }
@@ -173,5 +193,66 @@ nonisolated struct Recovery: Sendable {
     /// Keeps the file as it is now.
     func discard(_ pending: Pending) {
         finish(pending.record)
+    }
+}
+
+/// The writes of one open document: one at a time, each checked against the baseline inside a coordinated write,
+/// and the baseline moved on after each write. Used from the main thread (explicit actions) and from a background
+/// task (autosave); the lock keeps them in order.
+nonisolated final class SaveChannel: @unchecked Sendable {
+    struct Job: Sendable {
+        var data: Data
+        var url: URL
+        /// The file is in PDFoundry's own folder: a temporary file is swapped in (no recovery copy needed).
+        var atomic: Bool
+        var recovery: Recovery?
+        /// Replace: write without comparing with the baseline.
+        var force: Bool
+    }
+
+    enum Outcome: Equatable, Sendable { case written, changed, missing, failed }
+
+    private let lock = NSLock()
+    private var baseline: FileBaseline?
+
+    func setBaseline(_ value: FileBaseline?) {
+        lock.withLock { baseline = value }
+    }
+
+    /// The same write, away from the calling actor.
+    @concurrent
+    func writeInBackground(_ job: Job) async -> Outcome {
+        write(job)
+    }
+
+    /// Writes `job.data` over the file, coordinated so iCloud Drive and other apps see one complete change. Unless
+    /// `force` is set, the file is first compared with the baseline, inside the same coordinated write, and left
+    /// alone if something else changed it.
+    func write(_ job: Job) -> Outcome {
+        lock.withLock {
+            var outcome = Outcome.failed
+            var written: FileBaseline?
+            var error: NSError?
+            NSFileCoordinator().coordinate(writingItemAt: job.url, options: .forReplacing, error: &error) { target in
+                if !job.force, let baseline {
+                    switch FileCheck.check(target, against: baseline) {
+                    case .changed:
+                        outcome = .changed
+                        return
+                    case .missing:
+                        outcome = .missing
+                        return
+                    case .unchanged:
+                        break
+                    }
+                }
+                if PDFOperations.writeInPlace(job.data, to: target, atomic: job.atomic, recovery: job.recovery) {
+                    outcome = .written
+                    written = FileBaseline(data: job.data, stamp: FileStamp.read(target))
+                }
+            }
+            if let written { baseline = written }
+            return outcome
+        }
     }
 }

@@ -29,7 +29,7 @@ struct FormFieldTests {
     }
 
     private func open(_ url: URL, password: String? = nil) async throws -> ReaderModel {
-        let model = ReaderModel(url: url)
+        let model = ReaderModel(url: url, savesInBackground: false)
         await model.load()
         if let password { #expect(model.unlock(with: password)) }
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))

@@ -48,22 +48,38 @@ struct RootView: View {
         }
         .alert(interruptedTitle, isPresented: Binding(get: { !interrupted.isEmpty }, set: { if !$0, !interrupted.isEmpty { interrupted.removeFirst() } })) {
             if let first = interrupted.first {
-                Button("Restore Previous Version") { restore(first) }
-                Button("Keep Current File", role: .cancel) { Recovery.shared.discard(first) }
+                if first.changedSince {
+                    // The file was changed after that save: keeping it is the safe choice.
+                    Button("Keep Current File") { Recovery.shared.discard(first) }
+                        .keyboardShortcut(.defaultAction)
+                    Button("Restore Previous Version", role: .destructive) { restore(first) }
+                } else {
+                    Button("Restore Previous Version") { restore(first) }
+                    Button("Keep Current File", role: .cancel) { Recovery.shared.discard(first) }
+                }
             }
         } message: {
-            Text(interrupted.first?.target == nil
-                 ? "The file can't be found now. Restoring keeps the previous version as a new document in PDFoundry."
-                 : "The file may be incomplete. You can put back the version from before that save.")
+            Text(interruptedMessage)
         }
         .task {
             await store.start()
-            interrupted = Recovery.shared.pending()
+            interrupted = await Recovery.shared.pending()
         }
     }
 
     private var interruptedTitle: String {
         "A save of “\(interrupted.first?.record.name ?? "")” was interrupted."
+    }
+
+    private var interruptedMessage: String {
+        guard let first = interrupted.first else { return "" }
+        if first.target == nil {
+            return "The file can't be found now. Restoring keeps the previous version as a new document in PDFoundry."
+        }
+        if first.changedSince {
+            return "The file has changed since then, perhaps in another app or on another device. Restoring would replace those changes with the version from before that save."
+        }
+        return "The file may be incomplete. You can put back the version from before that save."
     }
 
     private func restore(_ pending: Recovery.Pending) {

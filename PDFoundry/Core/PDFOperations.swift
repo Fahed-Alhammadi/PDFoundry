@@ -10,6 +10,7 @@ nonisolated enum PDFoundryError: LocalizedError, Equatable {
     case wrongPassword
     case limitedAccess(String)
     case protectedSource(String)
+    case changedElsewhere(String)
 
     var errorDescription: String? {
         switch self {
@@ -20,6 +21,7 @@ nonisolated enum PDFoundryError: LocalizedError, Equatable {
         case .alreadyProtected(let name): "“\(name)” is already protected with a password. To change it, open it, choose More › Remove Password, then protect it again."
         case .wrongPassword: "That password didn't work. Try again."
         case .protectedSource(let name): "“\(name)” is password protected, so it can't be merged. Use More › Remove Password first."
+        case .changedElsewhere(let name): "“\(name)” was changed outside PDFoundry, so it wasn't protected. Open it to choose which version to keep."
         case .limitedAccess(let name): "“\(name)” has restrictions set by its owner, so PDFoundry can't change it or copy its pages."
         }
     }
@@ -88,16 +90,14 @@ enum PDFOperations {
         // Atomic: a temporary file beside it, then swapped in, so the old file stays whole until the new one is.
         let writer = write ?? { data, url in try data.write(to: url, options: atomic ? .atomic : []) }
         let previous = atomic ? nil : try? Data(contentsOf: url)
-        let needed = Int64(data.count) + Int64(recovery == nil ? 0 : previous?.count ?? 0) + 1_000_000
-        if let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage, free > 0, free < needed {
-            return false
-        }
+        if let free = availableSpace(on: folder), free < Int64(data.count) + 1_000_000 { return false }
         var record: Recovery.Record?
         if let recovery, let previous {
-            // No copy, no write: without it a write cut short could not be undone.
-            guard let made = try? recovery.begin(target: url, previous: previous, writing: data) else { return false }
-            record = made
+            // A copy kept on disk until the new bytes are verified. Without room for it (it may be on another volume)
+            // or when it can't be made (a provider that refuses bookmarks), the copy in memory still rolls back a
+            // write that fails; only a write cut short by the app stopping can't be undone then.
+            let room = availableSpace(on: recovery.folder).map { $0 >= Int64(previous.count) + 1_000_000 } ?? true
+            if room { record = try? recovery.begin(target: url, previous: previous, writing: data) }
         }
         /// Puts the previous bytes back; the recovery record goes once they are certainly there.
         func rollBack() {
@@ -117,6 +117,17 @@ enum PDFOperations {
         }
         if let record { recovery?.finish(record) }
         return true
+    }
+
+    /// Free space on the volume of `folder` (or of its nearest existing parent), when the system says.
+    nonisolated static func availableSpace(on folder: URL) -> Int64? {
+        var place = folder
+        while !FileManager.default.fileExists(atPath: place.path), place.pathComponents.count > 1 {
+            place = place.deletingLastPathComponent()
+        }
+        guard let free = try? place.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage, free > 0 else { return nil }
+        return free
     }
 
     /// Whether `url` is directly inside `folder`.

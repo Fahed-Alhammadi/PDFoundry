@@ -25,7 +25,7 @@ struct ReaderToolModeTests {
 
     /// A model showing the document in a real PDFView, as the reader does.
     private func openModel() async throws -> (ReaderModel, PDFView) {
-        let model = ReaderModel(url: try makePDF())
+        let model = ReaderModel(url: try makePDF(), savesInBackground: false)
         await model.load()
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
         view.autoScales = true
@@ -43,7 +43,7 @@ struct ReaderToolModeTests {
     }
 
     @Test func toolModeStartsAtNone() async throws {
-        let model = ReaderModel(url: try makePDF())
+        let model = ReaderModel(url: try makePDF(), savesInBackground: false)
         #expect(model.toolMode == .none)
         await model.load()
         #expect(model.toolMode == .none)

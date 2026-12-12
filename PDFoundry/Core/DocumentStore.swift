@@ -15,6 +15,8 @@ nonisolated struct PDFItem: Identifiable, Hashable, Sendable {
     var location: String?
     /// The file is in iCloud and not on this device yet. It downloads when it is opened.
     var needsDownload = false
+    /// For a file opened in place: the id of its saved link, which stays the same when the file is moved or renamed.
+    var linkID: String?
 
     var id: URL { url }
 
@@ -127,7 +129,7 @@ final class DocumentStore {
         // right now (its app is signed out, a drive is unplugged) keeps its bookmark and comes back later.
         if !dead.isEmpty || !renewed.isEmpty {
             links = links.filter { !dead.contains($0.bookmark) }.map { link in
-                renewed[link.bookmark].map { Link(bookmark: $0, added: link.added) } ?? link
+                renewed[link.bookmark].map { Link(id: link.id, bookmark: $0, added: link.added) } ?? link
             }
         }
         // A later refresh has started and has newer facts: the list is left to it.
@@ -135,17 +137,19 @@ final class DocumentStore {
         let own = Set(kept.map { $0.url.standardizedFileURL })
         items = kept + linked.filter { !own.contains($0.url.standardizedFileURL) }
         isLoaded = true
-        prunePins(allLinksListed: linked.count >= links.count)
+        prunePins()
     }
 
     // MARK: Pins
 
     /// Pinned files, in the order they were pinned. Kept by identity: a document in PDFoundry by its file name,
-    /// a file opened in place by where it is. Pinning never copies or moves a file.
+    /// a file opened in place by its link (so it stays pinned when moved or renamed). Pinning never copies or
+    /// moves a file.
     private(set) var pinned: [String] = []
 
     func pinKey(_ item: PDFItem) -> String {
-        item.isExternal ? "file:" + item.url.standardizedFileURL.path : "library:" + item.url.lastPathComponent
+        if let link = item.linkID { return "link:" + link }
+        return item.isExternal ? "file:" + item.url.standardizedFileURL.path : "library:" + item.url.lastPathComponent
     }
 
     func isPinned(_ item: PDFItem) -> Bool { pinned.contains(pinKey(item)) }
@@ -178,22 +182,49 @@ final class DocumentStore {
         try? JSONEncoder().encode(keys).write(to: pinsFile, options: .atomic)
     }
 
-    /// Drops pins whose file is gone. A file opened in place that just can't be reached right now keeps its pin,
-    /// as it keeps its bookmark: when some link isn't listed, only pins of documents in PDFoundry are checked.
-    private func prunePins(allLinksListed: Bool) {
+    /// Drops pins whose file is gone: a document no longer in PDFoundry, or a link that was removed (the file was
+    /// deleted or taken off the list). A file opened in place that just can't be reached right now keeps its pin,
+    /// as it keeps its link.
+    private func prunePins() {
         let present = Set(items.map(pinKey))
-        setPins(pinned.filter { present.contains($0) || (!allLinksListed && $0.hasPrefix("file:")) })
+        let linked = Set(links.map { "link:" + $0.id })
+        setPins(pinned.filter { present.contains($0) || linked.contains($0) })
     }
 
     // MARK: Files opened in place
 
     fileprivate struct Link: Codable, Sendable {
+        /// Stays the same for as long as the file is on the list (pins refer to it).
+        var id: String
         var bookmark: Data
         var added: Date
+
+        init(id: String = UUID().uuidString, bookmark: Data, added: Date) {
+            self.id = id
+            self.bookmark = bookmark
+            self.added = added
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            // Links saved before ids existed get one when read (and keep it once the list is saved again).
+            id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+            bookmark = try container.decode(Data.self, forKey: .bookmark)
+            added = try container.decode(Date.self, forKey: .added)
+        }
     }
 
     private var links: [Link] {
-        get { (try? JSONDecoder().decode([Link].self, from: Data(contentsOf: linksFile))) ?? [] }
+        get {
+            guard let data = try? Data(contentsOf: linksFile),
+                  let decoded = try? JSONDecoder().decode([Link].self, from: data) else { return [] }
+            // Saved before links had ids: the ids just given out are saved, so they stay the same from now on.
+            struct Stored: Decodable { var id: String? }
+            if let stored = try? JSONDecoder().decode([Stored].self, from: data), stored.contains(where: { $0.id == nil }) {
+                try? JSONEncoder().encode(decoded).write(to: linksFile, options: .atomic)
+            }
+            return decoded
+        }
         set {
             try? FileManager.default.createDirectory(at: linksFile.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? JSONEncoder().encode(newValue).write(to: linksFile, options: .atomic)
@@ -552,20 +583,25 @@ final class DocumentStore {
 
     /// Protects the file at `url` with `password`, in place: the file itself is overwritten with the encrypted
     /// version (a file opened in place stays where it is; nothing is copied). An already protected file is refused.
-    /// If the file is open in a reader, the reader saves its last changes first and takes the password, so its next
-    /// save keeps the file protected.
+    /// If the file is open in a reader, the reader writes its own document with the password, through the same
+    /// check for outside changes as every save; a version changed elsewhere is then left alone (and the reader asks
+    /// what to keep). Otherwise the file on disk is encrypted, with a recovery copy while it is overwritten.
     func protect(_ url: URL, password: String) async throws {
         let name = url.deletingPathExtension().lastPathComponent
         guard !password.isEmpty else { throw PDFoundryError.wrongPassword }
-        let reader = openReader(for: url)
-        reader?.syncFields()
-        try await Self.protectFile(at: url, named: name, password: password, atomic: isInLibrary(url))
-        reader?.adoptProtection(password: password)
+        if let reader = openReader(for: url), reader.document != nil, !reader.isLocked {
+            reader.syncFields()
+            try reader.protectFromTools(password: password)
+        } else {
+            let atomic = isInLibrary(url)
+            try await Self.protectFile(at: url, named: name, password: password, atomic: atomic, recovery: atomic ? nil : .shared)
+        }
         await refresh()
     }
 
     @concurrent
-    private nonisolated static func protectFile(at url: URL, named name: String, password: String, atomic: Bool) async throws {
+    private nonisolated static func protectFile(at url: URL, named name: String, password: String, atomic: Bool,
+                                                recovery: Recovery?) async throws {
         guard let data = await readCoordinated(url), let document = PDFDocument(data: data) else {
             throw PDFoundryError.unreadable(name)
         }
@@ -575,7 +611,7 @@ final class DocumentStore {
             var error: NSError?
             // Coordinated, as the reader's saves are, so iCloud Drive and other apps see one complete change.
             NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { target in
-                written = PDFOperations.writeInPlace(document, to: target, password: password, atomic: atomic)
+                written = PDFOperations.writeInPlace(document, to: target, password: password, atomic: atomic, recovery: recovery)
             }
             return written
         }
@@ -699,7 +735,8 @@ extension DocumentStore {
                     modified: max(values?.contentModificationDate ?? .distantPast, link.added),
                     isLocked: document?.isLocked ?? false,
                     location: location(of: url),
-                    needsDownload: waiting
+                    needsDownload: waiting,
+                    linkID: link.id
                 ))
                 return true
             }

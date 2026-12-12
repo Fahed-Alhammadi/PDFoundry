@@ -157,8 +157,11 @@ final class ReaderModel {
     }
 
     /// Does no work: SwiftUI may create a model more than once for the same screen. `load` reads the file.
-    init(url: URL) {
+    /// `savesInBackground`: autosaves write the file away from the main thread, one after another (the app). Tests
+    /// that read the file straight after an edit pass false, so each save is finished when the edit returns.
+    init(url: URL, savesInBackground: Bool = true) {
         self.url = url
+        self.savesInBackground = savesInBackground
     }
 
     /// Reads the file, away from the main thread, and shows it. Only the first call does anything.
@@ -177,7 +180,7 @@ final class ReaderModel {
         // The document is built from the bytes in memory, which are also the original kept for Revert.
         adopt(data.flatMap(PDFDocument.init(data:)))
         original = document == nil ? nil : data
-        baseline = data.map { FileBaseline(data: $0, stamp: FileStamp.read(url)) }
+        channel.setBaseline(data.map { FileBaseline(data: $0, stamp: FileStamp.read(url)) })
         isLoading = false
     }
 
@@ -220,15 +223,6 @@ final class ReaderModel {
 
     static let passwordNotice = "Saving will set this document's password to the one you entered."
 
-    /// The file was protected elsewhere (Tools) while it is open here: every later save keeps that password.
-    /// The document in memory is the same as the file, so nothing needs reading again.
-    func adoptProtection(password newPassword: String) {
-        guard canEdit else { return }
-        setPassword(newPassword)
-        // PDFoundry itself wrote the file: that is the version the next save compares with.
-        if let data = try? Data(contentsOf: url) { baseline = FileBaseline(data: data, stamp: FileStamp.read(url)) }
-    }
-
     private func setPassword(_ value: String?) {
         password = value
         isProtected = value != nil
@@ -244,7 +238,7 @@ final class ReaderModel {
         guard canEdit, password == nil, !newPassword.isEmpty else { return false }
         syncFields()
         setPassword(newPassword)
-        guard save() else {
+        guard saveNow() else {
             setPassword(nil)
             return false
         }
@@ -266,7 +260,7 @@ final class ReaderModel {
         let previous = self.document
         self.document = plain
         setPassword(nil)
-        guard save() else {
+        guard saveNow() else {
             self.document = previous
             setPassword(old)
             return false
@@ -1004,42 +998,30 @@ final class ReaderModel {
     var showSaveProblem = false
     /// Where copies of files are kept while they are overwritten in place. Tests use their own folder.
     @ObservationIgnored var recovery: Recovery? = .shared
-    /// The file as it was last read or written here, to tell whether something else changed it since.
-    @ObservationIgnored private var baseline: FileBaseline?
+    /// Writes one at a time and keeps the baseline: the file as it was last read or written here.
+    @ObservationIgnored private let channel = SaveChannel()
+    @ObservationIgnored private let savesInBackground: Bool
+    /// The newest bytes waiting to be written in the background. A later edit replaces them (only the newest state
+    /// matters), so a burst of edits becomes one or two writes, in order.
+    @ObservationIgnored private var queuedData: Data?
+    @ObservationIgnored private var writer: Task<Void, Never>?
 
-    private enum WriteOutcome { case written, changed, missing, failed }
-
-    /// Writes `data` over the file, coordinated so iCloud Drive and other apps see one complete change. Unless
-    /// `force` is set, the file is first compared with the baseline, inside the same coordinated write, and left
-    /// alone if something else changed it.
-    private func writeToSource(_ data: Data, force: Bool = false) -> WriteOutcome {
+    private func job(_ data: Data, force: Bool) -> SaveChannel.Job {
         let atomic = PDFOperations.isInsideFolder(url, URL.documentsDirectory)
-        let baseline = self.baseline
         // Files in PDFoundry's folder are swapped in whole; only overwrites need a recovery copy.
-        let recovery = atomic ? nil : self.recovery
-        var outcome = WriteOutcome.failed
-        var written: FileBaseline?
-        var error: NSError?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { target in
-            if !force, let baseline {
-                switch FileCheck.check(target, against: baseline) {
-                case .changed:
-                    outcome = .changed
-                    return
-                case .missing:
-                    outcome = .missing
-                    return
-                case .unchanged:
-                    break
-                }
-            }
-            if PDFOperations.writeInPlace(data, to: target, atomic: atomic, recovery: recovery) {
-                outcome = .written
-                written = FileBaseline(data: data, stamp: FileStamp.read(target))
-            }
-        }
-        if let written { self.baseline = written }
-        return outcome
+        return SaveChannel.Job(data: data, url: url, atomic: atomic, recovery: atomic ? nil : recovery, force: force)
+    }
+
+    /// Writes now, on the calling thread, after any write in progress (explicit actions that need the result:
+    /// Protect, Remove Password, Revert, Replace). Anything queued is dropped: this write holds the newest state.
+    private func writeNow(_ data: Data, force: Bool = false) -> SaveChannel.Outcome {
+        queuedData = nil
+        return channel.write(job(data, force: force))
+    }
+
+    /// Waits until every queued save has been written.
+    func saved() async {
+        while let writer { await writer.value }
     }
 
     private func report(_ problem: SaveProblem) {
@@ -1052,37 +1034,90 @@ final class ReaderModel {
         document?.dataRepresentation(options: PDFOperations.writeOptions(password: password))
     }
 
+    /// Applies a write's result. Returns whether the file was written.
+    @discardableResult
+    private func apply(_ outcome: SaveChannel.Outcome) -> Bool {
+        switch outcome {
+        case .written:
+            canRevert = original != nil
+            return true
+        case .changed:
+            queuedData = nil
+            report(.changedElsewhere)
+        case .missing:
+            queuedData = nil
+            report(.unreachable)
+        case .failed:
+            queuedData = nil
+            errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
+        }
+        return false
+    }
+
     /// Writes the document to the file it was opened from. Called after every change.
-    /// Returns false when the file was not written: with `errorMessage` set when it couldn't be, or with
-    /// `saveProblem` set when it was changed elsewhere or can't be reached (later saves then wait for the user).
+    /// In the app the write is queued and done away from the main thread (true means queued); its result shows up
+    /// as `errorMessage` or `saveProblem`. Otherwise returns false when the file was not written: with
+    /// `errorMessage` set when it couldn't be, or with `saveProblem` set when it was changed elsewhere or can't be
+    /// reached (later saves then wait for the user).
     @discardableResult
     func save() -> Bool {
+        guard document != nil, canEdit else { return true }
+        guard saveProblem == nil else { return false }
+        // Made here: the document is only touched on the main thread.
+        guard let data = currentData else {
+            errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
+            return false
+        }
+        guard savesInBackground else { return apply(writeNow(data)) }
+        queuedData = data
+        if writer == nil {
+            writer = Task { await drainQueue() }
+        }
+        return true
+    }
+
+    /// Saves now and returns whether the file was written, for actions that need to know (Protect, Remove
+    /// Password). Waits for a background write in progress first.
+    @discardableResult
+    func saveNow() -> Bool {
         guard document != nil, canEdit else { return true }
         guard saveProblem == nil else { return false }
         guard let data = currentData else {
             errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
             return false
         }
-        switch writeToSource(data) {
-        case .written:
-            canRevert = original != nil
-            return true
-        case .changed:
-            report(.changedElsewhere)
-        case .missing:
-            report(.unreachable)
-        case .failed:
-            errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
+        return apply(writeNow(data))
+    }
+
+    /// Writes the queued bytes one batch after another, away from the main thread, until none are left or a
+    /// write didn't go through.
+    private func drainQueue() async {
+        while let data = queuedData, saveProblem == nil {
+            queuedData = nil
+            let outcome = await channel.writeInBackground(job(data, force: false))
+            guard apply(outcome) else { break }
         }
-        return false
+        writer = nil
+    }
+
+    /// Protect from the Tools tab while this reader shows the file: the reader's own document is written with the
+    /// password, through the same check as every save, so a version changed elsewhere is never overwritten.
+    func protectFromTools(password newPassword: String) throws {
+        guard let document, !document.isEncrypted, password == nil else { throw PDFoundryError.alreadyProtected(title) }
+        guard canEdit else { throw PDFoundryError.limitedAccess(title) }
+        guard protect(with: newPassword) else {
+            if saveProblem == .changedElsewhere { throw PDFoundryError.changedElsewhere(title) }
+            errorMessage = nil
+            throw PDFoundryError.writeFailed
+        }
     }
 
     /// Replace: writes the edits over the version changed elsewhere, which is lost.
     @discardableResult
     func replaceSource() -> Bool {
-        guard document != nil, canEdit, let data = currentData else { return false }
         syncFields()
-        guard writeToSource(data, force: true) == .written else {
+        guard document != nil, canEdit, let data = currentData else { return false }
+        guard case .written = writeNow(data, force: true) else {
             errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
             return false
         }
@@ -1117,7 +1152,8 @@ final class ReaderModel {
         clearHistory()
         original = data
         canRevert = false
-        baseline = FileBaseline(data: data, stamp: FileStamp.read(url))
+        queuedData = nil
+        channel.setBaseline(FileBaseline(data: data, stamp: FileStamp.read(url)))
         saveProblem = nil
         showSaveProblem = false
         adopt(loaded)
@@ -1131,7 +1167,8 @@ final class ReaderModel {
         url = copy
         access = FileAccess(copy)
         let data = try? Data(contentsOf: copy)
-        baseline = data.map { FileBaseline(data: $0, stamp: FileStamp.read(copy)) }
+        queuedData = nil
+        channel.setBaseline(data.map { FileBaseline(data: $0, stamp: FileStamp.read(copy)) })
         original = data
         canRevert = false
         saveProblem = nil
@@ -1153,7 +1190,7 @@ final class ReaderModel {
             errorMessage = "The original couldn't be put back."
             return false
         }
-        switch writeToSource(data) {
+        switch writeNow(data) {
         case .written:
             break
         case .changed:
