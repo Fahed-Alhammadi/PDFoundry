@@ -1,6 +1,8 @@
-Easier to use with large text and on tablets:
-• Tool descriptions are no longer cut off.
-• Search results show the word you searched for, and Close stays above the keyboard.
-• The password dialog keeps its buttons above the keyboard.
-• Picking one PDF with Open PDF now opens it straight away.
-• Larger buttons for ordering files in Merge.
+Safer saving and new tools:
+• If another app changed the file, PDFoundry asks before saving: Save a Copy, Reload or Replace.
+• An interrupted save is finished safely, never over a newer version.
+• Redo, next to Undo.
+• Contents: jump through the PDF's table of contents.
+• Document Info: edit title, author, subject and keywords.
+• Pin documents to the top of the list.
+• Crop pages in the page organizer.

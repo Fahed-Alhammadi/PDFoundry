@@ -53,9 +53,9 @@ The phone apps are native: Swift and SwiftUI on iPhone and iPad, Kotlin and Jetp
 
 | Platform | Version | Status |
 |---|---|---|
-| iPhone and iPad | 1.1.0 | Ready for App Store review. Available to testers on TestFlight |
-| Android | 1.1.2 | In closed testing on Google Play |
-| macOS, Windows and Linux | 1.5.1 | Released. [Download](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). The Mac app is signed and notarized |
+| iPhone and iPad | 1.1.0 | Waiting for App Store review. Newer builds with the features below are on TestFlight |
+| Android | 1.2.0 | In closed testing on Google Play |
+| macOS, Windows and Linux | 1.6.0 | Released. [Download](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). The Mac app is signed and notarized |
 
 Store links for the phone apps will be added here and on the [website](https://fahed-alhammadi.github.io/PDFoundry/) when the apps are public.
 
@@ -68,7 +68,7 @@ Store links for the phone apps will be added here and on the [website](https://f
 | **Merge** | Select documents, drag them into order, merge | Select documents, order them with arrows, merge | Select documents, order them with arrows, merge |
 | **Split** | Split a PDF into every page, every few pages, or the page ranges you type. The original is not changed | Same | Same, into a folder you choose |
 | **Tools** | A Tools tab in four sections. Create: Scan Document, Create from Photos, Export as Images. Combine & split: Merge PDFs, Extract Pages, Split PDF. Protect & optimize: Password-protect, Compress, Redact. Enhance: Make Searchable, Page Numbers, Watermark | Same | A Tools page in the sidebar with the same sections and tools, except scanning: Create from Images instead of Scan Document and Create from Photos |
-| **Reader** | A bar with three labelled groups: Markup, Fill & Sign and Pages, plus Undo. Page Numbers, Watermark and Make Searchable are also in the More menu | Same | Same |
+| **Reader** | A bar with three labelled groups: Markup, Fill & Sign and Pages, plus Undo and Redo. Contents jumps through the PDF's table of contents. Document Info shows file details and edits title, author, subject and keywords. Page Numbers, Watermark and Make Searchable are also in the More menu | Same | Same |
 | **Markup** | Select text, then highlight (four colours), underline or strike through. Shapes: rectangle, ellipse, line and arrow. Comments as sticky notes | Same | Same |
 | **Marks** | Every mark is a real PDF annotation, so other PDF apps show it. Tap a mark later, even after reopening the file, to move, resize or delete it. Highlights, underlines and strikethroughs can be deleted but not moved | Same | Same, with a click |
 | **Redact** | Draw boxes or select text, then tap **Apply**. Each redacted page becomes an image, so the hidden text is really gone from the file | Same | Same |
@@ -77,9 +77,10 @@ Store links for the phone apps will be added here and on the [website](https://f
 | **Text and drawing** | Type anywhere. Draw with a finger or Apple Pencil | Type anywhere (Arabic shapes correctly). Draw with a finger or stylus, or with a highlighter pen | Type anywhere (Arabic shapes correctly). Draw with the mouse or a pen, or with a highlighter pen |
 | **Fill & Sign** | Signature, Initials, Text, Date, ✓ and ✗. Draw a signature or initials once, reuse them, drag and resize before placing | Same (✓ and ✗ share one Mark button on narrow phones) | Same |
 | **Forms** | Fill in a PDF's own form fields: text, check boxes, radio buttons, lists, and signature fields. Values stay real form fields, so other apps can still read and change them | Same | Same |
-| **Pages** | Reorder by dragging. Rotate, duplicate, extract, delete, add blank pages | Reorder with arrows. Rotate, duplicate, extract, delete, add blank pages | Reorder by dragging or with arrows. Rotate, duplicate, extract, delete, add blank pages |
-| **Undo** | Undo recent edits. Revert to Original puts the file back as it was when you opened it | Undo the last ten changes while the document is open. Revert to original puts the file back as it was when you opened it | Undo the last ten changes; nothing is written until you save |
-| **Manage** | Rename, duplicate, share, print, delete. A file opened where it is can be removed from the list or copied into the app; the file itself is not touched. A file opened twice is listed once | Same | Save, Save As, print. A list of recent files |
+| **Pages** | Reorder by dragging. Rotate, duplicate, extract, delete, add blank pages, crop | Reorder with arrows. Rotate, duplicate, extract, delete, add blank pages, crop | Reorder by dragging or with arrows. Rotate, duplicate, extract, delete, add blank pages, crop |
+| **Undo** | Undo and redo recent edits. Revert to Original puts the file back as it was when you opened it | Undo and redo the last ten changes while the document is open. Revert to original puts the file back as it was when you opened it | Undo and redo the last ten changes; nothing is written until you save |
+| **Safe saving** | Before every save PDFoundry checks whether another app or device changed the file. If so, nothing is written and you choose: Save a Copy, Reload or Replace. A save that was interrupted can be undone at the next launch | Same check. A save that was cut short is finished only when the file is certainly the half-written one, never over a newer version | Same check. Saves are flushed to disk before the file is swapped in, and unsaved changes are kept for recovery if the app closes unexpectedly (not for password-protected files) |
+| **Manage** | Rename, duplicate, share, print, delete, pin to the top. A file opened where it is can be removed from the list or copied into the app; the file itself is not touched. A file opened twice is listed once | Same | Save, Save As, print. A list of recent files, with pins at the top |
 | **Storage** | Files you open stay where you keep them, and changes are saved to the same file. Scans, new PDFs and received files go in the app's folder in Files | Files you open stay where you keep them, and changes are saved to the same file. Scans, new PDFs and received files are kept inside the app | Files stay where you keep them. Changes are written when you choose Save |
 | **Passwords** | Protect a PDF with a password (Tools or the reader's More menu), or remove it. A protected PDF can be edited once you enter its password, and every save keeps it | Same | Same |
 | **Accessibility** | Works with VoiceOver, larger text sizes, Dark Mode, Increase Contrast and Reduce Motion (checked on iPhone and iPad) | Not checked yet | Not checked yet |

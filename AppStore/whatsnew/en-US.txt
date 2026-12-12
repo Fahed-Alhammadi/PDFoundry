@@ -8,7 +8,11 @@ Please try:
 • Tools tab: Scan, Create from Photos, Merge, Split, Extract Pages, Compress, Export as Images, Protect with Password, Make Searchable, Page Numbers and Watermark.
 
 New in this build:
-• Larger text sizes: the reader bar keeps its titles (Markup, Fill & Sign, Pages) whenever they fit, instead of showing icons only.
-• Split PDF: the message about a wrong page range now appears right under the field and stays visible above the keyboard.
+• Safer saving: if another app or device changed the file, PDFoundry asks first (Save a Copy, Reload or Replace) instead of overwriting it. An interrupted save can be undone at the next launch.
+• Redo, next to Undo.
+• Contents (More menu): jump through the PDF's table of contents.
+• Document Info (More menu): see file details and edit title, author, subject and keywords.
+• Pin documents to the top of the Documents list.
+• Crop pages in the page organizer.
 
 Send feedback with a screenshot from the TestFlight app. Thank you!
