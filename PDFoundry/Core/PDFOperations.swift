@@ -72,31 +72,51 @@ enum PDFOperations {
     /// Files). Files in PDFoundry's own folder (`atomic`) are written to a temporary file and swapped in.
     /// Callers wrap it in a file coordinator, so other apps see one change.
     nonisolated static func writeInPlace(_ document: PDFDocument, to url: URL, password: String?, atomic: Bool = false,
-                                         write: ((Data, URL) throws -> Void)? = nil) -> Bool {
+                                         recovery: Recovery? = nil, write: ((Data, URL) throws -> Void)? = nil) -> Bool {
         guard let data = document.dataRepresentation(options: writeOptions(password: password)) else { return false }
-        return writeInPlace(data, to: url, atomic: atomic, write: write)
+        return writeInPlace(data, to: url, atomic: atomic, recovery: recovery, write: write)
     }
 
     /// Writes `data` over the file at `url` safely: refused up front when the disk hasn't room for it, and if the
     /// write fails part way (an overwrite has already cut the file short), the previous bytes are written back,
-    /// so a protected file never ends up cut short or unprotected.
-    nonisolated static func writeInPlace(_ data: Data, to url: URL, atomic: Bool = false,
+    /// so a protected file never ends up cut short or unprotected. An overwrite (not `atomic`) is read back and
+    /// must match; with `recovery`, the previous bytes are also kept on disk until it does, so a write cut short
+    /// by the app stopping can be put back at the next launch.
+    nonisolated static func writeInPlace(_ data: Data, to url: URL, atomic: Bool = false, recovery: Recovery? = nil,
                                          write: ((Data, URL) throws -> Void)? = nil) -> Bool {
         let folder = url.deletingLastPathComponent()
-        if let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage, free > 0, free < Int64(data.count) + 1_000_000 {
-            return false
-        }
         // Atomic: a temporary file beside it, then swapped in, so the old file stays whole until the new one is.
         let writer = write ?? { data, url in try data.write(to: url, options: atomic ? .atomic : []) }
         let previous = atomic ? nil : try? Data(contentsOf: url)
-        do {
-            try writer(data, url)
-            return true
-        } catch {
-            if let previous { try? previous.write(to: url) }
+        let needed = Int64(data.count) + Int64(recovery == nil ? 0 : previous?.count ?? 0) + 1_000_000
+        if let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage, free > 0, free < needed {
             return false
         }
+        var record: Recovery.Record?
+        if let recovery, let previous {
+            // No copy, no write: without it a write cut short could not be undone.
+            guard let made = try? recovery.begin(target: url, previous: previous, writing: data) else { return false }
+            record = made
+        }
+        /// Puts the previous bytes back; the recovery record goes once they are certainly there.
+        func rollBack() {
+            guard let previous else { return }
+            try? previous.write(to: url)
+            if let record, (try? Data(contentsOf: url)) == previous { recovery?.finish(record) }
+        }
+        do {
+            try writer(data, url)
+        } catch {
+            rollBack()
+            return false
+        }
+        if !atomic, (try? Data(contentsOf: url)) != data {
+            rollBack()
+            return false
+        }
+        if let record { recovery?.finish(record) }
+        return true
     }
 
     /// Whether `url` is directly inside `folder`.
