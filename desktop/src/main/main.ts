@@ -253,10 +253,6 @@ const handlers: Record<string, Handler> = {
 
   // The open document, as the window reports it: shown in the title bar, and asked about before closing.
   setDocument: (file: string | null, edited: boolean, marked?: unknown) => {
-    // Unsaved changes kept for a crash go once they are saved or given up: the document is no longer edited, or
-    // another one (or none) is open now.
-    if (currentFile && currentFile !== file) store.dropRecovery(currentFile);
-    if (typeof file === 'string' && edited !== true) store.dropRecovery(file);
     currentFile = typeof file === 'string' ? file : null;
     unsaved = !!file && edited === true;
     redactions = file && typeof marked === 'number' && Number.isInteger(marked) && marked > 0 ? marked : 0;
@@ -271,7 +267,7 @@ const handlers: Record<string, Handler> = {
   },
   /** The window finished saving (or discarding) after the close question, and may go now. */
   closeNow: () => {
-    if (currentFile) store.dropRecovery(currentFile); // saved, or Don't Save
+    if (currentFile) store.dropRecovery(currentFile); // saved, or Don't Save (only what this run kept)
     closing = true;
     unsaved = false;
     redactions = 0;
@@ -302,6 +298,13 @@ const handlers: Record<string, Handler> = {
     store.writeRecovery(file, bytes);
   },
   recoveries: () => store.recoveries(),
+  /**
+   * The window gave up a document's changes (Don't Save), saved them elsewhere (Save As), or has none left: what this
+   * run kept for it goes. A record left by an earlier run is never removed this way (only Discard does that).
+   */
+  dropRecovery: (file: string) => {
+    if (typeof file === 'string' && store.knows(file)) store.dropRecovery(file);
+  },
   /**
    * Recover: the kept bytes and their file, which goes back on the recent list so it can be saved (the file itself is
    * not touched). `missing`: the file is gone, so the bytes can only be saved as a new file.
@@ -355,7 +358,7 @@ const handlers: Record<string, Handler> = {
   devRecovery: (file: string, bytes: Uint8Array) => {
     if (!dev) return;
     store.setCurrent(file);
-    store.writeRecovery(file, bytes);
+    store.writeRecovery(file, bytes, false);
     store.setCurrent(currentFile);
   },
   devCapture: async (name: string) => {

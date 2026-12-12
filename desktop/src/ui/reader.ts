@@ -8,6 +8,7 @@
 // step, works on the decrypted bytes in memory, and Save and Save As encrypt them again with the same password. The
 // password is kept here only while the document is open.
 import { SaveConflict, api, revealLabel, title } from './api.ts';
+import type { RecoveryRecord } from './api.ts';
 import { button, choose, confirm, dialog, h, icon, iconButton, message, prompt, showMenu, toast } from './dom.ts';
 import type { MenuItem } from './dom.ts';
 import { TEXT_INK, fieldTextPng, markPng, paintStrokes, placedFromPng, textImage, toPng } from './images.ts';
@@ -126,6 +127,8 @@ export class Reader {
   /** The document's outline (Contents); empty when it has none. */
   private outline: OutlineEntry[] = [];
   private recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Unsaved bytes of the open document were kept in Recovery (or recovered) in this run. */
+  private kept = false;
   /**
    * A field change is written into `bytes` without redrawing the pages (the inputs already show it), so the open
    * pdf.js document is older than `bytes` until the next redraw. Printing and the organizer redraw first.
@@ -250,6 +253,13 @@ export class Reader {
   async open(file: string): Promise<boolean> {
     if (file === this.file) return true;
     if (!(await this.leave())) return false;
+    // Unsaved changes of this file left by a run that ended before they were saved: asked about first.
+    const record = (await api.recoveries()).find((r) => r.path === file);
+    if (record) {
+      const answer = await this.askRecovery(record);
+      if (answer === 'recover') return this.recover(record);
+      if (answer === 'discard') await api.discardRecovery(record.id);
+    }
     return this.load(file);
   }
 
@@ -279,6 +289,7 @@ export class Reader {
       this.doc = shown;
       this.sizes = await pageSizes(shown);
       this.editable = access.editable && (!recovered || (await pdf.isEditable(recovered)));
+      this.kept = !!recovered;
       this.heading.textContent = title(file);
       this.heading.title = file;
       this.showProtection();
@@ -301,26 +312,37 @@ export class Reader {
    */
   async offerRecoveries(): Promise<void> {
     for (const record of await api.recoveries()) {
-      const answer = await choose<'discard' | 'recover' | 'later'>(`PDFoundry closed before “${title(record.name)}” was saved.`,
-        'Recover opens it with the changes that weren’t saved. The file itself hasn’t been changed.', [
-          { label: 'Discard', value: 'discard' },
-          { label: 'Recover', value: 'recover', kind: 'primary' },
-        ], 'later'); // dismissed: asked again next time
+      const answer = await this.askRecovery(record);
       if (answer === 'discard') await api.discardRecovery(record.id);
-      if (answer !== 'recover') continue;
-      try {
-        const found = await api.recover(record.id);
-        if (found.missing) {
-          // The file is gone: the changes can only become a new file.
-          const saved = await api.saveAs(title(record.name), found.bytes);
-          if (saved) {
-            await api.discardRecovery(record.id);
-            await this.open(saved);
-          }
-        } else if (await this.leave()) await this.load(found.path, found.bytes);
-      } catch (e) {
-        toast(message(e), true);
-      }
+      if (answer === 'recover' && (await this.leave())) await this.recover(record);
+    }
+  }
+
+  /** Recover / Discard for one record. Dismissed: 'later' (the record stays and is asked about again). */
+  private askRecovery(record: RecoveryRecord): Promise<'discard' | 'recover' | 'later'> {
+    return choose<'discard' | 'recover' | 'later'>(`PDFoundry closed before “${title(record.name)}” was saved.`,
+      'Recover opens it with the changes that weren’t saved. The file itself hasn’t been changed.', [
+        { label: 'Discard', value: 'discard' },
+        { label: 'Recover', value: 'recover', kind: 'primary' },
+      ], 'later');
+  }
+
+  /**
+   * Opens the record's file with its kept changes, unsaved. The first Save compares with the file as it was before
+   * the crash, so a file changed since then brings up the conflict dialog. Call after `leave`.
+   */
+  private async recover(record: RecoveryRecord): Promise<boolean> {
+    try {
+      const found = await api.recover(record.id);
+      if (!found.missing) return await this.load(found.path, found.bytes);
+      // The file is gone: the changes can only become a new file.
+      const saved = await api.saveAs(title(record.name), found.bytes);
+      if (!saved) return false;
+      await api.discardRecovery(record.id);
+      return this.load(saved);
+    } catch (e) {
+      toast(message(e), true);
+      return false;
     }
   }
 
@@ -403,10 +425,20 @@ export class Reader {
    */
   private keepForRecovery(): void {
     clearTimeout(this.recoveryTimer);
-    if (!this.dirty || this.password) return;
+    if (!this.dirty || this.password) {
+      // Nothing left unsaved (saved, or undone back to the file): what this run kept for it goes. A record left by
+      // an earlier run is untouched (the main process only removes its own).
+      if (this.kept && this.file && !this.dirty) {
+        this.kept = false;
+        void api.dropRecovery(this.file).catch(() => {});
+      }
+      return;
+    }
     const file = this.file;
     this.recoveryTimer = setTimeout(() => {
-      if (this.dirty && !this.password && this.file === file) void api.writeRecovery(file, this.bytes).catch(() => {});
+      if (!this.dirty || this.password || this.file !== file) return;
+      this.kept = true;
+      void api.writeRecovery(file, this.bytes).catch(() => {});
     }, RECOVERY_DELAY);
   }
 
@@ -421,6 +453,11 @@ export class Reader {
       { label: 'Save', value: 'save', kind: 'primary' },
     ]);
     if (answer === 'save') return this.save();
+    if (answer === 'discard') {
+      clearTimeout(this.recoveryTimer);
+      this.kept = false;
+      await api.dropRecovery(this.file); // Don't Save: the kept changes go too
+    }
     return answer === 'discard';
   }
 
@@ -482,7 +519,10 @@ export class Reader {
           return true;
         }
         if (answer === 'reload') {
-          if (await confirm('Discard your edits and open the changed file?', 'Your edits will be lost.', 'Reload')) await this.load(this.file);
+          if (await confirm('Discard your edits and open the changed file?', 'Your edits will be lost.', 'Reload')) {
+            if (this.kept) await api.dropRecovery(this.file); // the edits are given up
+            await this.load(this.file);
+          }
           return false;
         }
         if (answer !== 'replace') return false;
@@ -494,6 +534,8 @@ export class Reader {
 
   /** The reader goes on in `file` (written by Save As or Save a Copy); the file it came from is left as it is. */
   private continueIn(file: string): void {
+    if (this.kept) void api.dropRecovery(this.file).catch(() => {}); // the changes are saved in the new file
+    this.kept = false;
     this.file = file;
     this.heading.textContent = title(file);
     this.heading.title = file;

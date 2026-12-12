@@ -2002,6 +2002,31 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
     JSON.stringify({ asked, file: app.reader.file }));
   await leave();
 
+  // Opening a file that has kept changes (a double-click after a crash) asks first; the record is still there when
+  // asked. The file was changed by another app after the crash: Recover keeps the old baseline, so Save asks.
+  const beforeCrash = await api.devRead(copy);
+  await app.reader.open(copy);
+  await app.reader.close();
+  await api.devRecovery(copy, await pdf.stamp(beforeCrash, 0, red, { x: 0.4, y: 0.4, width: 0.2, height: 0.2 }));
+  const afterCrash = await blank(500, 300, 1);
+  await api.devWriteOver(copy, afterCrash);
+  const reopening = app.reader.open(copy);
+  await until(() => /PDFoundry closed before/.test(dialogTitle()), 'the recovery question on opening');
+  const stillKept = (await api.recoveries()).some((r) => r.path === copy);
+  clickButton(lastDialog(), 'Recover');
+  const reopened = await reopening;
+  const recoveredDirty = app.reader.dirty;
+  saving = app.reader.save();
+  await until(() => /was changed outside PDFoundry/.test(dialogTitle()) || !app.reader.dirty, 'the save');
+  const conflictAfterRecover = /was changed outside PDFoundry/.test(dialogTitle());
+  if (conflictAfterRecover) clickButton(lastDialog(), 'Cancel');
+  await saving;
+  check('opening a file with changes kept from a crash offers Recover first, and a file changed since then is a conflict at Save',
+    stillKept && reopened && recoveredDirty && conflictAfterRecover && sameBytes(await api.devRead(copy), afterCrash),
+    JSON.stringify({ stillKept, reopened, recoveredDirty, conflictAfterRecover }));
+  await leave();
+  check('Don’t Save after Recover removes the record', !(await api.recoveries()).length);
+
   // A document opened with a password is never kept in Recovery (its unsaved bytes are decrypted).
   const secret = await api.devCreate('Recovery secret', await pdf.protect(await blank(300, 500, 1), 'pw'));
   const opening = app.reader.open(secret);

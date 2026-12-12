@@ -153,9 +153,10 @@ async function start(): Promise<void> {
   setUpdate(info.update);
   show('documents');
   await library.refresh();
-  api.ready();
-  // Unsaved changes left by a run that ended before they were saved (never during the self-test's own run).
+  // Unsaved changes left by a run that ended before they were saved (never during the self-test's own run): asked
+  // about before any file the system asked us to open is handed over (`ready`), so opening never races the question.
   if (!info.selfTest && !info.shots) await reader.offerRecoveries();
+  api.ready();
 
   if (info.selfTest || info.shots) void runDemo(info, { library, reader, settings, tools, show });
 }

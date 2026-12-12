@@ -76,6 +76,8 @@ export const api = {
   /** Keeps the open document's unsaved bytes for a crash (never those of a document opened with a password). */
   writeRecovery: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('writeRecovery', file, bytes),
   recoveries: (): Promise<RecoveryRecord[]> => bridge.call('recoveries'),
+  /** This run's kept changes of `file` are no longer needed (saved elsewhere, given up, or none left). */
+  dropRecovery: (file: string): Promise<void> => bridge.call('dropRecovery', file),
   recover: async (id: string): Promise<{ path: string; bytes: Uint8Array; missing: boolean }> => {
     const found = await bridge.call('recover', id);
     return { ...found, bytes: new Uint8Array(found.bytes) };
