@@ -226,9 +226,23 @@ class ReaderState(
     var fields by mutableStateOf<List<FormField>>(emptyList())
         private set
 
-    /** The document's outline (table of contents); empty when it has none. Read again after every change. */
+    /** The document's outline (table of contents); empty when it has none. */
     var outline by mutableStateOf<List<io.pdfoundry.app.data.OutlineEntry>>(emptyList())
         private set
+
+    /** The version [outline] was read at; -1 when it must be read when the document is next shown. */
+    private var outlineVersion = -1
+
+    private suspend fun readOutline() {
+        outline = withContext(Dispatchers.IO) { runCatching { PdfEngine.outline(viewFile) }.getOrDefault(emptyList()) }
+        outlineVersion = version
+    }
+
+    /** The outline with page numbers that match the document now (pages may have moved since it was read). */
+    suspend fun freshOutline(): List<io.pdfoundry.app.data.OutlineEntry> {
+        if (outlineVersion != version) readOutline()
+        return outline
+    }
 
     /** The marks (annotations) on each page, by page index. Read again after every change. */
     var marks by mutableStateOf<Map<Int, List<MarkInfo>>>(emptyMap())
@@ -328,11 +342,13 @@ class ReaderState(
         }
         fields = if (opened == null) emptyList() else withContext(Dispatchers.IO) { runCatching { PdfEngine.fields(viewFile) }.getOrDefault(emptyList()) }
         marks = if (opened == null) emptyMap() else withContext(Dispatchers.IO) { runCatching { PdfEngine.allMarks(viewFile) }.getOrDefault(emptyMap()) }
-        outline = if (opened == null) emptyList() else withContext(Dispatchers.IO) { runCatching { PdfEngine.outline(viewFile) }.getOrDefault(emptyList()) }
         // A selected mark follows its new place (after Undo, say); one that is gone is no longer selected.
         selected = selected?.let { old -> marks[old.page]?.firstOrNull { it.id == old.mark.id }?.let { Selection(old.page, it) } }
         source = opened
         version++
+        // The outline is read when the document is opened (or reloaded, or unlocked), not after every change;
+        // Contents reads it again if the document changed since (see [freshOutline]).
+        if (opened != null && outlineVersion < 0) readOutline()
         withContext(Dispatchers.IO) { old?.close() }
     }
 
@@ -448,6 +464,7 @@ class ReaderState(
             }
             canUndo = false
             canRedo = false
+            outlineVersion = -1
             settle()
         }
     }
@@ -1084,6 +1101,13 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
             HeldDialog(
                 name = file.nameWithoutExtension,
                 reason = heldReason,
+                leaving = leaving,
+                onKeep = {
+                    // The edits are already kept (and the question is asked again when it is opened next).
+                    leaving = false
+                    state.askHeld = false
+                    onBack()
+                },
                 onSaveCopy = {
                     state.saveHeldCopy { copy -> if (leaving) onBack() else onOpenFile(copy) }
                 },
@@ -1151,7 +1175,11 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 if (state.outline.isNotEmpty()) {
-                                    DropdownMenuItem(text = { Text("Contents") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) }, onClick = { menu = false; showContents = true })
+                                    DropdownMenuItem(text = { Text("Contents") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) }, onClick = {
+                                        menu = false
+                                        // Pages may have moved since the outline was read: its page numbers are read again.
+                                        scope.launch { state.freshOutline(); showContents = true }
+                                    })
                                 }
                                 DropdownMenuItem(text = { Text("Document Info") }, leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { menu = false; showInfo = true })
                                 DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Filled.Share, null) }, onClick = { menu = false; context.sharePdfs(listOf(file)) })
@@ -1579,7 +1607,7 @@ private fun HeldNotice(reason: Held, enabled: Boolean, onResolve: () -> Unit) {
  * comes first; Reload and Replace each ask once more, since each loses one version.
  */
 @Composable
-private fun HeldDialog(name: String, reason: Held, onSaveCopy: () -> Unit, onReload: () -> Unit, onReplace: () -> Unit, onCancel: () -> Unit) {
+private fun HeldDialog(name: String, reason: Held, leaving: Boolean, onKeep: () -> Unit, onSaveCopy: () -> Unit, onReload: () -> Unit, onReplace: () -> Unit, onCancel: () -> Unit) {
     var confirm by remember { mutableStateOf<String?>(null) }
     when (confirm) {
         "reload" -> AlertDialog(
@@ -1612,6 +1640,8 @@ private fun HeldDialog(name: String, reason: Held, onSaveCopy: () -> Unit, onRel
                         TextButton(onClick = { confirm = "reload" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reload") }
                         TextButton(onClick = { confirm = "replace" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Replace", color = MaterialTheme.colorScheme.error) }
                     }
+                    // Leaving: the edits stay in PDFoundry, and the question comes back when the document is opened.
+                    if (leaving) TextButton(onClick = onKeep, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep for Later") }
                     TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                 }
             }
