@@ -554,6 +554,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     private fun loadLinks() {
         if (linksLoaded) return
         linksLoaded = true
+        var upgraded = false
         links = runCatching {
             val saved = JSONArray(linksFile.readText())
             (0 until saved.length()).map { index ->
@@ -567,10 +568,14 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                     stale = entry.optBoolean("stale", false)
                     // Saved by an older version, which kept no hashes: the working copy matched the real
                     // file when it was last saved, so it is the baseline.
-                    if (hash == null && !pushing && !held && !stale) hash = runCatching { sha256(workingFile(this)) }.getOrNull()
+                    if (hash == null && !pushing && !held && !stale) {
+                        hash = runCatching { sha256(workingFile(this)) }.getOrNull()
+                        upgraded = upgraded || hash != null
+                    }
                 }
             }
         }.getOrDefault(emptyList())
+        if (upgraded) runCatching { saveLinks() }
     }
 
     private fun saveLinks() {

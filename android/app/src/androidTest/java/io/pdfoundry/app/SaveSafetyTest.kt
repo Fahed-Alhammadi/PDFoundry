@@ -228,6 +228,28 @@ class SaveSafetyTest {
         assertFalse(store.isHeld(working))
     }
 
+    @Test
+    fun linksSavedByAnOlderVersionGetABaselineFromTheWorkingCopy() = runBlocking {
+        val lease = makePdf("Lease", 1)
+        val working = open(lease)
+        // opened.json as 1.1.2 wrote it: no hashes.
+        val links = File(root, "opened.json")
+        val old = org.json.JSONArray(links.readText())
+        (0 until old.length()).forEach { index -> listOf("hash", "before", "after", "held", "stale").forEach { old.getJSONObject(index).remove(it) } }
+        links.writeText(old.toString())
+
+        val restarted = DocumentStore(context, outside, root)
+        restarted.start()
+        PdfEngine.addBlankPage(working, 0)
+        restarted.push(working)
+        assertEquals(2, pageCount(lease))
+
+        changeElsewhere(lease)
+        PdfEngine.addBlankPage(working, 0)
+        assertThrows(SaveHeldException::class.java) { runBlocking { restarted.push(working) } }
+        Unit
+    }
+
     // Section 2: a save that was interrupted ---------------------------------------------------
 
     @Test
