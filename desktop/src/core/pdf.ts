@@ -230,6 +230,37 @@ export async function deletePages(bytes: Uint8Array, pages: number[]): Promise<U
   return save(doc);
 }
 
+/**
+ * Crop: sets each page's CropBox to `rect` of the page as it is displayed now (fractions, so the same part of pages
+ * of other sizes), in the page's own unrotated coordinates, never past its MediaBox. The content stays in the file.
+ */
+export async function cropPages(bytes: Uint8Array, pages: number[], rect: PageRect): Promise<Uint8Array> {
+  const doc = await open(bytes);
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+  const x1 = clamp(rect.x), y1 = clamp(rect.y), x2 = clamp(rect.x + rect.width), y2 = clamp(rect.y + rect.height);
+  for (const index of check(doc, pages)) {
+    const page = doc.getPage(index);
+    const box = userRect(page, { x: x1, y: y1, width: x2 - x1, height: y2 - y1 });
+    const media = page.getMediaBox();
+    const left = Math.max(box.x, media.x), bottom = Math.max(box.y, media.y);
+    const right = Math.min(box.x + box.width, media.x + media.width), top = Math.min(box.y + box.height, media.y + media.height);
+    if (right - left < 9 || top - bottom < 9) throw new PdfError('That crop is too small. Make the rectangle bigger.');
+    page.setCropBox(left, bottom, right - left, top - bottom);
+  }
+  return save(doc);
+}
+
+/** Reset Crop: the CropBox is the MediaBox again (set on the page itself, so a box inherited from the tree is undone too). */
+export async function resetCrop(bytes: Uint8Array, pages: number[]): Promise<Uint8Array> {
+  const doc = await open(bytes);
+  for (const index of check(doc, pages)) {
+    const page = doc.getPage(index);
+    const media = page.getMediaBox();
+    page.setCropBox(media.x, media.y, media.width, media.height);
+  }
+  return save(doc);
+}
+
 /** Adds an empty page after `after` (-1 = at the start), the same size as its neighbour. */
 export async function addBlankPage(bytes: Uint8Array, after: number): Promise<Uint8Array> {
   const doc = await open(bytes);
