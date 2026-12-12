@@ -1,8 +1,9 @@
 // File access (src/main/store.ts): documents are opened in place, saved back to the same file, and the window may
 // touch only files the user opened.
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, cleanName } from '../src/main/store.ts';
@@ -142,4 +143,208 @@ test('suggested names are cleaned', () => {
   assert.equal(cleanName('  Invoice.pdf '), 'Invoice');
   assert.equal(cleanName('a/b:c'), 'a b c');
   assert.equal(cleanName('...'), 'Document');
+});
+
+// Save safety (spec 2026-12-12 §1, §2): every write to the source first checks that the file is still the one that
+// was opened; writes are durable; unsaved changes are kept in Recovery; pins survive restarts.
+
+test('Save checks for outside changes: a changed file is never written over', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.open(report);
+    writeFileSync(report, PDF('changed elsewhere, and longer'));
+    assert.deepEqual(t.store.save(report, bytes(PDF('mine'))), { conflict: 'changed' });
+    assert.equal(readFileSync(report, 'utf8'), PDF('changed elsewhere, and longer'), 'nothing is written');
+  } finally {
+    t.done();
+  }
+});
+
+test('the same contents with a new date is no conflict; new contents of the same size is one', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.open(report);
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(report, later, later); // touched, not changed
+    assert.equal(t.store.check(report), 'unchanged');
+    assert.deepEqual(t.store.save(report, bytes(PDF('first save'))), { saved: true });
+    // Changed elsewhere to contents of the same length: only the date and the contents tell.
+    writeFileSync(report, PDF('other save'));
+    const evenLater = new Date(Date.now() + 120_000);
+    utimesSync(report, evenLater, evenLater);
+    assert.equal(t.store.check(report), 'changed');
+    assert.deepEqual(t.store.save(report, bytes(PDF('second'))), { conflict: 'changed' });
+    assert.equal(readFileSync(report, 'utf8'), PDF('other save'));
+  } finally {
+    t.done();
+  }
+});
+
+test('after a save the new contents are the baseline, so the next save goes through', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.open(report);
+    assert.deepEqual(t.store.save(report, bytes(PDF('one'))), { saved: true });
+    assert.deepEqual(t.store.save(report, bytes(PDF('two'))), { saved: true });
+    assert.equal(readFileSync(report, 'utf8'), PDF('two'));
+  } finally {
+    t.done();
+  }
+});
+
+test('Replace writes over the other version and takes a new baseline; Reload (open again) takes a new baseline', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.open(report);
+    writeFileSync(report, PDF('changed elsewhere'));
+    assert.deepEqual(t.store.save(report, bytes(PDF('mine')), true), { saved: true });
+    assert.equal(readFileSync(report, 'utf8'), PDF('mine'));
+    assert.equal(t.store.check(report), 'unchanged');
+    writeFileSync(report, PDF('changed again'));
+    assert.equal(new TextDecoder().decode(t.store.open(report)), PDF('changed again'));
+    assert.deepEqual(t.store.save(report, bytes(PDF('after reload'))), { saved: true });
+  } finally {
+    t.done();
+  }
+});
+
+test('a file that is missing at save time is not written', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.open(report);
+    rmSync(report);
+    assert.deepEqual(t.store.save(report, bytes(PDF('mine'))), { conflict: 'missing' });
+    assert.equal(existsSync(report), false);
+  } finally {
+    t.done();
+  }
+});
+
+test('reading a file for a thumbnail does not move the baseline', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.open(report);
+    writeFileSync(report, PDF('changed elsewhere'));
+    t.store.read(report); // the recent list's picture
+    assert.deepEqual(t.store.save(report, bytes(PDF('mine'))), { conflict: 'changed' });
+  } finally {
+    t.done();
+  }
+});
+
+test('writes are durable: exclusive temp file, fsync before rename, then the folder; the mode is kept', () => {
+  const t = setup();
+  const log: string[] = [];
+  const real = { fsync: fs.fsyncSync, rename: fs.renameSync };
+  const fsync = mock.method(fs, 'fsyncSync', (fd: number) => {
+    log.push('fsync');
+    real.fsync(fd);
+  });
+  const rename = mock.method(fs, 'renameSync', (a: string, b: string) => {
+    log.push('rename');
+    real.rename(a, b);
+  });
+  syncBuiltinESMExports();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    chmodSync(report, 0o640);
+    t.store.remember(report);
+    t.store.open(report);
+    t.store.save(report, bytes(PDF('signed')));
+    assert.equal(readFileSync(report, 'utf8'), PDF('signed'));
+    assert.equal(log[0], 'fsync', 'the file is flushed before it replaces the old one');
+    assert.equal(log[1], 'rename');
+    if (process.platform !== 'win32') {
+      assert.equal(log[2], 'fsync', 'then the folder');
+      assert.equal(statSync(report).mode & 0o777, 0o640, 'the file keeps its mode');
+      const fresh = t.store.saveNew(join(t.desk, 'New.pdf'), bytes(PDF('new')));
+      assert.equal(statSync(fresh).mode & 0o777, 0o600, 'a new file is private');
+    }
+    assert.deepEqual(readdirSync(t.desk).filter((f) => f.endsWith('.part')), []);
+  } finally {
+    fsync.mock.restore();
+    rename.mock.restore();
+    syncBuiltinESMExports();
+    t.done();
+  }
+});
+
+test('Recovery keeps unsaved changes of the open document until they are saved or dropped', () => {
+  const t = setup();
+  try {
+    const report = t.file('Report.pdf', 'original');
+    t.store.remember(report);
+    t.store.setCurrent(report);
+    t.store.writeRecovery(report, bytes(PDF('unsaved edits')));
+    const records = new Store(join(t.root, 'data')).recoveries(); // after a restart
+    assert.equal(records.length, 1);
+    assert.equal(records[0].path, report);
+    assert.equal(records[0].name, 'Report.pdf');
+    const taken = t.store.takeRecovery(records[0].id);
+    assert.equal(taken.path, report);
+    assert.equal(new TextDecoder().decode(taken.bytes), PDF('unsaved edits'));
+    assert.equal(readFileSync(report, 'utf8'), PDF('original'), 'the source is not touched');
+    t.store.dropRecovery(report);
+    assert.deepEqual(t.store.recoveries(), []);
+  } finally {
+    t.done();
+  }
+});
+
+test('Recovery is written only for the document open in the window', () => {
+  const t = setup();
+  try {
+    const a = t.file('A.pdf', 'a');
+    const b = t.file('B.pdf', 'b');
+    t.store.remember(a);
+    t.store.remember(b);
+    t.store.setCurrent(a);
+    assert.throws(() => t.store.writeRecovery(b, bytes(PDF('x'))), /not open/);
+    assert.throws(() => t.store.takeRecovery('../../settings'), /could not be found/);
+    assert.deepEqual(t.store.recoveries(), []);
+  } finally {
+    t.done();
+  }
+});
+
+test('pinned files come first in the order pinned, survive a restart, and drop off with the file', () => {
+  const t = setup();
+  try {
+    const a = t.file('A.pdf', 'a');
+    const b = t.file('B.pdf', 'b');
+    const c = t.file('C.pdf', 'c');
+    for (const f of [a, b, c]) t.store.remember(f);
+    t.store.pin(b);
+    t.store.pin(a);
+    const again = new Store(join(t.root, 'data'));
+    assert.deepEqual(again.recent().filter((f) => f.pin >= 0).sort((x, y) => x.pin - y.pin).map((f) => f.name), ['B.pdf', 'A.pdf']);
+    assert.equal(again.recent().find((f) => f.name === 'C.pdf')!.pin, -1);
+    again.unpin(b);
+    assert.deepEqual(again.recent().filter((f) => f.pin >= 0).map((f) => f.name), ['A.pdf']);
+    rmSync(a);
+    again.recent();
+    writeFileSync(a, PDF('a again'));
+    again.remember(a);
+    assert.equal(again.recent().find((f) => f.name === 'A.pdf')!.pin, -1, 'a pin of a file that disappeared is dropped');
+    again.pin(c);
+    again.forget(c);
+    again.remember(c);
+    assert.equal(again.recent().find((f) => f.name === 'C.pdf')!.pin, -1, 'removing a file from the list drops its pin');
+    assert.throws(() => again.pin(join(t.desk, 'Never opened.pdf')), /not open/);
+    assert.ok(existsSync(b) && existsSync(c), 'pinning never touches files');
+  } finally {
+    t.done();
+  }
 });

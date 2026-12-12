@@ -46,6 +46,8 @@ let store: Store;
 const pending: string[] = [];
 /** Does the open document have changes that are not saved? Reported by the window. */
 let unsaved = false;
+/** The document open in the window, as it reports it (null: none). */
+let currentFile: string | null = null;
 /** How many areas the open document has marked for redaction and not applied. Closing the window asks about them first. */
 let redactions = 0;
 /** Make Searchable's engine, started the first time it is used. */
@@ -159,7 +161,16 @@ const handlers: Record<string, Handler> = {
   },
   openPaths: (paths: string[]) => openPaths(Array.isArray(paths) ? paths : []),
   read: (file: string) => store.read(file),
-  save: (file: string, bytes: Uint8Array) => store.save(file, bytes),
+  /** Reads a file to edit it in the reader. Its baseline is kept here: Save writes only while the file is unchanged. */
+  openDocument: (file: string) => store.open(file),
+  /**
+   * Saves over the open file, unless another app changed it since it was read (or it can't be reached): then nothing
+   * is written and the answer says why. `replace`: the user chose to write over the other version.
+   */
+  save: (file: string, bytes: Uint8Array, replace?: unknown) => {
+    if (!(bytes instanceof Uint8Array)) throw new Error('There is nothing to save.');
+    return store.save(file, bytes, replace === true);
+  },
   /**
    * Save As: asks where, writes the file there and returns its path (null when cancelled). `keep` lists files the new
    * one must not replace (its sources, the document open in the reader).
@@ -217,6 +228,8 @@ const handlers: Record<string, Handler> = {
     return store.saveParts(pickedFolder(folder), parts, keepBoth === true, Array.isArray(keep) ? keep.filter((k) => typeof k === 'string') : [], (extension ?? 'pdf') as PartExtension);
   },
   forget: (file: string) => store.forget(file),
+  pin: (file: string) => store.pin(file),
+  unpin: (file: string) => store.unpin(file),
   clearRecent: () => {
     store.clearRecent();
     app.clearRecentDocuments();
@@ -240,6 +253,11 @@ const handlers: Record<string, Handler> = {
 
   // The open document, as the window reports it: shown in the title bar, and asked about before closing.
   setDocument: (file: string | null, edited: boolean, marked?: unknown) => {
+    // Unsaved changes kept for a crash go once they are saved or given up: the document is no longer edited, or
+    // another one (or none) is open now.
+    if (currentFile && currentFile !== file) store.dropRecovery(currentFile);
+    if (typeof file === 'string' && edited !== true) store.dropRecovery(file);
+    currentFile = typeof file === 'string' ? file : null;
     unsaved = !!file && edited === true;
     redactions = file && typeof marked === 'number' && Number.isInteger(marked) && marked > 0 ? marked : 0;
     store.setCurrent(file); // kept on the recent list, so it can always be saved
@@ -253,6 +271,7 @@ const handlers: Record<string, Handler> = {
   },
   /** The window finished saving (or discarding) after the close question, and may go now. */
   closeNow: () => {
+    if (currentFile) store.dropRecovery(currentFile); // saved, or Don't Save
     closing = true;
     unsaved = false;
     redactions = 0;
@@ -275,6 +294,24 @@ const handlers: Record<string, Handler> = {
   closeWindow: () => {
     win?.close();
   },
+
+  // Recovery (userData/Recovery): the open document's unsaved bytes, kept a couple of seconds after each edit so a
+  // crash loses nothing. The window never sends those of a document opened with a password.
+  writeRecovery: (file: string, bytes: Uint8Array) => {
+    if (!(bytes instanceof Uint8Array) || !unsaved || file !== currentFile) return;
+    store.writeRecovery(file, bytes);
+  },
+  recoveries: () => store.recoveries(),
+  /**
+   * Recover: the kept bytes and their file, which goes back on the recent list so it can be saved (the file itself is
+   * not touched). `missing`: the file is gone, so the bytes can only be saved as a new file.
+   */
+  recover: (id: string) => {
+    const taken = store.takeRecovery(id);
+    if (!existsSync(taken.path)) return { path: taken.path, bytes: taken.bytes, missing: true };
+    return { path: store.remember(taken.path), bytes: taken.bytes, missing: false };
+  },
+  discardRecovery: (id: string) => store.discardRecovery(id),
 
   // Signatures
   signatures: (kind?: string) => store.listSignatures(inkKind(kind)),
@@ -310,6 +347,17 @@ const handlers: Record<string, Handler> = {
     if (dev) devAnswer = { ...devAnswer, ...answer };
   },
   devRead: (file: string) => (dev ? readFileSync(file) : null),
+  /** Changes a test file as another app would. */
+  devWriteOver: (file: string, bytes: Uint8Array) => {
+    if (dev) writeFileSync(file, bytes);
+  },
+  /** Leaves a recovery record for a file on the list, as a run that crashed would. */
+  devRecovery: (file: string, bytes: Uint8Array) => {
+    if (!dev) return;
+    store.setCurrent(file);
+    store.writeRecovery(file, bytes);
+    store.setCurrent(currentFile);
+  },
   devCapture: async (name: string) => {
     if (!dev || !process.env.PDFOUNDRY_SHOTS || !/^[a-z0-9-]+$/.test(name)) return;
     mkdirSync(process.env.PDFOUNDRY_SHOTS, { recursive: true });
@@ -364,6 +412,8 @@ function menu(): Menu {
       label: 'Edit',
       submenu: [
         { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => send('menu', 'undo') },
+        // Ctrl+Shift+Z also redoes on Windows and Linux (handled in the window: a menu item has one shortcut).
+        { label: 'Redo', accelerator: mac ? 'Cmd+Shift+Z' : 'Ctrl+Y', click: () => send('menu', 'redo') },
         { type: 'separator' },
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
         { type: 'separator' },
@@ -378,6 +428,8 @@ function menu(): Menu {
         { label: 'Fit Width', accelerator: 'CmdOrCtrl+0', click: () => send('menu', 'zoomFit') },
         { type: 'separator' },
         { label: 'Organize Pages', accelerator: 'CmdOrCtrl+Shift+P', click: () => send('menu', 'pages') },
+        { label: 'Contents', click: () => send('menu', 'contents') },
+        { label: 'Document Info', accelerator: 'CmdOrCtrl+I', click: () => send('menu', 'info') },
         { type: 'separator' },
         { role: 'togglefullscreen' },
         ...(dev ? [{ role: 'toggleDevTools' } as MenuItemConstructorOptions] : []),
