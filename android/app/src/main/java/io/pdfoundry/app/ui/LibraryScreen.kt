@@ -170,6 +170,11 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
         grid.animateScrollToItem(gridIndex(index))
     }
 
+    // After a pin, the list goes to the top, where the pin is: it would otherwise keep its place by the card
+    // that was on top, leaving the new pin out of sight.
+    var pinsAdded by remember { mutableStateOf(0) }
+    LaunchedEffect(pinsAdded) { if (pinsAdded > 0) grid.scrollToItem(0) }
+
     BackHandler(enabled = selecting) { endSelection() }
 
     Scaffold(
@@ -269,7 +274,12 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                             onShare = { context.sharePdfs(listOf(item.file)) },
                             onDelete = { deleteTargets = listOf(item) },
                             pinned = item in pinnedItems,
-                            onPin = { if (item in pinnedItems) store.unpin(item) else store.pin(item) }
+                            onPin = {
+                                if (item in pinnedItems) store.unpin(item) else {
+                                    store.pin(item)
+                                    pinsAdded++
+                                }
+                            }
                         )
                     }
                     if (pinnedItems.isNotEmpty()) {

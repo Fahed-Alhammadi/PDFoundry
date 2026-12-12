@@ -1076,6 +1076,33 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
 
     fun begin(newMode: EditMode) = state.begin(newMode, currentPage)
 
+    // The question about held changes comes up over the reader, the page organizer and the page editor.
+    @Composable
+    fun HeldQuestion() {
+        val heldReason = state.held
+        if (state.askHeld && heldReason != null) {
+            HeldDialog(
+                name = file.nameWithoutExtension,
+                reason = heldReason,
+                onSaveCopy = {
+                    state.saveHeldCopy { copy -> if (leaving) onBack() else onOpenFile(copy) }
+                },
+                onReload = {
+                    state.reloadHeld()
+                    if (leaving) onBack()
+                },
+                onReplace = {
+                    state.replaceHeld()
+                    if (leaving) onBack()
+                },
+                onCancel = {
+                    leaving = false
+                    state.askHeld = false
+                }
+            )
+        }
+    }
+
     val editing = state.editMode
     if (editing != null && state.source != null) {
         BackHandler { state.cancelEdit() }
@@ -1090,11 +1117,13 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
             onShape = { kind, from, to, argb -> state.addShape(kind, from, to, argb) },
             onComment = { at, text -> state.addComment(at, text) }
         )
+        HeldQuestion()
         return
     }
     if (showPages && state.source != null) {
         BackHandler { showPages = false }
         PagesScreen(state = state, onDone = { showPages = false })
+        HeldQuestion()
         return
     }
     // Leaving with changes that are not saved to the file asks what to do with them first.
@@ -1215,28 +1244,7 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
         }
     }
 
-    val heldReason = state.held
-    if (state.askHeld && heldReason != null) {
-        HeldDialog(
-            name = file.nameWithoutExtension,
-            reason = heldReason,
-            onSaveCopy = {
-                state.saveHeldCopy { copy -> if (leaving) onBack() else onOpenFile(copy) }
-            },
-            onReload = {
-                state.reloadHeld()
-                if (leaving) onBack()
-            },
-            onReplace = {
-                state.replaceHeld()
-                if (leaving) onBack()
-            },
-            onCancel = {
-                leaving = false
-                state.askHeld = false
-            }
-        )
-    }
+    HeldQuestion()
 
     if (confirmRevert) {
         AlertDialog(
