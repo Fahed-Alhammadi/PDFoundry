@@ -395,11 +395,14 @@ object PdfEngine {
         val root = document.documentCatalog.documentOutline ?: return@use emptyList()
         val found = mutableListOf<OutlineEntry>()
         val seen = HashSet<COSDictionary>()
+        // Page objects to their index, made once (indexOf per entry would walk the page tree each time).
+        val index = HashMap<COSDictionary, Int>()
+        document.pages.forEachIndexed { number, page -> index.putIfAbsent(page.cosObject, number) }
         fun walk(first: PDOutlineItem?, depth: Int) {
             var item = first
             // A damaged outline can loop: each entry is visited once, and the list has a limit.
             while (item != null && found.size < 5000 && seen.add(item.cosObject)) {
-                val page = runCatching { item.findDestinationPage(document) }.getOrNull()?.let { document.pages.indexOf(it) }?.takeIf { it >= 0 }
+                val page = runCatching { item.findDestinationPage(document) }.getOrNull()?.let { index[it.cosObject] }
                 found += OutlineEntry(item.title?.trim().orEmpty().ifEmpty { "Untitled" }, page, depth)
                 if (depth < 16) walk(item.firstChild, depth + 1)
                 item = item.nextSibling
@@ -428,8 +431,8 @@ object PdfEngine {
     }
 
     /**
-     * Sets the title, author, subject and keywords (trimmed; an empty one removes its key). Every other
-     * entry, the XMP metadata stream and custom keys stay as they were.
+     * Sets the title, author, subject and keywords (trimmed; an empty one removes its key), in Document
+     * Info and in the matching XMP properties. Every other entry, XMP property and custom key stays.
      */
     fun setMetadata(file: File, edit: MetadataEdit) = edit(file) { document ->
         val info = document.documentInformation
@@ -439,6 +442,12 @@ object PdfEngine {
         info.subject = clean(edit.subject)
         info.keywords = clean(edit.keywords)
         document.documentInformation = info
+        // The XMP copy of the same four, if the document has one (readers tend to prefer it); the rest stays.
+        document.documentCatalog.metadata?.let { metadata ->
+            val updated = runCatching { metadata.exportXMPMetadata().use { it.readBytes() } }.getOrNull()
+                ?.let { XmpInfo.update(it, info.title, info.author, info.subject, info.keywords) }
+            if (updated != null) metadata.importXMPMetadata(updated)
+        }
     }
 
     // endregion

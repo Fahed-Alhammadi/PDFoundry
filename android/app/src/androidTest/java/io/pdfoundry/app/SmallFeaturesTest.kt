@@ -199,6 +199,53 @@ class SmallFeaturesTest {
         }
     }
 
+    @Test
+    fun metadataUpdatesTheMatchingXmpPropertiesAndKeepsTheRest() {
+        val xmp = """<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/">
+<dc:format>application/pdf</dc:format>
+<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Old title</rdf:li></rdf:Alt></dc:title>
+<dc:creator><rdf:Seq><rdf:li>Someone</rdf:li></rdf:Seq></dc:creator>
+<xmp:CreatorTool>A writer app</xmp:CreatorTool>
+</rdf:Description>
+<rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" pdf:Keywords="old, words" pdf:Producer="A producer"/>
+</rdf:RDF></x:xmpmeta><?xpacket end='w'?>"""
+        val file = blank(File(folder, "Xmp.pdf")) { document ->
+            document.documentInformation.title = "Old title"
+            document.documentCatalog.metadata = PDMetadata(document, xmp.byteInputStream())
+        }
+
+        PdfEngine.setMetadata(file, MetadataEdit(title = "New title", author = "", subject = "About it", keywords = "one, two"))
+
+        val written = PDDocument.load(file).use { it.documentCatalog.metadata.exportXMPMetadata().bufferedReader().readText() }
+        val parsed = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(written.byteInputStream())
+        fun texts(namespace: String, name: String): List<String> {
+            val nodes = parsed.getElementsByTagNameNS(namespace, name)
+            return (0 until nodes.length).map { nodes.item(it).textContent.trim() }
+        }
+        val dc = "http://purl.org/dc/elements/1.1/"
+        val pdf = "http://ns.adobe.com/pdf/1.3/"
+        assertEquals(listOf("New title"), texts(dc, "title"))
+        assertEquals(emptyList<String>(), texts(dc, "creator"))
+        assertEquals(listOf("About it"), texts(dc, "description"))
+        assertEquals(listOf("application/pdf"), texts(dc, "format"))
+        assertEquals(listOf("A writer app"), texts("http://ns.adobe.com/xap/1.0/", "CreatorTool"))
+        // Keywords written as an attribute are updated in place; other attributes stay.
+        val keywords = texts(pdf, "Keywords") + (0 until parsed.getElementsByTagNameNS("http://www.w3.org/1999/02/22-rdf-syntax-ns#", "Description").length).mapNotNull {
+            (parsed.getElementsByTagNameNS("http://www.w3.org/1999/02/22-rdf-syntax-ns#", "Description").item(it) as org.w3c.dom.Element)
+                .getAttributeNodeNS(pdf, "Keywords")?.value
+        }
+        assertEquals(listOf("one, two"), keywords)
+        assertTrue(written.contains("A producer"))
+        assertTrue(written.contains("xpacket begin"))
+        assertTrue(written.contains("xpacket end"))
+        val title = parsed.getElementsByTagNameNS(dc, "title").item(0) as org.w3c.dom.Element
+        assertEquals("x-default", (title.getElementsByTagNameNS("http://www.w3.org/1999/02/22-rdf-syntax-ns#", "li").item(0) as org.w3c.dom.Element)
+            .getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang"))
+    }
+
     // Pins ---------------------------------------------------------------------------------------
 
     @Test
