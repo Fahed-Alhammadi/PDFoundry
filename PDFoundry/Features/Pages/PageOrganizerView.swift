@@ -1,7 +1,7 @@
 import PDFKit
 import SwiftUI
 
-/// Reorder, rotate, duplicate, extract, add and delete pages.
+/// Reorder, rotate, crop, duplicate, extract, add and delete pages.
 struct PageOrganizerView: View {
     private struct PageItem: Identifiable {
         let id: UUID
@@ -20,6 +20,12 @@ struct PageOrganizerView: View {
     @State private var didChange = false
     @State private var confirmDelete = false
     @State private var notice: String?
+    @State private var cropTarget: CropTarget?
+
+    private struct CropTarget: Identifiable {
+        let index: Int
+        var id: Int { index }
+    }
 
     /// Larger thumbnails on iPad, where there is room for them.
     private var isWide: Bool { sizeClass == .regular }
@@ -57,6 +63,13 @@ struct PageOrganizerView: View {
                 Button("Delete", role: .destructive, action: deleteSelected)
             } message: {
                 Text("This can't be undone.")
+            }
+        }
+        .sheet(item: $cropTarget) { target in
+            CropSheet(model: model, pageIndex: target.index) {
+                // Saved and undoable at once by the reader; the thumbnails show the new crop.
+                renderVersion += 1
+                notice = nil
             }
         }
         .onAppear(perform: reload)
@@ -124,6 +137,11 @@ struct PageOrganizerView: View {
             Button("Rotate Left", systemImage: "rotate.left") { rotate(by: -90) }
             Spacer()
             Button("Rotate Right", systemImage: "rotate.right") { rotate(by: 90) }
+            Spacer()
+            Button("Crop", systemImage: "crop") {
+                guard requireSelection(), let first = selectedIndexes.first else { return }
+                cropTarget = CropTarget(index: first)
+            }
             Spacer()
             Button("Duplicate", systemImage: "plus.square.on.square", action: duplicateSelected)
             Spacer()

@@ -392,6 +392,20 @@ final class DocumentStore {
         return item(for: destination, pageCount: document?.pageCount ?? 0, isLocked: document?.isLocked ?? false)
     }
 
+    /// Keeps bytes saved from an interrupted save as "<name> (recovered)" in the library, when the file they came
+    /// from can't be found any more.
+    @discardableResult
+    func saveRecovered(_ data: Data, named name: String) async throws -> URL {
+        let destination = uniqueURL(named: name + " (recovered)")
+        do {
+            try data.write(to: destination, options: .atomic)
+        } catch {
+            throw PDFoundryError.writeFailed
+        }
+        await refresh()
+        return destination
+    }
+
     /// The listed item for a file just written to the library.
     private func item(for url: URL, pageCount: Int, isLocked: Bool) -> PDFItem {
         items.first { $0.url.standardizedFileURL == url.standardizedFileURL } ?? PDFItem(
