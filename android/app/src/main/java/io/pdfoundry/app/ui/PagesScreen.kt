@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material3.AlertDialog
@@ -63,7 +64,7 @@ import io.pdfoundry.app.app
 import io.pdfoundry.app.data.PdfEngine
 import kotlinx.coroutines.launch
 
-/** Reorder, rotate, duplicate, extract, add and delete pages. */
+/** Reorder, rotate, crop, duplicate, extract, add and delete pages. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PagesScreen(state: ReaderState, onDone: () -> Unit) {
@@ -73,10 +74,20 @@ fun PagesScreen(state: ReaderState, onDone: () -> Unit) {
     var selection by remember { mutableStateOf(setOf<Int>()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // The page being cropped, while Crop is open.
+    var cropping by remember { mutableStateOf<Int?>(null) }
 
     val count = state.pageCount
     val chosen = selection.filter { it < count }.sorted()
     val single = chosen.singleOrNull()
+
+    cropping?.let { page ->
+        if (page < count) {
+            CropScreen(state, page, onDone = { cropping = null })
+            return
+        }
+        cropping = null
+    }
 
     /** Page actions need a selection; say so instead of doing nothing. */
     fun withSelection(action: () -> Unit) {
@@ -96,6 +107,13 @@ fun PagesScreen(state: ReaderState, onDone: () -> Unit) {
                         val after = chosen.lastOrNull() ?: (count - 1)
                         state.edit { PdfEngine.addBlankPage(it, after) }
                     }) { Icon(Icons.AutoMirrored.Filled.NoteAdd, "Add blank page") }
+                    IconButton(onClick = {
+                        val page = single
+                        if (page == null) notice = "Select one page to crop." else {
+                            notice = null
+                            cropping = page
+                        }
+                    }) { Icon(Icons.Filled.Crop, "Crop") }
                     TextButton(onClick = { selection = if (chosen.size == count) emptySet() else (0 until count).toSet() }) {
                         Text(if (chosen.size == count) "None" else "All")
                     }
