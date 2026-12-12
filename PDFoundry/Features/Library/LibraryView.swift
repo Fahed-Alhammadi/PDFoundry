@@ -128,16 +128,45 @@ struct LibraryView: View {
         } else if visibleItems.isEmpty {
             ContentUnavailableView.search(text: searchText)
         } else {
+            let pinned = store.pinnedItems(in: visibleItems)
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 22) {
-                    ForEach(visibleItems) { item in
-                        cell(for: item)
+                    if pinned.isEmpty {
+                        ForEach(visibleItems) { item in
+                            cell(for: item)
+                        }
+                    } else {
+                        // Pinned files first, in the order they were pinned; the rest in the chosen order.
+                        Section {
+                            ForEach(pinned) { item in
+                                cell(for: item)
+                            }
+                        } header: {
+                            sectionHeader("Pinned")
+                        }
+                        let others = store.unpinnedItems(in: visibleItems)
+                        if !others.isEmpty {
+                            Section {
+                                ForEach(others) { item in
+                                    cell(for: item)
+                                }
+                            } header: {
+                                sectionHeader("Other Documents")
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
             }
         }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func cell(for item: PDFItem) -> some View {
@@ -148,12 +177,17 @@ struct LibraryView: View {
                 path.append(item.url)
             }
         } label: {
-            DocumentCell(item: item, isSelecting: isSelecting, isSelected: selection.contains(item.url))
+            DocumentCell(item: item, isSelecting: isSelecting, isSelected: selection.contains(item.url), isPinned: store.isPinned(item))
         }
         .buttonStyle(.plain)
         .contextMenu {
             if !isSelecting {
                 Button("Open", systemImage: "doc.text") { path.append(item.url) }
+                if store.isPinned(item) {
+                    Button("Unpin", systemImage: "pin.slash") { store.unpin(item) }
+                } else {
+                    Button("Pin", systemImage: "pin") { store.pin(item) }
+                }
                 if item.isExternal {
                     // A file that lives elsewhere: it is renamed, shared and deleted in the Files app.
                     Button("Save a Copy in PDFoundry", systemImage: "square.and.arrow.down") {
@@ -184,7 +218,7 @@ struct LibraryView: View {
                 }
             }
         }
-        .accessibilityLabel([item.name, item.detail, item.location].compactMap(\.self).joined(separator: ", "))
+        .accessibilityLabel([item.name, store.isPinned(item) ? "Pinned" : nil, item.detail, item.location].compactMap(\.self).joined(separator: ", "))
         .accessibilityAddTraits(selection.contains(item.url) ? .isSelected : [])
     }
 
@@ -293,6 +327,7 @@ struct DocumentCell: View {
     let item: PDFItem
     let isSelecting: Bool
     let isSelected: Bool
+    var isPinned = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -304,6 +339,17 @@ struct DocumentCell: View {
                         .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 3 : 1)
                 }
                 .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
+                .overlay(alignment: .topLeading) {
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(Color.accentColor, in: .circle)
+                            .padding(6)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if isSelecting {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")

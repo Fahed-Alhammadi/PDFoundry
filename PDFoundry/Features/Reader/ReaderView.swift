@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(DocumentStore.self) private var store
     @Environment(SignatureStore.self) private var signatures
@@ -25,6 +26,12 @@ struct ReaderView: View {
     @State private var toolSheet: ReaderTool?
     /// A tool asked for by the Tools tab, waiting for a locked document to be unlocked.
     @State private var waitingTool: ReaderTool?
+    @State private var askToReload = false
+    @State private var askToReplace = false
+    /// The user tried to leave while the edits weren't saved: once the question is answered, the reader closes.
+    @State private var leaveAfterResolving = false
+    @State private var showContents = false
+    @State private var showInfo = false
 
     init(url: URL) {
         _model = State(initialValue: ReaderModel(url: url))
@@ -35,7 +42,8 @@ struct ReaderView: View {
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             // While redaction boxes wait, the reader's own back button asks first (this also turns off swipe-back).
-            .navigationBarBackButtonHidden(model.mode != .reading || model.toolMode == .redact || model.pendingRedactionCount > 0)
+            .navigationBarBackButtonHidden(model.mode != .reading || model.toolMode == .redact || model.pendingRedactionCount > 0
+                || model.saveProblem != nil)
             .toolbar(.hidden, for: .tabBar)
             .toolbar { toolbar }
             .safeAreaInset(edge: .bottom) { bottomBar }
@@ -104,7 +112,7 @@ struct ReaderView: View {
                     let request = model.leaveRequest
                     model.applyRedactions()
                     // Undo right after Apply would only take the redactions back again.
-                    if request != .undo { finishLeaving(request) }
+                    if request != .undo, request != .redo { finishLeaving(request) }
                 }
                 Button("Discard", role: .destructive) {
                     let request = model.leaveRequest
@@ -126,6 +134,46 @@ struct ReaderView: View {
                     if let comment = draft.comment { model.updateComment(comment, text: "") }
                 }
                 .presentationDetents([.medium, .large])
+            }
+            .alert(saveProblemTitle, isPresented: Binding(get: { model.showSaveProblem }, set: { model.showSaveProblem = $0 })) {
+                Button("Save a Copy") { saveCopyAndContinue() }
+                    .keyboardShortcut(.defaultAction)
+                if model.saveProblem == .changedElsewhere {
+                    Button("Reload") { askToReload = true }
+                    Button("Replace", role: .destructive) { askToReplace = true }
+                } else {
+                    Button("Try Again") {
+                        model.retrySave()
+                        if model.saveProblem == nil { finishResolving() }
+                    }
+                }
+                Button("Cancel", role: .cancel) { leaveAfterResolving = false }
+            } message: {
+                Text(saveProblemMessage)
+            }
+            .alert("Discard your edits and open the changed file?", isPresented: $askToReload) {
+                Button("Reload", role: .destructive) {
+                    Task {
+                        await model.reloadFromSource()
+                        if model.saveProblem == nil { finishResolving() }
+                    }
+                }
+                Button("Cancel", role: .cancel) { leaveAfterResolving = false }
+            }
+            .alert("Replace the other version with yours?", isPresented: $askToReplace) {
+                Button("Replace", role: .destructive) {
+                    if model.replaceSource() { finishResolving() }
+                }
+                Button("Cancel", role: .cancel) { leaveAfterResolving = false }
+            } message: {
+                Text("The changes made elsewhere will be lost.")
+            }
+            .sheet(isPresented: $showContents) {
+                ContentsSheet(model: model)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showInfo) {
+                DocumentInfoSheet(model: model)
             }
             .sheet(item: $shared) { file in
                 ActivityView(url: file.url)
@@ -153,7 +201,20 @@ struct ReaderView: View {
                     open(tool)
                 }
             }
-            .onDisappear { model.syncFields() }
+            .onChange(of: scenePhase) { _, _ in
+                // Leaving the foreground: the last edit is written now, under a background task. Coming back:
+                // anything left waiting when background time ran out is written.
+                model.flushSaves()
+            }
+            .onDisappear {
+                model.syncFields()
+                // The Documents list refreshes at once; once the last save is on disk it refreshes again, so the
+                // thumbnail and size show the saved file.
+                Task {
+                    await model.saved()
+                    await store.refresh()
+                }
+            }
     }
 
     /// Opens a tool on the document. A document that can't be changed shows the read-only notice instead.
@@ -178,6 +239,7 @@ struct ReaderView: View {
         case .revert: askToRevert = true
         case .removePassword: askToRemovePassword = true
         case .undo: model.undo()
+        case .redo: model.redo()
         case .organizePages: showPages = true
         case nil: break
         }
@@ -187,6 +249,39 @@ struct ReaderView: View {
     private func openComment(_ comment: PDFAnnotation) {
         model.selectedAnnotation = nil
         model.commentDraft = ReaderModel.CommentDraft(comment: comment)
+    }
+
+    private var saveProblemTitle: String {
+        model.saveProblem == .unreachable ? "Couldn't Save" : "“\(model.title)” was changed outside PDFoundry"
+    }
+
+    private var saveProblemMessage: String {
+        model.saveProblem == .unreachable
+            ? "“\(model.title)” can't be reached right now."
+            : "Another app or device changed this file after you opened it. Your edits haven't been saved to it."
+    }
+
+    /// Save a Copy, after a conflict: the edited document becomes a new document in PDFoundry and the reader carries
+    /// on with it. The original file is not touched.
+    private func saveCopyAndContinue() {
+        guard let document = model.document else { return }
+        Task {
+            do {
+                // A protected document's copy keeps its password.
+                let copy = try await store.save(document, named: model.title, password: model.password)
+                model.continueOn(copy)
+                finishResolving()
+            } catch {
+                leaveAfterResolving = false
+                model.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// The question about unsaved edits was answered: if it was asked on the way out, the reader closes now.
+    private func finishResolving() {
+        if leaveAfterResolving { dismiss() }
+        leaveAfterResolving = false
     }
 
     /// When the file can't be changed where it is, the edited document is kept as a new one inside PDFoundry.
@@ -228,7 +323,12 @@ struct ReaderView: View {
                 }
             }
             .ignoresSafeArea()
-            .overlay(alignment: .top) { banner }
+            .overlay(alignment: .top) {
+                VStack(spacing: 8) {
+                    saveProblemNotice
+                    banner
+                }
+            }
             .overlay(alignment: .bottomLeading) { pageBadge }
             .animation(reduceMotion ? nil : .snappy, value: model.hint)
         }
@@ -244,6 +344,30 @@ struct ReaderView: View {
                 .glassEffect()
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    /// Stays on screen while the edits aren't in the file; tapping it brings the question back.
+    @ViewBuilder
+    private var saveProblemNotice: some View {
+        if let problem = model.saveProblem {
+            Button {
+                model.showSaveProblem = true
+            } label: {
+                Label(problem == .unreachable ? "Not saved: file can't be reached" : "Not saved: file changed elsewhere",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .symbolRenderingMode(.multicolor)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.top, 8)
+            .padding(.horizontal, 16)
+            .accessibilityHint("Shows what you can do with your edits")
         }
     }
 
@@ -377,10 +501,17 @@ struct ReaderView: View {
 
     @ToolbarContentBuilder
     private var readingToolbar: some ToolbarContent {
-        if model.toolMode == .redact || model.pendingRedactionCount > 0 {
+        if model.toolMode == .redact || model.pendingRedactionCount > 0 || model.saveProblem != nil {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Back", systemImage: "chevron.backward") {
-                    if !model.shouldAskBeforeLeaving() { dismiss() }
+                    if model.shouldAskBeforeLeaving() { return }
+                    if model.saveProblem != nil {
+                        // The edits aren't in the file: the same question as before, then the reader closes.
+                        leaveAfterResolving = true
+                        model.showSaveProblem = true
+                    } else {
+                        dismiss()
+                    }
                 }
             }
         }
@@ -391,6 +522,10 @@ struct ReaderView: View {
                     if let url = model.temporaryCopy() { shared = SharedFile(url: url) }
                 }
                 Button("Print", systemImage: "printer") { model.printDocument() }
+                if !model.outline.isEmpty {
+                    Button("Contents", systemImage: "list.bullet.indent") { showContents = true }
+                }
+                Button("Document Info", systemImage: "info.circle") { showInfo = true }
                 if model.canEdit {
                     Divider()
                     Button("Make Searchable", systemImage: "text.viewfinder") { open(.makeSearchable) }

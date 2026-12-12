@@ -170,7 +170,7 @@ struct PDFOperationsTests {
         try FileManager.default.moveItem(at: try makePDF(named: "Contract", pages: 2), to: contract)
         try await store.open([contract])
 
-        let model = ReaderModel(url: contract)
+        let model = ReaderModel(url: contract, savesInBackground: false)
         await model.load()
         #expect(!model.canRevert)
         try #require(model.document).page(at: 0)?.rotation = 90
@@ -188,7 +188,7 @@ struct PDFOperationsTests {
         let plain = try #require(PDFDocument(url: try makePDF(named: "Secret", pages: 1)))
         #expect(plain.write(to: secret, withOptions: [.userPasswordOption: "open-me", .ownerPasswordOption: "open-me"]))
 
-        let model = ReaderModel(url: secret)
+        let model = ReaderModel(url: secret, savesInBackground: false)
         await model.load()
         #expect(model.isLocked)
         #expect(model.unlock(with: "open-me"))
@@ -205,7 +205,7 @@ struct PDFOperationsTests {
         try FileManager.default.moveItem(at: try makePDF(named: "Contract", pages: 3), to: contract)
         let before = try Data(contentsOf: contract)
 
-        let model = ReaderModel(url: contract)
+        let model = ReaderModel(url: contract, savesInBackground: false)
         await model.load()
         let document = try #require(model.document)
         document.page(at: 0)?.rotation = 180

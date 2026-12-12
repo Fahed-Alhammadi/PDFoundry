@@ -77,7 +77,7 @@ struct FillSignMarksTests {
     }
 
     @Test func fillSignStaysAfterPlacingDateAndMarks() async throws {
-        let model = ReaderModel(url: try makePDF())
+        let model = ReaderModel(url: try makePDF(), savesInBackground: false)
         await model.load()
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
         view.autoScales = true
