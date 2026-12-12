@@ -56,7 +56,8 @@ final class ReaderModel {
     /// dragged over the page and applied together.
     enum ToolMode { case none, markup, fillSign, redact }
 
-    let url: URL
+    /// The file being edited. It changes only when the user saves a copy and carries on with it.
+    private(set) var url: URL
     private(set) var document: PDFDocument?
     /// The file is being read. It has not been shown yet.
     private(set) var isLoading = true
@@ -66,6 +67,7 @@ final class ReaderModel {
     private(set) var pageIndex = 0
     private(set) var pageCount = 0
     private(set) var canUndo = false
+    private(set) var canRedo = false
     /// The file has been changed since it was opened, so there is something to revert.
     private(set) var canRevert = false
     var hasSelection = false
@@ -100,6 +102,10 @@ final class ReaderModel {
         case edited(PDFAnnotation, String)
         /// Pages replaced by new ones (redaction, Make Searchable).
         case replaced([PageSwap])
+        /// Pages cropped, with their crop boxes from before.
+        case cropped([(PDFPage, CGRect)])
+        /// The document's information (title, author…) changed, with all of it from before.
+        case info([AnyHashable: Any])
     }
 
     /// A page put in place of another one. `moved` are annotations carried over from the old page to the new one,
@@ -116,6 +122,8 @@ final class ReaderModel {
     var viewportTick = 0
 
     @ObservationIgnored private var undoStack: [UndoStep] = []
+    /// Steps Undo took back, which Redo puts back. Any new change empties it.
+    @ObservationIgnored private var redoStack: [UndoStep] = []
     /// Every form field's value as last saved, to find the fields the user has changed.
     @ObservationIgnored private var fieldValues: [ObjectIdentifier: (widget: PDFAnnotation, value: FieldValue)] = [:]
     @ObservationIgnored private var fieldSyncTask: Task<Void, Never>?
@@ -169,6 +177,7 @@ final class ReaderModel {
         // The document is built from the bytes in memory, which are also the original kept for Revert.
         adopt(data.flatMap(PDFDocument.init(data:)))
         original = document == nil ? nil : data
+        baseline = data.map { FileBaseline(data: $0, stamp: FileStamp.read(url)) }
         isLoading = false
     }
 
@@ -182,6 +191,7 @@ final class ReaderModel {
         isLocked = loaded?.isLocked ?? false
         pageCount = loaded?.pageCount ?? 0
         if !isLocked { prepareFields() }
+        readOutline()
     }
 
     @concurrent
@@ -204,6 +214,7 @@ final class ReaderModel {
             show(hint: Self.passwordNotice, for: .seconds(5))
         }
         prepareFields()
+        readOutline()
         return true
     }
 
@@ -214,6 +225,8 @@ final class ReaderModel {
     func adoptProtection(password newPassword: String) {
         guard canEdit else { return }
         setPassword(newPassword)
+        // PDFoundry itself wrote the file: that is the version the next save compares with.
+        if let data = try? Data(contentsOf: url) { baseline = FileBaseline(data: data, stamp: FileStamp.read(url)) }
     }
 
     private func setPassword(_ value: String?) {
@@ -261,8 +274,7 @@ final class ReaderModel {
         if plain !== previous {
             cancelMode()
             selectedAnnotation = nil
-            undoStack.removeAll()
-            canUndo = false
+            clearHistory()
             adopt(plain)
             pdfView?.document = plain
             if let page = plain.page(at: index) { pdfView?.go(to: page) }
@@ -499,7 +511,7 @@ final class ReaderModel {
     }
 
     /// What was asked for while redaction boxes are waiting: closing Redact, or leaving the document.
-    enum LeaveRequest { case closeRedact, leaveDocument, revert, removePassword, undo, organizePages }
+    enum LeaveRequest { case closeRedact, leaveDocument, revert, removePassword, undo, redo, organizePages }
 
     /// Before something that changes or swaps pages while redaction boxes wait: asks "Apply the redactions?" and
     /// returns true (the caller stops; the reader carries on once the question is answered). False when no boxes wait.
@@ -701,9 +713,23 @@ final class ReaderModel {
     /// Adds one Undo step and saves.
     private func record(_ step: UndoStep) {
         syncFields()
-        undoStack.append(step)
-        canUndo = true
+        push(step)
         save()
+    }
+
+    /// A new change: one more Undo step, and nothing left to redo.
+    private func push(_ step: UndoStep) {
+        undoStack.append(step)
+        redoStack.removeAll()
+        canUndo = true
+        canRedo = false
+    }
+
+    private func clearHistory() {
+        undoStack.removeAll()
+        redoStack.removeAll()
+        canUndo = false
+        canRedo = false
     }
 
     func undo() {
@@ -712,18 +738,58 @@ final class ReaderModel {
         selectedAnnotation = nil
         syncFields()
         guard let last = undoStack.popLast() else { return }
-        switch last {
+        redoStack.append(apply(last))
+        canUndo = !undoStack.isEmpty
+        canRedo = true
+        save()
+    }
+
+    /// Puts back the last step Undo took back, and saves it like any change.
+    func redo() {
+        guard !askAboutRedactions(before: .redo) else { return }
+        selectedAnnotation = nil
+        syncFields()
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(apply(next))
+        canUndo = true
+        canRedo = !redoStack.isEmpty
+        save()
+    }
+
+    /// Takes a step back and returns the step that goes forward again: Undo turns an Undo step into a Redo step and
+    /// Redo turns it back, so both use this one function.
+    private func apply(_ step: UndoStep) -> UndoStep {
+        switch step {
         case .added(let added):
             for (page, annotation) in added { page.removeAnnotation(annotation) }
-        case .changed(let changed):
-            for (annotation, geometry) in changed { geometry.apply(to: annotation) }
+            return .removed(added)
         case .removed(let removed):
             for (page, annotation) in removed { page.addAnnotation(annotation) }
+            return .added(removed)
+        case .changed(let changed):
+            let now = changed.map { ($0.0, AnnotationGeometry($0.0)) }
+            for (annotation, geometry) in changed { geometry.apply(to: annotation) }
+            viewportTick &+= 1
+            return .changed(now)
         case .edited(let annotation, let text):
+            let now = annotation.contents ?? ""
             annotation.contents = text
+            return .edited(annotation, now)
         case .replaced(let swaps):
             restore(swaps)
+            // Restoring the inverted swaps puts the new pages back, carrying the same annotations over again.
+            return .replaced(swaps.map { PageSwap(old: $0.new, new: $0.old, moved: $0.moved) })
+        case .cropped(let cropped):
+            let now = cropped.map { ($0.0, $0.0.bounds(for: .cropBox)) }
+            for (page, box) in cropped { page.setBounds(box, for: .cropBox) }
+            pdfView?.layoutDocumentView()
+            return .cropped(now)
+        case .info(let attributes):
+            let now = document?.documentAttributes ?? [:]
+            document?.documentAttributes = attributes
+            return .info(now)
         case .fields(let changed):
+            let now = changed.map { ($0.0, FormFields.value(of: $0.0) ?? $0.1) }
             // Back to front, so a radio group ends as it was.
             for (widget, old) in changed.reversed() {
                 let readOnly = widget.isReadOnly
@@ -734,9 +800,8 @@ final class ReaderModel {
             for (widget, _) in changed {
                 if let value = FormFields.value(of: widget) { fieldValues[ObjectIdentifier(widget)] = (widget, value) }
             }
+            return .fields(now)
         }
-        canUndo = !undoStack.isEmpty
-        save()
     }
 
     // MARK: Form fields
@@ -792,8 +857,7 @@ final class ReaderModel {
             fieldValues[key] = (entry.widget, now)
         }
         guard !changed.isEmpty else { return }
-        undoStack.append(.fields(changed))
-        canUndo = true
+        push(.fields(changed))
         save()
     }
 
@@ -812,9 +876,9 @@ final class ReaderModel {
     func pagesDidChange() {
         // The annotations added so far stay in the document, but their pages may be gone, so they can no longer be undone one by one.
         syncFields()
-        undoStack.removeAll()
+        clearHistory()
         prepareFields()
-        canUndo = false
+        readOutline()
         pageCount = document?.pageCount ?? 0
         pdfView?.layoutDocumentView()
         save()
@@ -929,24 +993,149 @@ final class ReaderModel {
         syncPage()
     }
 
+    // MARK: Saving
+
+    /// Why the edits are not in the file: it was changed by another app or device since it was read, or it
+    /// can't be reached. While set, nothing is saved automatically; the edits stay in memory.
+    enum SaveProblem: Equatable { case changedElsewhere, unreachable }
+
+    private(set) var saveProblem: SaveProblem?
+    /// The question about `saveProblem` is shown.
+    var showSaveProblem = false
+    /// Where copies of files are kept while they are overwritten in place. Tests use their own folder.
+    @ObservationIgnored var recovery: Recovery? = .shared
+    /// The file as it was last read or written here, to tell whether something else changed it since.
+    @ObservationIgnored private var baseline: FileBaseline?
+
+    private enum WriteOutcome { case written, changed, missing, failed }
+
+    /// Writes `data` over the file, coordinated so iCloud Drive and other apps see one complete change. Unless
+    /// `force` is set, the file is first compared with the baseline, inside the same coordinated write, and left
+    /// alone if something else changed it.
+    private func writeToSource(_ data: Data, force: Bool = false) -> WriteOutcome {
+        let atomic = PDFOperations.isInsideFolder(url, URL.documentsDirectory)
+        let baseline = self.baseline
+        // Files in PDFoundry's folder are swapped in whole; only overwrites need a recovery copy.
+        let recovery = atomic ? nil : self.recovery
+        var outcome = WriteOutcome.failed
+        var written: FileBaseline?
+        var error: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { target in
+            if !force, let baseline {
+                switch FileCheck.check(target, against: baseline) {
+                case .changed:
+                    outcome = .changed
+                    return
+                case .missing:
+                    outcome = .missing
+                    return
+                case .unchanged:
+                    break
+                }
+            }
+            if PDFOperations.writeInPlace(data, to: target, atomic: atomic, recovery: recovery) {
+                outcome = .written
+                written = FileBaseline(data: data, stamp: FileStamp.read(target))
+            }
+        }
+        if let written { self.baseline = written }
+        return outcome
+    }
+
+    private func report(_ problem: SaveProblem) {
+        saveProblem = problem
+        showSaveProblem = true
+    }
+
+    /// The document's bytes as they are saved: with the password, if there is one.
+    private var currentData: Data? {
+        document?.dataRepresentation(options: PDFOperations.writeOptions(password: password))
+    }
+
     /// Writes the document to the file it was opened from. Called after every change.
-    /// Returns false, with `errorMessage` set, when the file could not be written.
+    /// Returns false when the file was not written: with `errorMessage` set when it couldn't be, or with
+    /// `saveProblem` set when it was changed elsewhere or can't be reached (later saves then wait for the user).
     @discardableResult
     func save() -> Bool {
-        guard let document, canEdit else { return true }
-        var written = false
-        var error: NSError?
-        // Coordinated, so iCloud Drive and other apps see one complete change.
-        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { target in
-            written = PDFOperations.writeInPlace(document, to: target, password: password,
-                                                 atomic: PDFOperations.isInsideFolder(url, URL.documentsDirectory))
-        }
-        guard written else {
+        guard document != nil, canEdit else { return true }
+        guard saveProblem == nil else { return false }
+        guard let data = currentData else {
             errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
             return false
         }
+        switch writeToSource(data) {
+        case .written:
+            canRevert = original != nil
+            return true
+        case .changed:
+            report(.changedElsewhere)
+        case .missing:
+            report(.unreachable)
+        case .failed:
+            errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
+        }
+        return false
+    }
+
+    /// Replace: writes the edits over the version changed elsewhere, which is lost.
+    @discardableResult
+    func replaceSource() -> Bool {
+        guard document != nil, canEdit, let data = currentData else { return false }
+        syncFields()
+        guard writeToSource(data, force: true) == .written else {
+            errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
+            return false
+        }
+        saveProblem = nil
+        showSaveProblem = false
         canRevert = original != nil
         return true
+    }
+
+    /// Try Again, for a file that couldn't be reached.
+    func retrySave() {
+        saveProblem = nil
+        showSaveProblem = false
+        save()
+    }
+
+    /// Reload: drops the edits and shows the file as it is now. Undo and Redo start again, and Revert goes back
+    /// to this version.
+    func reloadFromSource() async {
+        let data = await Self.coordinatedData(at: url)
+        guard let data, let loaded = PDFDocument(data: data) else {
+            report(.unreachable)
+            return
+        }
+        if loaded.isEncrypted, loaded.isLocked, let password { _ = loaded.unlock(withPassword: password) }
+        let keeps = loaded.isEncrypted && !loaded.isLocked && loaded.permissionsStatus == .owner
+        setPassword(keeps ? password : nil)
+        openedPassword = keeps ? password : nil
+        cancelMode()
+        selectedAnnotation = nil
+        pendingRedactions = [:]
+        clearHistory()
+        original = data
+        canRevert = false
+        baseline = FileBaseline(data: data, stamp: FileStamp.read(url))
+        saveProblem = nil
+        showSaveProblem = false
+        adopt(loaded)
+        pdfView?.document = loaded
+        syncPage()
+    }
+
+    /// Save a Copy: the edited document was written to `copy` (in PDFoundry), and the reader carries on there.
+    /// The original file is not touched.
+    func continueOn(_ copy: URL) {
+        url = copy
+        access = FileAccess(copy)
+        let data = try? Data(contentsOf: copy)
+        baseline = data.map { FileBaseline(data: $0, stamp: FileStamp.read(copy)) }
+        original = data
+        canRevert = false
+        saveProblem = nil
+        showSaveProblem = false
     }
 
     /// Puts the file back as it was when it was opened, and shows it. A password set here since then stays: the
@@ -958,19 +1147,22 @@ final class ReaderModel {
         // Cleared before writing: an unfinished drag must not be saved over the original afterwards.
         selectedAnnotation = nil
         let keep = restored.isEncrypted ? nil : password
-        var written = false
-        var error: NSError?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { target in
-            if let keep {
-                written = PDFOperations.writeInPlace(restored, to: target, password: keep,
-                                                     atomic: PDFOperations.isInsideFolder(url, URL.documentsDirectory))
-            } else {
-                // The original bytes exactly. Written through the same safe path as every save.
-                written = PDFOperations.writeInPlace(original, to: target,
-                                                     atomic: PDFOperations.isInsideFolder(url, URL.documentsDirectory))
-            }
+        // The original bytes exactly, unless a password set since must be kept.
+        let data = keep.map { restored.dataRepresentation(options: PDFOperations.writeOptions(password: $0)) } ?? original
+        guard let data else {
+            errorMessage = "The original couldn't be put back."
+            return false
         }
-        guard written else {
+        switch writeToSource(data) {
+        case .written:
+            break
+        case .changed:
+            report(.changedElsewhere)
+            return false
+        case .missing:
+            report(.unreachable)
+            return false
+        case .failed:
             errorMessage = "The original couldn't be put back."
             return false
         }
@@ -984,13 +1176,107 @@ final class ReaderModel {
         }
         cancelMode()
         selectedAnnotation = nil
-        undoStack.removeAll()
-        canUndo = false
+        clearHistory()
         canRevert = false
         adopt(restored)
         pdfView?.document = restored
         syncPage()
         return true
+    }
+
+    // MARK: Contents
+
+    /// One entry of the document's table of contents.
+    struct OutlineEntry: Identifiable {
+        let id = UUID()
+        let label: String
+        let page: PDFPage?
+        let pageIndex: Int?
+        /// Nil when the entry has no children, so a list shows no disclosure arrow.
+        let children: [OutlineEntry]?
+    }
+
+    /// The document's embedded outline. Empty when it has none: the reader then offers no Contents.
+    private(set) var outline: [OutlineEntry] = []
+
+    private func readOutline() {
+        guard let document, !document.isLocked, let root = document.outlineRoot else {
+            outline = []
+            return
+        }
+        outline = Self.entries(of: root, in: document, depth: 0)
+    }
+
+    private static func entries(of item: PDFOutline, in document: PDFDocument, depth: Int) -> [OutlineEntry] {
+        // A broken file could nest without end; real outlines are a few levels deep.
+        guard depth < 32 else { return [] }
+        return (0..<item.numberOfChildren).compactMap { index in
+            guard let child = item.child(at: index) else { return nil }
+            let page = child.destination?.page ?? (child.action as? PDFActionGoTo)?.destination.page
+            let found = page.map { document.index(for: $0) }
+            let children = entries(of: child, in: document, depth: depth + 1)
+            let label = (child.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return OutlineEntry(label: label.isEmpty ? "Untitled" : label, page: page,
+                                pageIndex: found == NSNotFound ? nil : found, children: children.isEmpty ? nil : children)
+        }
+    }
+
+    func go(to entry: OutlineEntry) {
+        guard let page = entry.page, let pdfView else { return }
+        pdfView.go(to: page)
+        syncPage()
+    }
+
+    // MARK: Document Info
+
+    var info: DocumentInfo {
+        DocumentInfo(url: url, document: document, savedSize: (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize)
+    }
+
+    /// Saves the editable information as one Undo step. Empty fields remove their entry; every other entry of
+    /// the document's information is kept.
+    func setInfo(_ editable: DocumentInfo.Editable) {
+        guard canEdit, let document else { return }
+        let before = document.documentAttributes ?? [:]
+        let after = DocumentInfo.attributes(before, setting: editable)
+        guard DocumentInfo.Editable(after) != DocumentInfo.Editable(before) else { return }
+        document.documentAttributes = after
+        record(.info(before))
+    }
+
+    // MARK: Crop
+
+    /// Crops the pages at `pages` to `rect`, given as a fraction of the whole page as it is shown (top left
+    /// origin, rotation applied), as one Undo step. The crop box is set in each page's own coordinates.
+    func crop(pages: [Int], toDisplay rect: CGRect) {
+        guard canEdit, let document else { return }
+        var before: [(PDFPage, CGRect)] = []
+        for index in pages {
+            guard let page = document.page(at: index) else { continue }
+            let box = CropMath.pageRect(fromDisplay: rect, mediaBox: page.bounds(for: .mediaBox), rotation: page.rotation)
+            guard box.width >= 1, box.height >= 1, box != page.bounds(for: .cropBox) else { continue }
+            before.append((page, page.bounds(for: .cropBox)))
+            page.setBounds(box, for: .cropBox)
+        }
+        guard !before.isEmpty else { return }
+        pdfView?.layoutDocumentView()
+        record(.cropped(before))
+    }
+
+    /// Reset Crop: the pages show their whole media box again, as one Undo step.
+    func resetCrop(pages: [Int]) {
+        guard canEdit, let document else { return }
+        var before: [(PDFPage, CGRect)] = []
+        for index in pages {
+            guard let page = document.page(at: index) else { continue }
+            let media = page.bounds(for: .mediaBox)
+            guard page.bounds(for: .cropBox) != media else { continue }
+            before.append((page, page.bounds(for: .cropBox)))
+            page.setBounds(media, for: .cropBox)
+        }
+        guard !before.isEmpty else { return }
+        pdfView?.layoutDocumentView()
+        record(.cropped(before))
     }
 
     /// The document as it is now, in a temporary file for sharing (a file opened in place can't be shared by its own address).

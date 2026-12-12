@@ -104,7 +104,7 @@ struct ReaderView: View {
                     let request = model.leaveRequest
                     model.applyRedactions()
                     // Undo right after Apply would only take the redactions back again.
-                    if request != .undo { finishLeaving(request) }
+                    if request != .undo, request != .redo { finishLeaving(request) }
                 }
                 Button("Discard", role: .destructive) {
                     let request = model.leaveRequest
@@ -178,6 +178,7 @@ struct ReaderView: View {
         case .revert: askToRevert = true
         case .removePassword: askToRemovePassword = true
         case .undo: model.undo()
+        case .redo: model.redo()
         case .organizePages: showPages = true
         case nil: break
         }

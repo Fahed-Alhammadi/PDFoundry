@@ -98,10 +98,15 @@ final class DocumentStore {
     /// They have no lasting home, so they are copied into the library instead of being opened in place.
     private let copyRoots: [URL]
 
-    init(directory: URL = URL.documentsDirectory, linksFile: URL? = nil, copyRoots: [URL]? = nil) {
+    /// The pinned files, in the order they were pinned (see `pinKey`).
+    private let pinsFile: URL
+
+    init(directory: URL = URL.documentsDirectory, linksFile: URL? = nil, copyRoots: [URL]? = nil, pinsFile: URL? = nil) {
         self.directory = directory
         self.linksFile = linksFile ?? URL.applicationSupportDirectory.appending(path: "OpenedFiles.json")
         self.copyRoots = copyRoots ?? [URL(filePath: NSHomeDirectory())]
+        self.pinsFile = pinsFile ?? URL.applicationSupportDirectory.appending(path: "PinnedFiles.json")
+        pinned = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: self.pinsFile))) ?? []
     }
 
     func start() async {
@@ -130,6 +135,54 @@ final class DocumentStore {
         let own = Set(kept.map { $0.url.standardizedFileURL })
         items = kept + linked.filter { !own.contains($0.url.standardizedFileURL) }
         isLoaded = true
+        prunePins(allLinksListed: linked.count >= links.count)
+    }
+
+    // MARK: Pins
+
+    /// Pinned files, in the order they were pinned. Kept by identity: a document in PDFoundry by its file name,
+    /// a file opened in place by where it is. Pinning never copies or moves a file.
+    private(set) var pinned: [String] = []
+
+    func pinKey(_ item: PDFItem) -> String {
+        item.isExternal ? "file:" + item.url.standardizedFileURL.path : "library:" + item.url.lastPathComponent
+    }
+
+    func isPinned(_ item: PDFItem) -> Bool { pinned.contains(pinKey(item)) }
+
+    func pin(_ item: PDFItem) {
+        guard !isPinned(item) else { return }
+        setPins(pinned + [pinKey(item)])
+    }
+
+    func unpin(_ item: PDFItem) {
+        setPins(pinned.filter { $0 != pinKey(item) })
+    }
+
+    /// The pinned ones among `list`, in pin order.
+    func pinnedItems(in list: [PDFItem]) -> [PDFItem] {
+        let byKey = Dictionary(list.map { (pinKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+        return pinned.compactMap { byKey[$0] }
+    }
+
+    /// The rest of `list`, in its own order.
+    func unpinnedItems(in list: [PDFItem]) -> [PDFItem] {
+        let keys = Set(pinned)
+        return list.filter { !keys.contains(pinKey($0)) }
+    }
+
+    private func setPins(_ keys: [String]) {
+        guard keys != pinned else { return }
+        pinned = keys
+        try? FileManager.default.createDirectory(at: pinsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(keys).write(to: pinsFile, options: .atomic)
+    }
+
+    /// Drops pins whose file is gone. A file opened in place that just can't be reached right now keeps its pin,
+    /// as it keeps its bookmark: when some link isn't listed, only pins of documents in PDFoundry are checked.
+    private func prunePins(allLinksListed: Bool) {
+        let present = Set(items.map(pinKey))
+        setPins(pinned.filter { present.contains($0) || (!allLinksListed && $0.hasPrefix("file:")) })
     }
 
     // MARK: Files opened in place
@@ -518,7 +571,11 @@ final class DocumentStore {
     func rename(_ item: PDFItem, to newName: String) async throws {
         let clean = Self.sanitized(newName)
         guard !clean.isEmpty, clean != item.name else { return }
-        try FileManager.default.moveItem(at: item.url, to: uniqueURL(named: clean))
+        let destination = uniqueURL(named: clean)
+        try FileManager.default.moveItem(at: item.url, to: destination)
+        // A pinned document stays pinned, in the same place.
+        let old = pinKey(item)
+        setPins(pinned.map { $0 == old ? "library:" + destination.lastPathComponent : $0 })
         await refresh()
     }
 
