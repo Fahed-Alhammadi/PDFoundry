@@ -9,16 +9,20 @@
   <a href="https://github.com/Fahed-Alhammadi/PDFoundry/actions/workflows/ios.yml"><img src="https://github.com/Fahed-Alhammadi/PDFoundry/actions/workflows/ios.yml/badge.svg?branch=main" alt="iOS build and tests"></a>
   <a href="https://github.com/Fahed-Alhammadi/PDFoundry/actions/workflows/android.yml"><img src="https://github.com/Fahed-Alhammadi/PDFoundry/actions/workflows/android.yml/badge.svg?branch=main" alt="Android build and tests"></a>
   <a href="https://github.com/Fahed-Alhammadi/PDFoundry/actions/workflows/desktop.yml"><img src="https://github.com/Fahed-Alhammadi/PDFoundry/actions/workflows/desktop.yml/badge.svg?branch=main" alt="Desktop build and tests"></a>
-  <a href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="https://img.shields.io/badge/Google_Play-1.2.2-E2511B?logo=googleplay&logoColor=white" alt="PDFoundry on Google Play"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2B3042" alt="MIT License"></a>
 </p>
 
 <p align="center">
+  <a href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="80"></a>
+</p>
+
+<p align="center">
   <a href="https://fahed-alhammadi.github.io/PDFoundry/">Website</a> ·
-  <a href="#install">Download</a> ·
+  <a href="#apps">Install</a> ·
   <a href="#features">Features</a> ·
   <a href="CHANGELOG.md">What's new</a> ·
-  <a href="SECURITY.md">Security</a>
+  <a href="SECURITY.md">Security</a> ·
+  <a href="https://github.com/Fahed-Alhammadi/PDFoundry/issues">Support</a>
 </p>
 
 <p align="center"><img src="screenshots/desktop/02-signed.png" alt="PDFoundry on the desktop: a contract with a highlighted passage and a signature placed on the signature line, next to the list of pages." width="860"></p>
@@ -37,13 +41,12 @@ PDFoundry is a small PDF app that does a few jobs well: reading, merging and spl
 
 ## Contents
 
+- [Apps](#apps)
 - [Features](#features)
-- [Install](#install)
 - [Everyday use](#everyday-use)
 - [Updating](#updating)
 - [Backup and restore](#backup-and-restore)
 - [Configuration](#configuration)
-- [Screenshots](#screenshots)
 - [Tech stack](#tech-stack)
 - [Project structure](#project-structure)
 - [Build from source](#build-from-source)
@@ -53,6 +56,61 @@ PDFoundry is a small PDF app that does a few jobs well: reading, merging and spl
 - [Support](#support)
 - [Contributing](#contributing)
 - [License](#license)
+
+## Apps
+
+| App | What it does | Get it |
+|---|---|---|
+| Android (8 or later) | Read, mark up, fill in, sign and organize PDFs; scan paper with Google's document scanner; every tool in the Tools tab | <a href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
+| iPhone and iPad (iOS 26 or later) | The same, with Apple Pencil, the document camera and Files integration | In App Store review; the link will be added here once it is approved |
+| macOS, Windows and Linux | The same tools on a computer; files open in place and are written when you choose Save | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
+
+### Android
+
+<p align="center">
+  <img src="screenshots/android/phone/01-library.png" width="23%" alt="Document library on Android">
+  <img src="screenshots/android/phone/02-fill-sign.png" width="23%" alt="A form filled in and signed on Android">
+  <img src="screenshots/android/phone/07-tools.png" width="23%" alt="The Tools tab on Android">
+  <img src="screenshots/android/phone/09-split.png" width="23%" alt="Split PDF on Android">
+</p>
+
+<p align="center"><a href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="70"></a></p>
+
+Install PDFoundry from [Google Play](https://play.google.com/store/apps/details?id=io.pdfoundry.app). It runs on Android 8 or later and asks for no permissions. Version 1.2.2.
+
+### iPhone and iPad
+
+<p align="center">
+  <img src="screenshots/ios/iphone-6.9/01-library.png" width="23%" alt="Document library on iPhone">
+  <img src="screenshots/ios/iphone-6.9/08-fill-sign.png" width="23%" alt="A form filled in and signed on iPhone">
+  <img src="screenshots/ios/iphone-6.9/05-pages.png" width="23%" alt="Page organizer on iPhone">
+  <img src="screenshots/ios/iphone-6.9/07-about.png" width="23%" alt="About PDFoundry on iPhone">
+</p>
+
+<p align="center">
+  <img src="screenshots/ios/ipad-13/01-library.png" width="32%" alt="Document library on iPad">
+  <img src="screenshots/ios/ipad-13/07-tools.png" width="32%" alt="The Tools tab on iPad">
+  <img src="screenshots/ios/ipad-13/02-fill-sign.png" width="32%" alt="A form filled in and signed on iPad">
+</p>
+
+Version 1.1.0 is in App Store review. It needs iOS 26 or later; the App Store link will be added here once the app is approved.
+
+### Desktop app
+
+<p align="center">
+  <img src="screenshots/desktop/01-library.png" width="49%" alt="Recent files on the desktop">
+  <img src="screenshots/desktop/15-form.png" width="49%" alt="A form being filled in on the desktop">
+  <img src="screenshots/desktop/11-tools.png" width="49%" alt="The Tools page on the desktop">
+  <img src="screenshots/desktop/06-settings.png" width="49%" alt="Settings on the desktop, with the Automatic updates switch">
+</p>
+
+Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 1.6.2):
+
+- **macOS:** `.dmg` for Apple silicon (`arm64`) or Intel (`x64`). Signed and notarized by Apple, so it opens without warnings.
+- **Windows:** `.exe` (64-bit). The installer is not code-signed, so Windows may say it protected your PC the first time: choose **More info**, then **Run anyway**.
+- **Linux:** `.AppImage` or `.deb`, for x86_64 and arm64.
+
+The app checks for updates once a day, downloads them in the background and offers **Restart to update** (see [Updating](#updating)).
 
 ## Features
 
@@ -82,20 +140,6 @@ PDFoundry is a small PDF app that does a few jobs well: reading, merging and spl
 | **Permissions** | Camera, asked only when you tap Scan Document. Adding to your photo library, asked only when you tap Save Image in the share sheet after Export as Images. If camera access is off, Scan Document says so and offers Open Settings | None | None. Goes online only to check for its own updates, which you can switch off in Settings |
 
 On every platform, marks and signatures are saved in the PDF itself as standard annotations, so they look the same in every other PDF reader. Passwords are used only while a document is open: they are never stored, and a protected file keeps its password after every edit. A file whose owner restricts changes, with a separate owner password you don't have, opens read-only.
-
-## Install
-
-| Platform | Version | Where to get it |
-|---|---|---|
-| macOS, Windows and Linux | 1.6.2 | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
-| iPhone and iPad | 1.1.0 | In App Store review; the link will be added here once it is approved |
-| Android | 1.2.2 | [Google Play](https://play.google.com/store/apps/details?id=io.pdfoundry.app) |
-
-**Desktop.** Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest): `.dmg` for macOS (Apple silicon `arm64` or Intel `x64`), `.exe` for Windows, `.AppImage` or `.deb` for Linux. The Mac app is signed and notarized by Apple, so it opens without warnings. The Windows installer is not code-signed, so Windows may say it protected your PC the first time: choose **More info**, then **Run anyway**.
-
-**iPhone and iPad.** Requires iOS 26 or later. The App Store link will be added here once the app is approved.
-
-**Android.** Requires Android 8 or later. Get it on [Google Play](https://play.google.com/store/apps/details?id=io.pdfoundry.app).
 
 ## Everyday use
 
@@ -143,47 +187,6 @@ PDFoundry has no account and no cloud copy, so your documents are only as safe a
 ## Configuration
 
 The apps need no API keys, servers or environment variables. Their settings (appearance, the desktop's automatic updates, saved signatures) are in each app's Settings tab.
-
-## Screenshots
-
-**iPhone**
-
-<p>
-  <img src="screenshots/ios/iphone-6.9/01-library.png" width="23%" alt="Document library on iPhone">
-  <img src="screenshots/ios/iphone-6.9/08-fill-sign.png" width="23%" alt="A form filled in and signed on iPhone">
-  <img src="screenshots/ios/iphone-6.9/05-pages.png" width="23%" alt="Page organizer on iPhone">
-  <img src="screenshots/ios/iphone-6.9/07-about.png" width="23%" alt="About PDFoundry on iPhone">
-</p>
-
-**iPad**
-
-<p>
-  <img src="screenshots/ios/ipad-13/01-library.png" width="32%" alt="Document library on iPad">
-  <img src="screenshots/ios/ipad-13/07-tools.png" width="32%" alt="The Tools tab on iPad">
-  <img src="screenshots/ios/ipad-13/02-fill-sign.png" width="32%" alt="A form filled in and signed on iPad">
-</p>
-
-**macOS, Windows and Linux**
-
-<p>
-  <img src="screenshots/desktop/01-library.png" width="49%" alt="Recent files on the desktop">
-  <img src="screenshots/desktop/02-signed.png" width="49%" alt="A signed and highlighted document on the desktop">
-  <img src="screenshots/desktop/15-form.png" width="49%" alt="A form being filled in on the desktop">
-  <img src="screenshots/desktop/11-tools.png" width="49%" alt="The Tools page on the desktop">
-  <img src="screenshots/desktop/13-split.png" width="49%" alt="Split PDF on the desktop">
-  <img src="screenshots/desktop/14-protect.png" width="49%" alt="Password-protect on the desktop">
-  <img src="screenshots/desktop/06-settings.png" width="49%" alt="Settings on the desktop, with the Automatic updates switch">
-  <img src="screenshots/desktop/07-about.png" width="49%" alt="About PDFoundry on the desktop">
-</p>
-
-**Android**
-
-<p>
-  <img src="screenshots/android/phone/01-library.png" width="23%" alt="Document library on Android">
-  <img src="screenshots/android/phone/02-fill-sign.png" width="23%" alt="A form filled in and signed on Android">
-  <img src="screenshots/android/phone/07-tools.png" width="23%" alt="The Tools tab on Android">
-  <img src="screenshots/android/phone/09-split.png" width="23%" alt="Split PDF on Android">
-</p>
 
 ## Tech stack
 

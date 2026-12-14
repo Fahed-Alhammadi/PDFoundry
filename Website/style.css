@@ -265,6 +265,8 @@ figcaption {
 .stores .live { border-color: rgba(226, 81, 27, 0.35); }
 .stores .live .state { color: var(--ember-ink); }
 .stores .live .state::before { background: var(--ember); }
+.stores .play-badge { align-self: flex-start; margin: auto 0 -8px -9px; border-radius: 10px; }
+.stores .play-badge img { display: block; width: auto; height: 64px; }
 .stores .download {
   align-self: flex-start;
   margin-top: auto;
