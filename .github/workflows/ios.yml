@@ -37,6 +37,7 @@ jobs:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
     # Apple requires the iOS 27 SDK for App Store uploads, so both jobs use the Xcode 27 image.
     runs-on: xcode-27
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +60,7 @@ jobs:
   archive:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: xcode-27
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
