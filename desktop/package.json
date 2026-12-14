@@ -1,7 +1,7 @@
 {
   "name": "pdfoundry-desktop",
   "productName": "PDFoundry",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Read, merge, edit and sign PDFs on your computer",
   "private": true,
   "type": "module",

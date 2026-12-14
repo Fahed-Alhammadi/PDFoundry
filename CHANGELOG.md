@@ -6,6 +6,13 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 Nothing yet.
 
+## Desktop 1.6.2 (2026-12-14)
+
+**Electron 45.7.0.**
+
+- The desktop app now runs on Electron 45.7.0, with the latest security fixes. No other changes.
+- Android 1.2.2 is live on [Google Play](https://play.google.com/store/apps/details?id=io.pdfoundry.app).
+
 ## Android 1.2.2 (2026-12-14)
 
 **First Android release for Google Play production.**
