@@ -6,6 +6,13 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 Nothing yet.
 
+## Android 1.2.2 (2026-12-14)
+
+**First Android release for Google Play production.**
+
+- Same app as 1.2.1; the release notes now introduce PDFoundry for new users.
+- Releases now go to Google Play production instead of closed testing.
+
 ## Android 1.2.1, desktop 1.6.1, iOS 1.1.0 TestFlight build (2026-12-14)
 
 **A new About screen on every app.**

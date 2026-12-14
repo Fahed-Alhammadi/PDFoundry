@@ -24,7 +24,7 @@
 
 PDFoundry is a small PDF app that does a few jobs well: reading, merging and splitting, marking up and redacting, filling in forms, signing, password protection, and making scanned pages searchable. It works entirely on the device. The phone apps are native (Swift on iPhone and iPad, Kotlin on Android); the desktop app is built with Electron.
 
-> **Status:** the desktop app is released. The iPhone and iPad app is waiting for App Store review, and the Android app is in closed testing on Google Play. Store links will be added here when the phone apps are public. Most testing so far has been on simulators and emulators; see [Known limitations](#known-limitations).
+> **Status:** the desktop app is released. The iPhone and iPad app is waiting for App Store review, and the Android app is in review for Google Play. Store links will be added here when the phone apps are public. Most testing so far has been on simulators and emulators; see [Known limitations](#known-limitations).
 
 ## Why PDFoundry
 
@@ -88,13 +88,13 @@ On every platform, marks and signatures are saved in the PDF itself as standard 
 |---|---|---|
 | macOS, Windows and Linux | 1.6.1 | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
 | iPhone and iPad | 1.1.0 | Waiting for App Store review; newer builds are on TestFlight for testers |
-| Android | 1.2.1 | Closed testing on Google Play |
+| Android | 1.2.2 | Submitted to Google Play; the link will be added here once it is live |
 
 **Desktop.** Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest): `.dmg` for macOS (Apple silicon `arm64` or Intel `x64`), `.exe` for Windows, `.AppImage` or `.deb` for Linux. The Mac app is signed and notarized by Apple, so it opens without warnings. The Windows installer is not code-signed, so Windows may say it protected your PC the first time: choose **More info**, then **Run anyway**.
 
 **iPhone and iPad.** Requires iOS 26 or later. The App Store link will be added here once the app is approved.
 
-**Android.** Requires Android 8 or later. The Google Play link will be added here once the app leaves closed testing.
+**Android.** Requires Android 8 or later. The Google Play link will be added here once the app is live.
 
 ## Everyday use
 
