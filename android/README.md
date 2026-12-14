@@ -53,4 +53,4 @@ Everything is bundled: the app downloads nothing at run time.
 
 ## Releasing
 
-Pushing a tag `android-X.Y.Z` (matching `versionName`), or running the Android workflow by hand with "upload" ticked, builds the signed bundle and uploads it to Google Play closed testing. Edit `whatsnew/whatsnew-en-US` first; promote the build to production in Play Console.
+Pushing a tag `android-X.Y.Z` (matching `versionName`), or running the Android workflow by hand with "upload" ticked, builds the signed bundle and uploads it to Google Play production; it reaches everyone once Google's review passes. Edit `whatsnew/whatsnew-en-US` first. To send a build to closed testing instead, set the repository variable `PLAY_TRACK` to `alpha`.
