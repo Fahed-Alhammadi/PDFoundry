@@ -352,6 +352,7 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await splitTest(check, app);
   await passwordTest(check, app);
   await saveSafetyTest(check, app);
+  await aboutTest(check, app);
 
   // The window may touch only files the user opened, and cannot reach the network.
   let refused = false;
@@ -1886,6 +1887,33 @@ async function screenshots(app: App): Promise<void> {
  * Save safety and the small features of 2026-12-12: the conflict dialog after the file changed on disk (Cancel,
  * Replace, Save a Copy, Reload), Redo, Recovery, Contents, Document Info, pinned files and Crop.
  */
+/** About: the shared layout, the version without a build number, and the texts readable offline. */
+async function aboutTest(check: Check, app: App): Promise<void> {
+  app.show('settings');
+  app.settings.showAbout();
+  await until(() => !!app.settings.el.querySelector('.brand-panel'), 'the About page');
+  const el = app.settings.el;
+  const titles = [...el.querySelectorAll('.group-title')].map((t) => t.textContent);
+  check('About has Support, Project and Legal', titles.join() === 'Support,Project,Legal', titles.join());
+  const version = el.querySelector('.version')?.textContent ?? '';
+  check('About shows the version number only', /^Version \d+\.\d+\.\d+$/.test(version), version);
+  const footer = el.querySelector('.about-footer')?.textContent ?? '';
+  check('About ends with the copyright line only', footer === `© ${new Date().getFullYear()} Fahed Alhammadi`, footer);
+  check('About shows no website address', !el.textContent!.includes('github.io'));
+  const open = async (label: string) => {
+    app.settings.showAbout();
+    await until(() => !!app.settings.el.querySelector('.brand-panel'), 'the About page');
+    [...app.settings.el.querySelectorAll<HTMLButtonElement>('button.row')].find((b) => b.textContent?.includes(label))?.click();
+    await until(() => !!app.settings.el.querySelector('.about-text'), label);
+    return app.settings.el.querySelector('.about-text')!.textContent ?? '';
+  };
+  check('Software license opens the bundled MIT text', (await open('Software license')).includes('MIT License'));
+  const notices = await open('Third-party licenses');
+  check('Third-party licenses list the shipped libraries', ['pdfjs-dist', '@cantoo/pdf-lib', 'tesseract.js', 'Electron'].every((n) => notices.includes(n)));
+  check("What's new opens the release notes", (await open("What's new")).length > 20);
+  app.settings.showSettings();
+}
+
 async function saveSafetyTest(check: Check, app: App): Promise<void> {
   const reader = document.querySelector('.reader') as HTMLElement;
   const bar = reader.querySelector('.reader-bar') as HTMLElement;

@@ -1,0 +1,6 @@
+• A new About page: help, feedback, the website, the source code, the privacy policy, the license and third-party licenses in one place. Click the version to copy it.
+
+From 1.6.0:
+• If another app changed the file, PDFoundry asks before saving: Save a Copy, Reload or Replace.
+• Crash recovery: unsaved changes can be restored after PDFoundry quits unexpectedly.
+• Redo, Contents, Document Info, pinned files and Crop in the page organizer.

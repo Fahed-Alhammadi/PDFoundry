@@ -1,5 +1,21 @@
 package io.pdfoundry.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,7 +38,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.ChevronRight
@@ -88,7 +103,12 @@ fun SettingsScreen() {
     when (page) {
         "about" -> {
             BackHandler { page = "root" }
-            AboutScreen(onBack = { page = "root" })
+            AboutScreen(onBack = { page = "root" }, onOpen = { page = it })
+            return
+        }
+        in AboutText.entries.map { it.name } -> {
+            BackHandler { page = "about" }
+            AboutTextScreen(AboutText.valueOf(page), onBack = { page = "about" })
             return
         }
         "signatures" -> {
@@ -193,77 +213,163 @@ private fun SavedSignaturesScreen(onBack: () -> Unit) {
 
 // region About
 
+/** About PDFoundry, in the layout every app of the developer shares: brand panel, Support, Project, Legal, footer. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AboutScreen(onBack: () -> Unit) {
+private fun AboutScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
+    val year = Calendar.getInstance().get(Calendar.YEAR)
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("About ${AppInfo.NAME}") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
         }
     ) { padding ->
-        Column(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            BrandPanel()
-            SettingsGroup {
-                LinkRow(Icons.AutoMirrored.Filled.HelpOutline, "Help") { context.openUrl(AppInfo.HELP) }
-                HorizontalDivider(Modifier.padding(start = 56.dp))
-                LinkRow(Icons.Outlined.Feedback, "Send feedback") { context.openUrl(AppInfo.FEEDBACK) }
-                HorizontalDivider(Modifier.padding(start = 56.dp))
-                LinkRow(Icons.Outlined.StarOutline, "Rate ${AppInfo.NAME}") { context.openUrl(AppInfo.PLAY_LISTING) }
+        Box(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BrandPanel()
+                AboutSection("Support") {
+                    LinkRow(Icons.AutoMirrored.Outlined.MenuBook, "Help and documentation") { context.openUrl(AppInfo.HELP) }
+                    HorizontalDivider(Modifier.padding(start = 56.dp))
+                    LinkRow(Icons.Outlined.Feedback, "Send feedback") { context.openUrl(AppInfo.FEEDBACK) }
+                    HorizontalDivider(Modifier.padding(start = 56.dp))
+                    LinkRow(Icons.Outlined.StarOutline, "Rate ${AppInfo.NAME}") { context.openUrl(AppInfo.PLAY_LISTING) }
+                }
+                AboutSection("Project") {
+                    LinkRow(Icons.Outlined.Language, "Official website") { context.openUrl(AppInfo.WEBSITE) }
+                    HorizontalDivider(Modifier.padding(start = 56.dp))
+                    LinkRow(Icons.Outlined.Code, "Source code") { context.openUrl(AppInfo.SOURCE) }
+                    if (context.hasAsset(AboutText.WhatsNew.asset)) {
+                        HorizontalDivider(Modifier.padding(start = 56.dp))
+                        ScreenRow(Icons.Outlined.AutoAwesome, "What's new") { onOpen(AboutText.WhatsNew.name) }
+                    }
+                }
+                AboutSection("Legal") {
+                    LinkRow(Icons.Outlined.PrivacyTip, "Privacy policy") { context.openUrl(AppInfo.PRIVACY) }
+                    if (context.hasAsset(AboutText.License.asset)) {
+                        HorizontalDivider(Modifier.padding(start = 56.dp))
+                        ScreenRow(Icons.Outlined.Description, "Software license", detail = "MIT") { onOpen(AboutText.License.name) }
+                    }
+                    if (context.hasAsset(AboutText.Notices.asset)) {
+                        HorizontalDivider(Modifier.padding(start = 56.dp))
+                        ScreenRow(Icons.AutoMirrored.Outlined.Article, "Third-party licenses") { onOpen(AboutText.Notices.name) }
+                    }
+                }
+                Text(
+                    "© $year Fahed Alhammadi", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp)
+                )
             }
-            SettingsGroup {
-                LinkRow(Icons.Outlined.Language, "Website", detail = AppInfo.websiteDisplay) { context.openUrl(AppInfo.WEBSITE) }
-                HorizontalDivider(Modifier.padding(start = 56.dp))
-                LinkRow(Icons.Outlined.PrivacyTip, "Privacy policy") { context.openUrl(AppInfo.PRIVACY) }
-            }
-            Text("Open source under the MIT License.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
+    }
+}
+
+/** The texts About shows inside the app, bundled so they open offline. */
+enum class AboutText(val asset: String) {
+    WhatsNew("about/whatsnew"), License("about/LICENSE"), Notices("third-party-notices.txt");
+
+    fun title(): String = when (this) {
+        WhatsNew -> "What's new in ${BuildConfig.VERSION_NAME}"
+        License -> "Software license"
+        Notices -> "Third-party licenses"
+    }
+}
+
+private fun Context.hasAsset(path: String): Boolean = runCatching { assets.open(path).close() }.isSuccess
+
+private fun Context.readAsset(path: String): String = runCatching { assets.open(path).bufferedReader().use { it.readText() }.trim() }.getOrDefault("")
+
+/** A bundled text (release notes, license), readable offline. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AboutTextScreen(text: AboutText, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val body = remember(text) { context.readAsset(text.asset) }
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text(text.title()) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
+        }
+    ) { padding ->
+        Box(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+            SelectionContainer {
+                Text(body, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(20.dp).navigationBarsPadding())
+            }
+        }
+    }
+}
+
+/** A labelled group of About rows. */
+@Composable
+private fun AboutSection(title: String, content: @Composable () -> Unit) {
+    Column {
+        Text(
+            title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp).semantics { heading() }
+        )
+        SettingsGroup(content)
     }
 }
 
 /** The one bold element on About: the app's mark on its dark brand colour. */
 @Composable
 private fun BrandPanel() {
-    val year = Calendar.getInstance().get(Calendar.YEAR)
+    val context = LocalContext.current
+    val version = BuildConfig.VERSION_NAME
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(listOf(Brand.Graphite, Brand.Steel)))
             .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Brand.Ember.copy(alpha = 0.55f)))
     ) {
         // A faint oversized page as the brand motif.
-        Icon(Icons.Outlined.Description, null, tint = Color.White.copy(alpha = 0.05f), modifier = Modifier.align(Alignment.CenterEnd).offset(x = 50.dp, y = 20.dp).size(230.dp).rotate(-14f))
-        Column(Modifier.fillMaxWidth().padding(vertical = 34.dp, horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Outlined.Description, null, tint = Color.White.copy(alpha = 0.05f), modifier = Modifier.align(Alignment.CenterEnd).offset(x = 50.dp, y = 16.dp).size(190.dp).rotate(-14f))
+        Column(Modifier.fillMaxWidth().padding(vertical = 22.dp, horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Image(
                 painterResource(R.drawable.brand_logo), null,
-                Modifier.size(92.dp).shadow(16.dp, RoundedCornerShape(21.dp)).clip(RoundedCornerShape(21.dp)).border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(21.dp))
+                Modifier.size(72.dp).shadow(12.dp, RoundedCornerShape(17.dp)).clip(RoundedCornerShape(17.dp)).border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(17.dp))
             )
-            Spacer(Modifier.height(16.dp))
-            Text(AppInfo.NAME, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text("© $year Fahed Alhammadi. All rights reserved.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(AppInfo.NAME, color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
             Text(
-                "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                "Version $version",
                 color = Brand.EmberLight, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 5.dp)
+                modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50))
+                    .clickable(onClickLabel = "Copy the version number", role = Role.Button) { context.copyVersion(version) }
+                    .padding(vertical = 12.dp)
+                    .clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 5.dp)
             )
+            Text("Developed by Fahed Alhammadi", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
     }
 }
 
+/** Copies the version and confirms it (Android 13 and later confirm a copy themselves). */
+private fun Context.copyVersion(version: String) {
+    val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("${AppInfo.NAME} version", version))
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(this, "Version copied", Toast.LENGTH_SHORT).show()
+}
+
 /** A row that opens a page outside the app. */
 @Composable
-private fun LinkRow(icon: ImageVector, title: String, detail: String? = null, onClick: () -> Unit) {
+private fun LinkRow(icon: ImageVector, title: String, onClick: () -> Unit) {
+    AboutRow(icon, title, null, Icons.Filled.ArrowOutward, "Open outside the app", onClick)
+}
+
+/** A row that opens a screen inside the app. */
+@Composable
+private fun ScreenRow(icon: ImageVector, title: String, detail: String? = null, onClick: () -> Unit) {
+    AboutRow(icon, title, detail, Icons.AutoMirrored.Filled.KeyboardArrowRight, null, onClick)
+}
+
+@Composable
+private fun AboutRow(icon: ImageVector, title: String, detail: String?, trailing: ImageVector, clickLabel: String?, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open outside the app", role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = clickLabel, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.width(26.dp))
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(Icons.Filled.ArrowOutward, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
+        Text(title, Modifier.weight(1f).padding(start = 14.dp), style = MaterialTheme.typography.bodyLarge)
+        if (detail != null) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
+        Icon(trailing, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(start = 6.dp).size(18.dp))
     }
 }
 

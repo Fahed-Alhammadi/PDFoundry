@@ -1,0 +1,25 @@
+# Changelog
+
+PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS), Android, and desktop (macOS, Windows and Linux). Newest first.
+
+## Unreleased
+
+Nothing yet.
+
+## Android 1.2.1, desktop 1.6.1, iOS 1.1.0 TestFlight build (2026-12-14)
+
+**A new About screen on every app.**
+
+- About now has the same layout everywhere: a shorter brand panel with the version number (tap or click it to copy), then Support, Project and Legal, and the copyright line at the end.
+- New rows: Source code, What's new (the notes for the installed version), Software license (the MIT text, bundled) and, on Android and desktop, Third-party licenses with the full license texts. All of them open offline.
+- The website address and the build number are no longer shown on About.
+
+## Android 1.2.0, desktop 1.6.0, iOS 1.1.0 TestFlight build (2026-12-12)
+
+**Safer saving.**
+
+- Every app checks for changes made by another app before it writes, and asks: Save a Copy, Reload or Replace.
+- Interrupted saves are finished or undone safely (recovery copies on iOS and desktop).
+- Redo, Contents, Document Info, pinned files and Crop in the page organizer.
+
+Earlier releases are listed in the README's Status table and in the git history.

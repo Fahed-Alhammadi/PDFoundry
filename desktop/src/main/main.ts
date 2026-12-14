@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, net, protocol, session, shell } from 'electron';
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, nativeTheme, net, protocol, session, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { Store, cleanName } from './store.ts';
 import type { InkKind, PartExtension, Settings } from './store.ts';
@@ -31,6 +31,7 @@ const LINKS: Record<string, string> = {
   feedback: `https://github.com/${REPO}/issues`,
   releases: `https://github.com/${REPO}/releases/latest`,
   license: `https://github.com/${REPO}/blob/main/LICENSE`,
+  source: `https://github.com/${REPO}`,
 };
 
 // Development runs can keep their data apart from the installed app's, and drive the window for the self-test and
@@ -141,6 +142,10 @@ const handlers: Record<string, Handler> = {
   }),
   open: (link: string) => {
     if (LINKS[link]) void shell.openExternal(LINKS[link]);
+  },
+  copyText: (text: string) => {
+    if (typeof text !== 'string' || text.length > 200) throw new Error('Nothing to copy.');
+    clipboard.writeText(text);
   },
   setAppearance: (appearance: Settings['appearance']) => {
     if (!['system', 'light', 'dark'].includes(appearance)) throw new Error('Unknown appearance.');

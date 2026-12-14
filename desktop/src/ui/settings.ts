@@ -1,7 +1,7 @@
 // Settings and About. Settings follows the system layout: plain rows in unlabelled groups, About in its own last one.
 import { api } from './api.ts';
 import type { AppInfo, LinkName, UpdateState } from './api.ts';
-import { h, icon } from './dom.ts';
+import { h, icon, toast } from './dom.ts';
 import { signatureDialog } from './sign.ts';
 
 export class SettingsView {
@@ -20,11 +20,7 @@ export class SettingsView {
 
   showAbout(): void {
     this.showingAbout = true;
-    void this.render();
-  }
-
-  showSettings(): void {
-    this.showingAbout = false;
+    this.aboutText = null;
     void this.render();
   }
 
@@ -96,26 +92,62 @@ export class SettingsView {
     return row('update', 'tile-green', 'Updates', detail, control);
   }
 
+  private aboutText: { title: string; file: string } | null = null;
+
+  /** About PDFoundry, in the shared layout: brand panel, Support, Project, Legal, then the copyright line. */
   private renderAbout(): void {
-    const link = (name: string, label: string, target: LinkName, detail?: string) =>
+    if (this.aboutText) return void this.renderText(this.aboutText);
+    const link = (name: string, label: string, target: LinkName) =>
       h('button.row.link', { type: 'button', onclick: () => void api.open(target) },
-        h('span.link-icon', icon(name, 20)), h('span.row-text', h('span.row-title', label), detail ? h('span.row-detail', detail) : null), icon('external', 16));
+        h('span.link-icon', icon(name, 20)), h('span.row-text', h('span.row-title', label)), icon('external', 16));
+    const page = (name: string, label: string, title: string, file: string, detail?: string) =>
+      h('button.row.link', { type: 'button', onclick: () => { this.aboutText = { title, file }; void this.render(); } },
+        h('span.link-icon', icon(name, 20)), h('span.row-text', h('span.row-title', label)),
+        detail ? h('span.row-value', detail) : null, icon('forward', 16));
+    const version = h('button.version', {
+      type: 'button', title: 'Copy the version number', 'aria-label': `Version ${this.info.version}, copy`,
+      onclick: () => void api.copyText(this.info.version).then(() => toast('Version copied')),
+    }, `Version ${this.info.version}`);
     this.el.replaceChildren(
       h('header.view-header', h('div.crumb',
         h('button.button.quiet', { type: 'button', onclick: () => this.showSettings() }, icon('back', 16), 'Settings'), h('h1', 'About PDFoundry'))),
       h('div.settings-body',
         h('div.brand-panel',
           h('img.brand-motif', { src: 'logo.png', alt: '', 'aria-hidden': 'true' }),
-          h('img.brand-icon', { src: 'logo.png', alt: 'PDFoundry icon', width: 96, height: 96 }),
+          h('img.brand-icon', { src: 'logo.png', alt: 'PDFoundry icon', width: 72, height: 72 }),
           h('h2', 'PDFoundry'),
-          h('p', `© ${new Date().getFullYear()} Fahed Alhammadi. All rights reserved.`),
-          h('span.version', `Version ${this.info.version}`),
+          version,
+          h('p', 'Developed by Fahed Alhammadi'),
         ),
-        h('div.group', link('help', 'Help', 'help'), link('feedback', 'Send feedback', 'feedback')),
-        h('div.group', link('globe', 'Website', 'website', 'fahed-alhammadi.github.io/PDFoundry'), link('shield', 'Privacy policy', 'privacy')),
-        h('p.about-footer', 'Open source under the MIT License.'),
+        h('h3.group-title', 'Support'),
+        h('div.group', link('help', 'Help and documentation', 'help'), link('feedback', 'Send feedback', 'feedback')),
+        h('h3.group-title', 'Project'),
+        h('div.group', link('globe', 'Official website', 'website'), link('code', 'Source code', 'source'),
+          page('sparkle', "What's new", `What's new in ${this.info.version}`, 'whatsnew.txt')),
+        h('h3.group-title', 'Legal'),
+        h('div.group', link('shield', 'Privacy policy', 'privacy'),
+          page('license', 'Software license', 'Software license', 'LICENSE.txt', 'MIT'),
+          page('documents', 'Third-party licenses', 'Third-party licenses', 'third-party-licenses.txt')),
+        h('p.about-footer', `© ${new Date().getFullYear()} Fahed Alhammadi`),
       ),
     );
+  }
+
+  /** A text shipped with the app (release notes, licenses), readable offline. */
+  private async renderText(text: { title: string; file: string }): Promise<void> {
+    const body = await fetch(`about/${text.file}`).then((r) => (r.ok ? r.text() : ''), () => '');
+    this.el.replaceChildren(
+      h('header.view-header', h('div.crumb',
+        h('button.button.quiet', { type: 'button', onclick: () => { this.aboutText = null; void this.render(); } }, icon('back', 16), 'About'),
+        h('h1', text.title))),
+      h('div.settings-body', h('pre.about-text', body.trim() || 'This text is missing from this build.')),
+    );
+  }
+
+  showSettings(): void {
+    this.showingAbout = false;
+    this.aboutText = null;
+    void this.render();
   }
 }
 

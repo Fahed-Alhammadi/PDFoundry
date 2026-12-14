@@ -18,11 +18,6 @@ enum AppInfo {
     static let help = URL(string: "https://github.com/Fahed-Alhammadi/PDFoundry#readme")!
     static let feedback = URL(string: "https://github.com/Fahed-Alhammadi/PDFoundry/issues")!
     static let website = URL(string: "https://fahed-alhammadi.github.io/PDFoundry/")!
-    /// The website address as shown to the user: host and path, without the scheme or a trailing slash.
-    static var websiteDisplay: String {
-        let path = website.path().hasSuffix("/") ? String(website.path().dropLast()) : website.path()
-        return (website.host() ?? "") + path
-    }
     static let privacy = URL(string: "https://fahed-alhammadi.github.io/PDFoundry/privacy.html")!
     /// The App Store ID; the "Rate" row on About uses it.
     static let appStoreID: String? = "6839300028"
@@ -31,11 +26,9 @@ enum AppInfo {
         appStoreID.flatMap { URL(string: "https://apps.apple.com/app/id\($0)?action=write-review") }
     }
 
+    /// The version number only (X.Y.Z), read from the bundle; About never shows the build number.
     static var version: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "1.0"
-        let build = info?["CFBundleVersion"] as? String ?? "1"
-        return "Version \(short) (\(build))"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     }
 }
 

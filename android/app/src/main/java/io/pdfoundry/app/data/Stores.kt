@@ -71,7 +71,5 @@ object AppInfo {
     const val WEBSITE = "https://fahed-alhammadi.github.io/PDFoundry/"
     const val PRIVACY = "https://fahed-alhammadi.github.io/PDFoundry/privacy.html"
     const val PLAY_LISTING = "https://play.google.com/store/apps/details?id=io.pdfoundry.app"
-
-    /** The website as shown to the user: host and path, without the scheme or a trailing slash. */
-    val websiteDisplay: String get() = WEBSITE.removePrefix("https://").trimEnd('/')
+    const val SOURCE = "https://github.com/Fahed-Alhammadi/PDFoundry"
 }

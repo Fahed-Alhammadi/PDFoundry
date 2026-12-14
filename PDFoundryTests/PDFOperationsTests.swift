@@ -81,8 +81,17 @@ struct PDFOperationsTests {
         #expect(pixel.red > 200 && pixel.green < 80 && pixel.blue < 80, "The stamped image should be painted into the saved page")
     }
 
-    @Test func aboutShowsTheFullWebsiteAddress() {
-        #expect(AppInfo.websiteDisplay == "fahed-alhammadi.github.io/PDFoundry")
+    @Test func aboutShowsTheVersionNumberOnly() {
+        #expect(AppInfo.version.split(separator: ".").count == 3, "X.Y.Z, without a build number")
+        #expect(!AppInfo.version.contains("("))
+    }
+
+    @Test func aboutBundlesTheLicenseAndWhatsNew() throws {
+        let license = try #require(BundledText.load("LICENSE"))
+        #expect(license.contains("MIT License"))
+        #expect(license.contains("Fahed Alhammadi"))
+        let notes = try #require(BundledText.load("WhatsNew"))
+        #expect(!notes.isEmpty)
     }
 
     @Test func openingTheSameFileAgainDoesNotAddItAgain() async throws {

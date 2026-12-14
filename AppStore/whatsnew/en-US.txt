@@ -8,11 +8,10 @@ Please try:
 • Tools tab: Scan, Create from Photos, Merge, Split, Extract Pages, Compress, Export as Images, Protect with Password, Make Searchable, Page Numbers and Watermark.
 
 New in this build:
-• Safer saving: if another app or device changed the file, PDFoundry asks first (Save a Copy, Reload or Replace) instead of overwriting it. An interrupted save can be undone at the next launch.
-• Redo, next to Undo.
-• Contents (More menu): jump through the PDF's table of contents.
-• Document Info (More menu): see file details and edit title, author, subject and keywords.
-• Pin documents to the top of the Documents list.
-• Crop pages in the page organizer.
+• A new About screen (Settings > About PDFoundry): help, feedback, the website, the source code and the privacy policy in one place.
+• What's new and the software license open inside the app, offline.
+• Tap the version number to copy it.
+
+Also in 1.1.0: safer saving (PDFoundry asks before overwriting a file another app changed), Redo, Contents, Document Info, pinned documents and Crop.
 
 Send feedback with a screenshot from the TestFlight app. Thank you!

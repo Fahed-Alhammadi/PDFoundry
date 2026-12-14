@@ -54,8 +54,8 @@ The phone apps are native: Swift and SwiftUI on iPhone and iPad, Kotlin and Jetp
 | Platform | Version | Status |
 |---|---|---|
 | iPhone and iPad | 1.1.0 | Waiting for App Store review. Newer builds with the features below are on TestFlight |
-| Android | 1.2.0 | In closed testing on Google Play |
-| macOS, Windows and Linux | 1.6.0 | Released. [Download](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). The Mac app is signed and notarized |
+| Android | 1.2.1 | In closed testing on Google Play |
+| macOS, Windows and Linux | 1.6.1 | Released. [Download](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). The Mac app is signed and notarized |
 
 Store links for the phone apps will be added here and on the [website](https://fahed-alhammadi.github.io/PDFoundry/) when the apps are public.
 
@@ -232,7 +232,7 @@ The apps need no API keys, servers or environment variables to build and run.
 | Android | Push a tag `android-X.Y.Z`, or run the **Android** workflow with "upload" ticked | Signed bundle uploaded to Google Play closed testing |
 | Desktop | Push a tag `desktop-X.Y.Z` | Installers for all three systems on the GitHub release, the Mac app signed and notarized. Installed apps update themselves from it |
 
-Release notes come from `AppStore/whatsnew/en-US.txt` and `android/whatsnew/whatsnew-en-US`. Promotion to the public stores is done by hand. Desktop release notes are the commits that touched `desktop/`.
+Release notes come from `AppStore/whatsnew/en-US.txt` and `android/whatsnew/whatsnew-en-US`; every release also gets an entry in [CHANGELOG.md](CHANGELOG.md). Each app shows its own notes under About › What's new (`PDFoundry/Resources/WhatsNew.txt`, `android/whatsnew/whatsnew-en-US`, `desktop/whatsnew.txt`): edit them before a release. Promotion to the public stores is done by hand. Desktop release notes are the commits that touched `desktop/`.
 
 ## Project structure
 
@@ -287,5 +287,7 @@ Issues and pull requests are welcome.
 ## License
 
 Released under the [MIT License](LICENSE).
+
+The iOS app has no third-party code. The Android app includes AndroidX and Jetpack Compose, Kotlin, PdfBox-Android and Tesseract4Android (Apache License 2.0), the Noto Naskh Arabic font (SIL Open Font License 1.1) and Google's ML Kit document scanner (ML Kit terms). The desktop app includes Electron (MIT), PDF.js and tesseract.js (Apache License 2.0), pdf-lib (MIT) and their dependencies. Each app lists them with their full license texts under About › Third-party licenses.
 
 © 2026 Fahed Alhammadi. All rights reserved.

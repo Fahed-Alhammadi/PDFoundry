@@ -1,0 +1,9 @@
+Safer saving and new tools:
+• If another app or device changed the file, PDFoundry asks before saving: Save a Copy, Reload or Replace.
+• An interrupted save can be undone at the next launch.
+• Redo, next to Undo.
+• Contents (More menu): jump through the PDF's table of contents.
+• Document Info (More menu): see file details and edit title, author, subject and keywords.
+• Pin documents to the top of the Documents list.
+• Crop pages in the page organizer.
+• A new About screen, with the license and these notes readable offline.

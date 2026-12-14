@@ -30,7 +30,7 @@ export type AppInfo = {
 export type Opened = { opened: string[]; errors: string[] };
 export type PickedPdf = { path: string; name: string; bytes: Uint8Array };
 export type PickedImage = { name: string; type: 'png' | 'jpeg'; bytes: Uint8Array };
-export type LinkName = 'website' | 'privacy' | 'help' | 'feedback' | 'releases' | 'license';
+export type LinkName = 'website' | 'privacy' | 'help' | 'feedback' | 'releases' | 'license' | 'source';
 
 type Bridge = {
   call(name: string, ...args: unknown[]): Promise<any>;
@@ -44,6 +44,8 @@ const bridge = (window as unknown as { pdfoundry: Bridge }).pdfoundry;
 export const api = {
   info: (): Promise<AppInfo> => bridge.call('info'),
   open: (link: LinkName): Promise<void> => bridge.call('open', link),
+  /** Puts plain text on the clipboard (About's version number). */
+  copyText: (text: string): Promise<void> => bridge.call('copyText', text),
   setAppearance: (appearance: Settings['appearance']): Promise<Settings> => bridge.call('setAppearance', appearance),
 
   recent: (): Promise<RecentFile[]> => bridge.call('recent'),

@@ -18,6 +18,8 @@ targets:
     platform: iOS
     sources:
       - PDFoundry
+      - path: LICENSE
+        buildPhase: resources
     info:
       path: PDFoundry/Info.plist
       properties:

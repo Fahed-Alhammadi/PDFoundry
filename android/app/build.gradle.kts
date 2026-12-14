@@ -25,7 +25,7 @@ android {
         targetSdk = 36
         // CI sets VERSION_CODE for Play uploads (every upload needs a higher number); local builds use 1.
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = "1.2.0"
+        versionName = "1.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -69,6 +69,32 @@ android {
 
 kotlin {
     compilerOptions { jvmTarget = JvmTarget.JVM_17 }
+}
+
+// About shows the license and the release notes offline: both are copied from the repository into the app's assets
+// (about/LICENSE, about/whatsnew), so there is one source for each.
+abstract class AboutFiles : DefaultTask() {
+    @get:InputFile abstract val license: RegularFileProperty
+    @get:InputFile abstract val notes: RegularFileProperty
+    @get:OutputDirectory abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val dir = File(output.get().asFile, "about")
+        dir.deleteRecursively()
+        dir.mkdirs()
+        license.get().asFile.copyTo(File(dir, "LICENSE"))
+        notes.get().asFile.copyTo(File(dir, "whatsnew"))
+    }
+}
+
+val aboutFiles = tasks.register<AboutFiles>("aboutFiles") {
+    license.set(rootProject.layout.projectDirectory.file("../LICENSE"))
+    notes.set(rootProject.layout.projectDirectory.file("whatsnew/whatsnew-en-US"))
+}
+
+androidComponents {
+    onVariants { variant -> variant.sources.assets?.addGeneratedSourceDirectory(aboutFiles, AboutFiles::output) }
 }
 
 dependencies {
