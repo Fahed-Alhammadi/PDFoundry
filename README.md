@@ -25,7 +25,7 @@
 
 PDFoundry is a small PDF app that does a few jobs well: reading, merging and splitting, marking up and redacting, filling in forms, signing, password protection, and making scanned pages searchable. It works entirely on the device. The phone apps are native (Swift on iPhone and iPad, Kotlin on Android); the desktop app is built with Electron.
 
-> **Status:** the desktop app and the [Android app](https://play.google.com/store/apps/details?id=io.pdfoundry.app) are released. The iPhone and iPad app is waiting for App Store review; its link will be added here when it is public. Most testing so far has been on simulators and emulators; see [Known limitations](#known-limitations).
+> **Status:** the desktop app and the [Android app](https://play.google.com/store/apps/details?id=io.pdfoundry.app) are released. The iPhone and iPad app is in App Store review; its link will be added here when it is public. Most testing so far has been on simulators and emulators; see [Known limitations](#known-limitations).
 
 ## Why PDFoundry
 
@@ -88,7 +88,7 @@ On every platform, marks and signatures are saved in the PDF itself as standard 
 | Platform | Version | Where to get it |
 |---|---|---|
 | macOS, Windows and Linux | 1.6.2 | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
-| iPhone and iPad | 1.1.0 | Waiting for App Store review; newer builds are on TestFlight for testers |
+| iPhone and iPad | 1.1.0 | In App Store review; the link will be added here once it is approved |
 | Android | 1.2.2 | [Google Play](https://play.google.com/store/apps/details?id=io.pdfoundry.app) |
 
 **Desktop.** Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest): `.dmg` for macOS (Apple silicon `arm64` or Intel `x64`), `.exe` for Windows, `.AppImage` or `.deb` for Linux. The Mac app is signed and notarized by Apple, so it opens without warnings. The Windows installer is not code-signed, so Windows may say it protected your PC the first time: choose **More info**, then **Run anyway**.
