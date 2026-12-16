@@ -128,7 +128,7 @@ The app checks for updates once a day, downloads them in the background and offe
 | **Export and compress** | Export pages as PNG or JPEG images, at screen or print quality. Compress makes a smaller copy; the text stays selectable | Same | Same |
 | **Enhance** | Make Searchable recognises the text of scanned pages (English and Arabic, fully offline) so it can be searched and selected. Add page numbers or a text watermark | Same | Same |
 | **Text and drawing** | Type anywhere. Draw with a finger or Apple Pencil | Type anywhere (Arabic shapes correctly). Draw with a finger or stylus, or with a highlighter pen | Type anywhere (Arabic shapes correctly). Draw with the mouse or a pen, or with a highlighter pen |
-| **Fill & Sign** | Signature, Initials, Text, Date, ✓ and ✗. Draw a signature or initials once, reuse them, drag and resize before placing | Same (✓ and ✗ share one Mark button on narrow phones) | Same |
+| **Fill & Sign** | Signature, Initials, Text, Date, ✓ and ✗. Draw a signature or initials, or choose a picture of them (the paper is removed automatically), reuse them, drag and resize before placing | Same (✓ and ✗ share one Mark button on narrow phones) | Same |
 | **Forms** | Fill in a PDF's own form fields: text, check boxes, radio buttons, lists, and signature fields. Values stay real form fields, so other apps can still read and change them | Same | Same |
 | **Pages** | Reorder by dragging. Rotate, duplicate, extract, delete, add blank pages, crop | Reorder with arrows. Rotate, duplicate, extract, delete, add blank pages, crop | Reorder by dragging or with arrows. Rotate, duplicate, extract, delete, add blank pages, crop |
 | **Undo** | Undo and redo recent edits. Revert to Original puts the file back as it was when you opened it | Undo and redo the last ten changes while the document is open. Revert to original puts the file back as it was when you opened it | Undo and redo the last ten changes; nothing is written until you save |
@@ -161,7 +161,7 @@ On every platform, marks and signatures are saved in the PDF itself as standard 
 | Compress | **Tools > Compress**, pick a document. A smaller copy is made; the original is not changed | Same | Same, then say where to save |
 | Make searchable, page numbers, watermark | **Tools**, or **…** in the reader, then **Make Searchable**, **Page Numbers** or **Watermark** | **Tools**, or **⋮** in the reader | **Tools**, or **…** in the reader |
 | Fill in a form | Tap a field and type, or tap a box to tick it | Same | Click a field and type, then **Save** |
-| Sign | **Fill & Sign**, then **Signature** (or **Initials**), draw or pick one, position it, tap **Place**. Tapping a signature field signs it directly. The bar stays in Fill & Sign for the next one | Same | Same |
+| Sign | **Fill & Sign**, then **Signature** (or **Initials**), draw one, choose an image, or pick a saved one, position it, tap **Place**. Tapping a signature field signs it directly. The bar stays in Fill & Sign for the next one | Same | Same |
 | Date, tick or cross | **Fill & Sign**, then **Date**, **✓** or **✗**, position it, tap **Place** | Same | Same |
 | Edit pages | **Pages** in the reader's bar | **Pages** in the reader's bar | **Pages** in the bar, the grid button in the toolbar, or **View > Organize Pages** |
 | Remove an edit | Tap a mark, then **Delete**, or tap **Undo** | Same | Click a mark, then **Delete**, or **Undo** |
@@ -182,7 +182,7 @@ PDFoundry has no account and no cloud copy, so your documents are only as safe a
 - **Files you open** stay where they are (Files, Google Drive, a folder on your computer). Back them up as you back up that place.
 - **iPhone and iPad:** scans, new PDFs and received files are in the PDFoundry folder of the Files app, which is part of the device backup.
 - **Android:** scans, new PDFs and received files are kept inside the app. Use **Share** to copy a document elsewhere. Android's own device backup may include them if it is turned on.
-- **Saved signatures and initials** are kept inside each app and are not synced between devices. On a new device that was not restored from a backup, draw them again.
+- **Saved signatures and initials** are kept inside each app and are not synced between devices. On a new device that was not restored from a backup, draw them again or choose a picture of them.
 
 ## Configuration
 
