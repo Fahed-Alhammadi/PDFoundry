@@ -10,7 +10,7 @@
 //
 // The window itself can never use the network: it is served from the app:// scheme and every other request is
 // refused. The only thing that goes online is the update check in this process (GitHub releases).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, nativeTheme, net, protocol, session, shell } from 'electron';
@@ -56,7 +56,9 @@ let ocr: OcrEngine | null = null;
 /** Set once the user has answered the "save your changes?" question, so the window may really close. */
 let closing = false;
 /** Development only (the self-test): the answer to the next save or open dialog, so no system dialog is shown. */
-let devAnswer: { save?: string; pick?: string; folder?: string } = {};
+/** The largest picture Choose Image reads (a phone photo is a few MB). */
+const MAX_SIGNATURE_IMAGE = 50 * 1024 * 1024;
+let devAnswer: { save?: string; pick?: string; folder?: string; image?: string } = {};
 /** Folders the user picked for Split PDF's parts: the only folders the window may look into or write new files in. */
 const pickedFolders = new Set<string>();
 
@@ -256,6 +258,34 @@ const handlers: Record<string, Handler> = {
     }));
   },
 
+  /**
+   * A signature or initials from a picture: asks for one PNG, JPEG or WebP image and hands its bytes to the window,
+   * which decodes and cleans it. Nothing is remembered, so this grants no access beyond this read. Null when cancelled.
+   */
+  pickSignatureImage: async () => {
+    let file: string | undefined;
+    if (dev && devAnswer.image) {
+      file = devAnswer.image;
+      delete devAnswer.image;
+    } else {
+      const picked = await dialog.showOpenDialog(win!, {
+        title: 'Choose an Image of Your Signature',
+        properties: ['openFile'],
+        filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      });
+      file = picked.canceled ? undefined : picked.filePaths[0];
+    }
+    if (!file) return null;
+    let bytes: Uint8Array;
+    try {
+      if (statSync(file).size > MAX_SIGNATURE_IMAGE) throw new Error('too large');
+      bytes = readFileSync(file);
+    } catch {
+      throw new Error('This image could not be opened.');
+    }
+    return { name: path.basename(file), bytes };
+  },
+
   // The open document, as the window reports it: shown in the title bar, and asked about before closing.
   setDocument: (file: string | null, edited: boolean, marked?: unknown) => {
     currentFile = typeof file === 'string' ? file : null;
@@ -342,16 +372,19 @@ const handlers: Record<string, Handler> = {
     return store.remember(file);
   },
   /** Writes a file into the throwaway data folder without opening it (it is not listed). */
-  devWrite: (name: string, bytes: Uint8Array) => {
+  devWrite: (name: string, bytes: Uint8Array, extension?: unknown) => {
     if (!dev) return null;
     const folder = path.join(app.getPath('userData'), 'Test files');
     mkdirSync(folder, { recursive: true });
-    const file = path.join(folder, `${cleanName(name)}.pdf`);
+    const file = path.join(folder, `${cleanName(name)}.${extension === 'png' ? 'png' : 'pdf'}`);
     writeFileSync(file, bytes);
     return file;
   },
-  /** The answer the next save dialog (`save`), Extract/Split open dialog (`pick`) or folder dialog gives, without showing it. */
-  devAnswer: (answer: { save?: string; pick?: string; folder?: string }) => {
+  /**
+   * The answer the next save dialog (`save`), Extract/Split open dialog (`pick`), folder dialog or signature image
+   * dialog (`image`) gives, without showing it.
+   */
+  devAnswer: (answer: { save?: string; pick?: string; folder?: string; image?: string }) => {
     if (dev) devAnswer = { ...devAnswer, ...answer };
   },
   devRead: (file: string) => (dev ? readFileSync(file) : null),

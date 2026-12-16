@@ -88,6 +88,11 @@ export const api = {
   clearRecent: (): Promise<void> => bridge.call('clearRecent'),
   reveal: (file: string): Promise<void> => bridge.call('reveal', file),
   pickImages: (): Promise<PickedImage[]> => bridge.call('pickImages'),
+  /** Signatures and initials from a picture: one PNG, JPEG or WebP, read once. Null when cancelled. */
+  pickSignatureImage: async (): Promise<{ name: string; bytes: Uint8Array } | null> => {
+    const picked = await bridge.call('pickSignatureImage');
+    return picked ? { name: picked.name, bytes: new Uint8Array(picked.bytes) } : null;
+  },
   setDocument: (file: string | null, edited: boolean, redactions = 0): Promise<void> => bridge.call('setDocument', file, edited, redactions),
   /** Closes the window (asking again about unsaved changes, as closing it does). */
   closeWindow: (): Promise<void> => bridge.call('closeWindow'),
@@ -108,8 +113,8 @@ export const api = {
   installUpdate: (): Promise<void> => bridge.call('installUpdate'),
 
   devCreate: (name: string, bytes: Uint8Array): Promise<string> => bridge.call('devCreate', name, bytes),
-  devWrite: (name: string, bytes: Uint8Array): Promise<string> => bridge.call('devWrite', name, bytes),
-  devAnswer: (answer: { save?: string; pick?: string; folder?: string }): Promise<void> => bridge.call('devAnswer', answer),
+  devWrite: (name: string, bytes: Uint8Array, extension: 'pdf' | 'png' = 'pdf'): Promise<string> => bridge.call('devWrite', name, bytes, extension),
+  devAnswer: (answer: { save?: string; pick?: string; folder?: string; image?: string }): Promise<void> => bridge.call('devAnswer', answer),
   devRead: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('devRead', file)),
   devWriteOver: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('devWriteOver', file, bytes),
   devRecovery: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('devRecovery', file, bytes),

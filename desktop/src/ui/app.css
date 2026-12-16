@@ -350,6 +350,12 @@ textarea { width: 100%; resize: vertical; }
 .signature-pad { display: block; width: 100%; aspect-ratio: 1200 / 420; touch-action: none; cursor: crosshair; border-radius: 10px; }
 .pad-line { position: absolute; left: 8%; right: 8%; bottom: 26%; border-bottom: 1px solid #c9ccd3; pointer-events: none; }
 .pad-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* Signature from an image: the cleaned picture on a light checkerboard (white in dark mode too), so transparency shows. */
+.signature-preview { display: flex; align-items: center; justify-content: center; min-height: 200px; padding: 20px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line);
+  background-color: #fff; background-image: conic-gradient(#eceef2 25%, #fff 0 50%, #eceef2 0 75%, #fff 0); background-size: 16px 16px; }
+.signature-preview canvas { display: block; max-width: 100%; max-height: 300px; }
+.sign-error { margin: 0; color: var(--danger); font-size: 13px; }
+.sign-error[hidden] { display: none; }
 
 /* Page organizer */
 .organizer-tools { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }

@@ -5,6 +5,7 @@ import { PDFDocument, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
 import { api } from './api.ts';
 import type { AppInfo } from './api.ts';
 import { placedFromPng, rasterize, textImage, toPng } from './images.ts';
+import { signatureDialog } from './sign.ts';
 import { exportImages } from './export.ts';
 import { compressSheet } from './pagetools.ts';
 import type { Library } from './library.ts';
@@ -349,6 +350,7 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await newTilesTest(check, app);
   await toolsTest(check, app);
   await fillSignTest(check, app);
+  await signatureImageTest(check, app);
   await splitTest(check, app);
   await passwordTest(check, app);
   await saveSafetyTest(check, app);
@@ -1888,6 +1890,134 @@ async function screenshots(app: App): Promise<void> {
  * Replace, Save a Copy, Reload), Redo, Recovery, Contents, Document Info, pinned files and Crop.
  */
 /** About: the shared layout, the version without a build number, and the texts readable offline. */
+/** A photo of a signature: blue ink on shaded grey paper, as a phone would take it. */
+function signaturePhoto(): Promise<Uint8Array> {
+  const canvas = document.createElement('canvas');
+  canvas.width = 900;
+  canvas.height = 360;
+  const ctx = canvas.getContext('2d')!;
+  const paper = ctx.createLinearGradient(0, 0, 900, 360);
+  paper.addColorStop(0, '#dedcd6');
+  paper.addColorStop(1, '#c9c7c1');
+  ctx.fillStyle = paper;
+  ctx.fillRect(0, 0, 900, 360);
+  ctx.strokeStyle = '#1c2c8c';
+  ctx.lineWidth = 9;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(140, 230);
+  ctx.bezierCurveTo(220, 60, 300, 320, 380, 170);
+  ctx.bezierCurveTo(450, 60, 520, 300, 610, 190);
+  ctx.lineTo(760, 210);
+  ctx.stroke();
+  return toPng(canvas);
+}
+
+/** Signature from an image: Choose Image, the preview, Remove background, placing it, and Settings. */
+async function signatureImageTest(check: Check, app: App): Promise<void> {
+  const reader = document.querySelector('.reader') as HTMLElement;
+  const dock = reader.querySelector('.dock')!;
+  const pageAt = (i: number) => reader.querySelectorAll<HTMLElement>('.page')[i];
+  const lastDialog = () => [...document.querySelectorAll<HTMLElement>('.dialog')].pop()!;
+  const settled = () => until(() => !reader.classList.contains('busy') && !!dock.querySelector('.tool'), 'the change to be applied');
+  const file = await api.devCreate('Image signature test', await blank(612, 792));
+  await app.reader.open(file);
+  await until(() => !!pageAt(0), 'the reader');
+  app.reader.setMode('fillSign');
+  const photo = await api.devWrite('Signature photo', await signaturePhoto(), 'png');
+  const before = (await api.signatures()).length;
+  const alphaAt = (canvas: HTMLCanvasElement, x: number, y: number) => canvas.getContext('2d')!.getImageData(x, y, 1, 1).data[3];
+  const preview = () => lastDialog().querySelector<HTMLCanvasElement>('.signature-preview canvas');
+  const choose = async (image: string) => {
+    await api.devAnswer({ image });
+    clickButton(lastDialog(), 'Choose an image of your signature');
+  };
+
+  clickButton(dock, 'Signature');
+  await until(() => hasButton(lastDialog(), 'Choose an image of your signature'), 'Choose Image in the Sign dialog');
+  await choose(photo);
+  await until(() => !!preview(), 'the preview');
+  let canvas = preview()!;
+  const pixelsOf = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+  let ink = 0, blueInk = 0;
+  for (let i = 0; i < pixelsOf.length; i += 4) {
+    if (pixelsOf[i + 3] === 255) {
+      ink++;
+      if (pixelsOf[i + 2] > pixelsOf[i] + 40) blueInk++;
+    }
+  }
+  const corners = [alphaAt(canvas, 0, 0), alphaAt(canvas, canvas.width - 1, 0), alphaAt(canvas, 0, canvas.height - 1), alphaAt(canvas, canvas.width - 1, canvas.height - 1)];
+  const remove = lastDialog().querySelector<HTMLInputElement>('#remove-background')!;
+  check('Choose Image shows the picture with its paper removed: transparent corners, opaque blue ink, cropped to the ink',
+    remove.checked && corners.every((a) => a === 0) && ink > 500 && blueInk > ink * 0.8 && canvas.width < 700 && canvas.height < 300
+      && !!lastDialog().querySelector('#save-signature-image') && hasButton(lastDialog(), 'Use signature'),
+    JSON.stringify({ corners, ink, blueInk, size: [canvas.width, canvas.height] }));
+
+  remove.click();
+  canvas = preview()!;
+  const kept = [canvas.width, canvas.height, alphaAt(canvas, 0, 0)];
+  remove.click();
+  check('turning off Remove background keeps the picture as it is', kept[0] === 900 && kept[1] === 360 && kept[2] === 255 && alphaAt(preview()!, 0, 0) === 0, JSON.stringify(kept));
+
+  clickButton(lastDialog(), 'Use signature');
+  await until(() => !!document.querySelector('.placement'), 'the signature to place');
+  const placed = document.querySelector('.placement') as HTMLElement;
+  const page = pageAt(0).getBoundingClientRect();
+  const at0 = placed.getBoundingClientRect();
+  pointer(placed, 'pointerdown', at0.left + at0.width / 2, at0.top + at0.height / 2);
+  pointer(placed, 'pointermove', page.left + page.width * 0.5, page.top + page.height * 0.6);
+  pointer(placed, 'pointerup', page.left + page.width * 0.5, page.top + page.height * 0.6);
+  const r = placed.getBoundingClientRect();
+  const box = { x: (r.left - page.left) / page.width, y: (r.top - page.top) / page.height, width: r.width / page.width, height: r.height / page.height };
+  clickButton(dock, 'Place');
+  await settled();
+  const px = await pixels(app.reader.data, 0);
+  const blue = share(px, box, [0, 0], [1, 1], (c) => c[2] > c[0] + 40);
+  const grey = share(px, box, [0, 0], [1, 1], (c) => Math.abs(c[0] - c[2]) < 12 && c[0] < 235);
+  check('a signature from an image is saved and placed like a drawn one, with no paper around it',
+    (await api.signatures()).length === before + 1 && Math.abs(box.width - 0.32) < 0.01 && blue > 0.02 && grey === 0,
+    JSON.stringify({ box, blue, grey, saved: (await api.signatures()).length - before }));
+
+  // A blank picture: nothing to use, and the sheet says why. A file that is not an image: an error, the sheet stays.
+  const white = document.createElement('canvas');
+  white.width = 400;
+  white.height = 200;
+  const wctx = white.getContext('2d')!;
+  wctx.fillStyle = '#fff';
+  wctx.fillRect(0, 0, 400, 200);
+  const blankPhoto = await api.devWrite('Blank photo', await toPng(white), 'png');
+  const broken = await api.devWrite('Broken photo', new TextEncoder().encode('not an image'), 'png');
+  clickButton(dock, 'Signature');
+  await until(() => hasButton(lastDialog(), 'Choose an image of your signature'), 'the Sign dialog');
+  await choose(blankPhoto);
+  await until(() => !!lastDialog().querySelector('.signature-preview'), 'the blank preview');
+  const empty = [...lastDialog().querySelectorAll<HTMLElement>('.sign-error')].find((e) => !e.hidden)?.textContent ?? '';
+  const useDisabled = findButton(lastDialog(), 'Use signature')?.disabled;
+  clickButton(lastDialog(), 'Back');
+  await choose(broken);
+  await until(() => [...lastDialog().querySelectorAll<HTMLElement>('.sign-error')].some((e) => !e.hidden), 'the error');
+  const error = lastDialog().querySelector<HTMLElement>('.sign-error:not([hidden])')?.textContent ?? '';
+  check('a blank picture disables Use and says why; an unreadable one shows an error and stays on the sheet',
+    empty.startsWith('No signature found in this image.') && useDisabled === true && error === 'This image could not be opened.' && !!lastDialog().querySelector('.signature-pad'),
+    JSON.stringify({ empty, useDisabled, error }));
+  clickButton(lastDialog(), 'Cancel');
+
+  // Settings › Signatures: no "Save for next time" (saving is the point), and Save returns to the list.
+  const settingsDone = signatureDialog();
+  await until(() => hasButton(lastDialog(), 'Choose an image of your signature'), 'the Signatures dialog');
+  await choose(photo);
+  await until(() => !!preview(), 'the preview from Settings');
+  const noKeep = !lastDialog().querySelector('#save-signature-image');
+  clickButton(lastDialog(), 'Save signature');
+  await until(() => !!lastDialog().querySelector('.signature-pad') && lastDialog().querySelectorAll('.signature-use').length === before + 2, 'the saved list');
+  check('Settings › Signatures saves a signature from an image', noKeep && (await api.signatures()).length === before + 2);
+  clickButton(lastDialog(), 'Done');
+  await settingsDone;
+  app.reader.setMode('none');
+  await app.reader.save();
+  await app.reader.close();
+}
+
 async function aboutTest(check: Check, app: App): Promise<void> {
   app.show('settings');
   app.settings.showAbout();

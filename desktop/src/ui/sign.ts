@@ -3,8 +3,10 @@
 import { api } from './api.ts';
 import type { InkKind } from './api.ts';
 import { button, confirm, dialog, h, iconButton, message, toast } from './dom.ts';
-import { placedFromPng, pngUrl, toPng, trim } from './images.ts';
+import { pictureRgba, placedFromPng, pngUrl, rgbaCanvas, toPng, trim } from './images.ts';
 import type { Placed } from './images.ts';
+import { cleanSignature } from '../core/signatureImage.ts';
+import type { Rgba } from '../core/signatureImage.ts';
 
 const INKS = [
   { name: 'Black', color: '#111318' },
@@ -13,7 +15,8 @@ const INKS = [
 
 /**
  * Shows the saved signatures and the pad. With `onUse`, picking or drawing one hands it over for placing;
- * without it (from Settings) the dialog only manages what is saved.
+ * without it (from Settings) the dialog only manages what is saved. Choose Image takes one from a picture instead:
+ * a preview with the paper removed, then the same store and placement as a drawn one.
  */
 export async function signatureDialog(onUse?: (signature: Placed) => void, kind: InkKind = 'signature'): Promise<void> {
   const initials = kind === 'initials';
@@ -127,11 +130,85 @@ export async function signatureDialog(onUse?: (signature: Placed) => void, kind:
   }, 'primary');
   useButton.disabled = true;
 
-  const d = dialog(initials ? 'Initials' : onUse ? 'Sign' : 'Signatures', [
+  // From a picture: the dialog switches to a preview of the cleaned image, and Back returns to the pad.
+  const problem = h('p.sign-error', { role: 'alert', hidden: true });
+  const say = (text: string | null) => {
+    problem.textContent = text ?? '';
+    problem.hidden = !text;
+  };
+  const chooseImage = button('Choose Image…', async () => {
+    say(null);
+    let source: Rgba;
+    try {
+      const picked = await api.pickSignatureImage();
+      if (!picked) return;
+      source = await pictureRgba(picked.bytes);
+    } catch {
+      return say('This image could not be opened.');
+    }
+    showPreview(source);
+  });
+  chooseImage.setAttribute('aria-label', initials ? 'Choose an image of your initials' : 'Choose an image of your signature');
+
+  const closeButton = button(onUse ? 'Cancel' : 'Done', () => d.close());
+  const main = [
     list,
     h('div.pad-wrap', pad, h('span.pad-line')),
-    h('div.pad-tools', h('span.hint', 'Ink'), ...inkButtons, h('span.spacer'), button('Clear', clear),
+    h('div.pad-tools', h('span.hint', 'Ink'), ...inkButtons, h('span.spacer'), chooseImage, button('Clear', clear),
       onUse ? h('label.check', { for: 'save-signature' }, save, 'Save for next time') : null),
-  ], [button(onUse ? 'Cancel' : 'Done', () => d.close()), useButton], { wide: true });
+    problem,
+  ];
+  const d = dialog(initials ? 'Initials' : onUse ? 'Sign' : 'Signatures', main, [closeButton, useButton], { wide: true });
+  const actions = d.el.querySelector('.dialog-actions')!;
+  const showMain = () => {
+    d.body.replaceChildren(...main);
+    actions.replaceChildren(closeButton, useButton);
+    chooseImage.focus();
+  };
+
+  const showPreview = (source: Rgba) => {
+    const remove = h('input', { type: 'checkbox', checked: true, id: 'remove-background' });
+    const keep = h('input', { type: 'checkbox', checked: true, id: 'save-signature-image' });
+    const stage = h('div.signature-preview', { role: 'img', 'aria-label': initials ? 'Preview of the initials from the image' : 'Preview of the signature from the image' });
+    const empty = h('p.sign-error', { role: 'alert', hidden: true }, 'No signature found in this image. Turn off Remove background to use it as is.');
+    let result: Rgba | null = null;
+    const render = () => {
+      result = cleanSignature(source, remove.checked);
+      stage.replaceChildren(...(result ? [rgbaCanvas(result)] : []));
+      empty.hidden = !!result;
+      useImage.disabled = !result;
+    };
+    const useImage = button(onUse ? `Use ${thing}` : `Save ${thing}`, async () => {
+      if (!result) return;
+      useImage.disabled = true;
+      try {
+        const png = await toPng(rgbaCanvas(result));
+        if (!onUse || keep.checked) await api.addSignature(png, kind);
+        if (onUse) {
+          d.close();
+          onUse(await placedFromPng(png));
+        } else {
+          showMain();
+          await refresh();
+          toast(initials ? 'Initials saved.' : 'Signature saved.');
+        }
+      } catch (e) {
+        useImage.disabled = false;
+        toast(message(e), true);
+      }
+    }, 'primary');
+    remove.addEventListener('change', render);
+    d.body.replaceChildren(
+      stage,
+      empty,
+      h('div.pad-tools',
+        h('label.check', { for: 'remove-background' }, remove, 'Remove background'),
+        onUse ? h('label.check', { for: 'save-signature-image' }, keep, 'Save for next time') : null),
+    );
+    actions.replaceChildren(button('Back', showMain), useImage);
+    render();
+    (result ? useImage : remove).focus();
+  };
+
   await refresh();
 }

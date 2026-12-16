@@ -1,3 +1,6 @@
+• Sign with a picture: choose an image of your signature or initials. The paper is removed automatically.
+
+From 1.6.2:
 • Electron 45.7.0, with the latest security fixes from Chromium and Electron.
 
 From 1.6.1:
