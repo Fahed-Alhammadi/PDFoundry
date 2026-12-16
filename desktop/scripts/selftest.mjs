@@ -21,10 +21,11 @@ if (shots) env.PDFOUNDRY_SHOTS = path.resolve(process.env.PDFOUNDRY_SHOTS_DIR ||
 const args = ['.', ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : [])];
 
 const child = spawn(electron, args, { env, stdio: 'inherit' });
+// macOS CI runners are slow: the full run took about 4 of the old 5 minutes there before the image-signature checks.
 const timer = setTimeout(() => {
-  console.error('The self-test did not finish within 5 minutes.');
+  console.error('The self-test did not finish within 10 minutes.');
   child.kill();
-}, 300_000);
+}, 600_000);
 child.on('exit', () => {
   clearTimeout(timer);
   let failed = true;
