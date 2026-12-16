@@ -84,6 +84,8 @@ struct SettingsLabel: View {
 private struct SavedSignaturesView: View {
     @Environment(SignatureStore.self) private var signatures
     @State private var showPad = false
+    @State private var imageSource: SignatureImageSource?
+    @State private var picked: PickedSignatureImage?
 
     var body: some View {
         Group {
@@ -91,10 +93,12 @@ private struct SavedSignaturesView: View {
                 ContentUnavailableView {
                     Label("No Signatures", systemImage: "signature")
                 } description: {
-                    Text("Draw your signature once and reuse it in any document.")
+                    Text("Draw your signature once, or use a picture of it, and reuse it in any document.")
                 } actions: {
                     Button("New Signature") { showPad = true }
                         .buttonStyle(.glassProminent)
+                    ChooseSignatureImageMenu(source: $imageSource)
+                        .buttonStyle(.glass)
                 }
             } else {
                 SignatureList()
@@ -103,9 +107,14 @@ private struct SavedSignaturesView: View {
         .navigationTitle("Signatures")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                ChooseSignatureImageMenu(source: $imageSource)
                 Button("New Signature", systemImage: "plus") { showPad = true }
             }
+        }
+        .signatureImagePicker(source: $imageSource) { picked = $0 }
+        .navigationDestination(item: $picked) { picked in
+            SignatureImagePreview(picked: picked, purpose: .save) { _ in self.picked = nil }
         }
         .sheet(isPresented: $showPad) {
             NavigationStack {

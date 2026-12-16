@@ -1,4 +1,5 @@
 Safer saving and new tools:
+• Sign with a picture: choose a photo or image of your signature or initials. The paper is removed automatically.
 • If another app or device changed the file, PDFoundry asks before saving: Save a Copy, Reload or Replace.
 • An interrupted save can be undone at the next launch.
 • Redo, next to Undo.

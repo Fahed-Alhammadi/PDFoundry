@@ -33,12 +33,20 @@ private struct SignatureSheetContent: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(SignatureStore.self) private var signatures
     @State private var showPad = false
+    @State private var imageSource: SignatureImageSource?
+    @State private var picked: PickedSignatureImage?
 
     var body: some View {
         NavigationStack {
             Group {
                 if signatures.signatures.isEmpty {
+                    // Nothing saved yet: the sheet opens on the pad, with Choose Image one tap away.
                     SignaturePad(onDone: use)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                ChooseSignatureImageMenu(source: $imageSource)
+                            }
+                        }
                 } else {
                     SignatureList { signature in
                         use(signature.image)
@@ -47,11 +55,16 @@ private struct SignatureSheetContent: View {
                         SignaturePad(onDone: use)
                     }
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            ChooseSignatureImageMenu(source: $imageSource)
                             Button(kind.newTitle, systemImage: "plus") { showPad = true }
                         }
                     }
                 }
+            }
+            .signatureImagePicker(source: $imageSource) { picked = $0 }
+            .navigationDestination(item: $picked) { picked in
+                SignatureImagePreview(picked: picked, onDone: use)
             }
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
