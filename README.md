@@ -76,7 +76,7 @@ PDFoundry is a small PDF app that does a few jobs well: reading, merging and spl
 
 <p align="center"><a href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="70"></a></p>
 
-Install PDFoundry from [Google Play](https://play.google.com/store/apps/details?id=io.pdfoundry.app). It runs on Android 8 or later and asks for no permissions. Version 1.2.2.
+Install PDFoundry from [Google Play](https://play.google.com/store/apps/details?id=io.pdfoundry.app). It runs on Android 8 or later and asks for no permissions. Version 1.3.0.
 
 ### iPhone and iPad
 
@@ -104,7 +104,7 @@ Version 1.1.0 is in App Store review. It needs iOS 26 or later; the App Store li
   <img src="screenshots/desktop/06-settings.png" width="49%" alt="Settings on the desktop, with the Automatic updates switch">
 </p>
 
-Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 1.6.2):
+Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 1.7.0):
 
 - **macOS:** `.dmg` for Apple silicon (`arm64`) or Intel (`x64`). Signed and notarized by Apple, so it opens without warnings.
 - **Windows:** `.exe` (64-bit). The installer is not code-signed, so Windows may say it protected your PC the first time: choose **More info**, then **Run anyway**.

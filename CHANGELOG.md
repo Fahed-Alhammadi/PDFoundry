@@ -4,7 +4,11 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 ## Unreleased
 
-**Sign with a picture of your signature (all apps).**
+Nothing yet.
+
+## Android 1.3.0, desktop 1.7.0 (2026-12-16)
+
+**Sign with a picture of your signature.** On Android and desktop now; the iPhone and iPad app gets it in its next version.
 
 - Signature and Initials now offer Choose Image next to drawing a new one, also in Settings › Signatures. iPhone and iPad pick from Photos or Files, Android uses the system photo picker, desktop an Open dialog. No new permissions.
 - A preview removes the paper automatically (the ink keeps its colour, faint shading is dropped, the image is cropped to the ink). Turn off Remove background to use the image as it is.
