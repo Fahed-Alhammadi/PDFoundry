@@ -1,4 +1,6 @@
 // Turning what the user draws or types into PNG images that the PDF engine stamps onto a page.
+import { fitSize } from '../core/signatureImage.ts';
+import type { Rgba } from '../core/signatureImage.ts';
 
 /** `marker`: the highlighter pen, saved see-through over the page (it darkens like a marker instead of covering). */
 export type Stroke = { points: { x: number; y: number }[]; color: string; width: number; marker?: boolean };
@@ -123,6 +125,35 @@ export async function textImage(text: string, color: string, points: number): Pr
   lines.forEach((line, i) => ctx.fillText(line, rtl ? canvas.width - 4 * scale : 4 * scale, 2 * scale + i * lineHeight + points * scale * 0.12));
   const png = await toPng(canvas);
   return { png, url: pngUrl(png), aspect: canvas.width / canvas.height, widthPoints: canvas.width / scale };
+}
+
+/**
+ * A picked picture's pixels, upright as its EXIF orientation says and scaled down so the longer side is at most
+ * 1600 px. Throws when the bytes are not an image the window can decode.
+ */
+export async function pictureRgba(bytes: Uint8Array): Promise<Rgba> {
+  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' });
+  try {
+    const { width, height } = fitSize(bitmap.width, bitmap.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    return { data: ctx.getImageData(0, 0, width, height).data, width, height };
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** RGBA pixels on a canvas of their size. */
+export function rgbaCanvas(image: Rgba): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  canvas.getContext('2d')!.putImageData(new ImageData(image.data as Uint8ClampedArray<ArrayBuffer>, image.width, image.height), 0, 0);
+  return canvas;
 }
 
 export async function placedFromPng(png: Uint8Array): Promise<Placed> {
