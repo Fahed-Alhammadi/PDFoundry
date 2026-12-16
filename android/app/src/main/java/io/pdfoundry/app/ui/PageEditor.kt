@@ -539,35 +539,54 @@ private fun PenSwatch(pen: Pen, selected: Boolean, onClick: () -> Unit) {
 // region Signatures
 
 /** Signatures and initials: drawn on the same pad, kept in separate lists. */
-enum class SignatureKind(val title: String, val newTitle: String, val use: String, val saved: String) {
-    Signature("Signature", "New signature", "Use signature", "Saved signature"),
-    Initials("Initials", "New initials", "Use initials", "Saved initials")
+enum class SignatureKind(val title: String, val newTitle: String, val use: String, val saved: String, val save: String) {
+    Signature("Signature", "New signature", "Use signature", "Saved signature", "Save signature"),
+    Initials("Initials", "New initials", "Use initials", "Saved initials", "Save initials")
 }
 
 @Composable
 private fun storeFor(kind: SignatureKind) = LocalContext.current.app.let { if (kind == SignatureKind.Initials) it.initials else it.signatures }
 
-/** Pick a saved signature (or initials) or draw a new one. */
+/** Pick a saved signature (or initials), draw a new one, or make one from a picture. */
 @Composable
 fun SignaturePicker(kind: SignatureKind = SignatureKind.Signature, onPick: (Bitmap) -> Unit) {
     val store = storeFor(kind)
     var drawing by remember { mutableStateOf(store.signatures.isEmpty()) }
+    var picture by remember { mutableStateOf<Bitmap?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val chooseImage = rememberSignatureImageChooser { image ->
+        error = if (image == null) SIGNATURE_IMAGE_UNREADABLE else null
+        picture = image
+    }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-        if (drawing) {
-            SignaturePad(kind, onUse = { image, keep ->
+        val chosen = picture
+        if (chosen != null) {
+            SignatureImagePreview(kind, chosen, action = kind.use, showSave = true, onUse = { image, keep ->
+                if (keep) store.add(image)
+                onPick(image)
+            }, onCancel = { picture = null })
+        } else if (drawing) {
+            SignaturePad(kind, onChooseImage = chooseImage, onUse = { image, keep ->
                 if (keep) store.add(image)
                 onPick(image)
             })
+            SignatureImageError(error)
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(kind.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                TextButton(onClick = { drawing = true }) {
+            Text(kind.title, style = MaterialTheme.typography.titleLarge)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { error = null; drawing = true }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Add, null)
                     Spacer(Modifier.width(4.dp))
                     Text("New")
                 }
+                TextButton(onClick = chooseImage, modifier = Modifier.weight(1f)) {
+                    Icon(ChooseImageIcon, null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Choose image")
+                }
             }
+            SignatureImageError(error)
             SignatureList(kind, onPick = onPick, modifier = Modifier.height(300.dp))
         }
     }
@@ -595,7 +614,7 @@ fun SignatureList(kind: SignatureKind = SignatureKind.Signature, modifier: Modif
 
 /** A pad for drawing a signature or initials with a finger or stylus. */
 @Composable
-fun SignaturePad(kind: SignatureKind = SignatureKind.Signature, onUse: (Bitmap, keep: Boolean) -> Unit) {
+fun SignaturePad(kind: SignatureKind = SignatureKind.Signature, onChooseImage: (() -> Unit)? = null, onUse: (Bitmap, keep: Boolean) -> Unit) {
     val strokes = remember { mutableStateListOf<MutableList<Offset>>() }
     var revision by remember { mutableIntStateOf(0) }
     var blue by remember { mutableStateOf(false) }
@@ -603,7 +622,14 @@ fun SignaturePad(kind: SignatureKind = SignatureKind.Signature, onUse: (Bitmap, 
     val ink = if (blue) Color(0xFF0D3399) else Color.Black
 
     Column {
-        Text(kind.newTitle, style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(kind.newTitle, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            if (onChooseImage != null) TextButton(onClick = onChooseImage) {
+                Icon(ChooseImageIcon, null)
+                Spacer(Modifier.width(4.dp))
+                Text("Choose image")
+            }
+        }
         Spacer(Modifier.height(12.dp))
         Box(Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))) {
             Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp).padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
