@@ -6,12 +6,14 @@ import UniformTypeIdentifiers
 ///
 /// The steps match the Android and desktop apps (spec 2026-12-16 "Signature from an image"): decode with the EXIF
 /// orientation applied, downscale to at most 1600 px, take the paper level as the 90th percentile of luminance, fade
-/// pixels near the paper to transparent with a soft ramp, undo the paper's tint, then trim to the ink plus a margin.
+/// pixels near the paper to transparent with a soft ramp (faint results below alpha 32 dropped), undo the paper's tint, then trim to the ink plus a margin.
 nonisolated enum SignatureImage {
     /// The longer side of a picked image, in pixels, after downscaling (never upscaled).
     static let maxSide = 1600
     /// Saved signatures are loaded at this scale (`SignatureStore`), so a picked one is handed over at it too.
     static let scale: CGFloat = 3
+    /// Alpha below this after the ramp becomes 0, so faint shading of the paper is not kept.
+    static let minimumAlpha: Double = 32
 
     /// RGBA, 8 bits a channel, straight (not premultiplied) alpha, rows top to bottom.
     struct Bitmap: Equatable, Sendable {
@@ -64,7 +66,8 @@ nonisolated enum SignatureImage {
             let darkness = paper - luminance(source, at: p)
             let ramp: Double = darkness <= 18 ? 0 : darkness >= 60 ? 1 : (darkness - 18) / 42
             let alpha = (ramp * Double(source[p + 3])).rounded()
-            guard alpha > 0 else { continue }
+            // Faint shading (uneven light on the paper) is dropped rather than kept as a pale haze.
+            guard alpha >= minimumAlpha else { continue }
             for c in 0..<3 {
                 out[p + c] = UInt8(min(255, (Double(source[p + c]) * 255 / paper).rounded()))
             }

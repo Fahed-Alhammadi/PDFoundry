@@ -53,6 +53,20 @@ struct SignatureImageTests {
         #expect(alpha > 120 && alpha < 135)
     }
 
+    @Test func faintShadingIsDropped() {
+        // Paper 240; a pixel 22 darker has a ramp alpha of about 24, below 32, so it goes.
+        let source = bitmap(20, 20, fill: [240, 240, 240, 255], ink: [218, 218, 218, 255], inkRect: (0..<1, 0..<1))
+        #expect(SignatureImage.removeBackground(source).alpha(x: 0, y: 0) == 0)
+        #expect(SignatureImage.process(source, removeBackground: true) == nil)
+    }
+
+    @Test func softEdgesAtOrAboveTheCutoffAreKept() {
+        // Paper 240; a pixel 24 darker has a ramp alpha of about 36, kept as it is.
+        let source = bitmap(20, 20, fill: [240, 240, 240, 255], ink: [216, 216, 216, 255], inkRect: (0..<1, 0..<1))
+        let alpha = SignatureImage.removeBackground(source).alpha(x: 0, y: 0)
+        #expect(alpha >= 32 && alpha < 40)
+    }
+
     @Test func pixelsTransparentInTheSourceStayTransparent() {
         let source = bitmap(30, 30, fill: [255, 255, 255, 255], ink: [0, 0, 0, 0], inkRect: (5..<10, 5..<10))
         #expect(SignatureImage.removeBackground(source).alpha(x: 7, y: 7) == 0)
