@@ -176,22 +176,32 @@ private fun SettingsRow(icon: ImageVector, tile: Color, title: String, value: St
 private fun SavedSignaturesScreen(onBack: () -> Unit) {
     val store = LocalContext.current.app.signatures
     var adding by remember { mutableStateOf(false) }
+    var picture by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val chooseImage = rememberSignatureImageChooser { image ->
+        error = if (image == null) SIGNATURE_IMAGE_UNREADABLE else null
+        picture = image
+    }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Signatures") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = { IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "New signature") } }
+                actions = {
+                    IconButton(onClick = { error = null; chooseImage() }) { Icon(ChooseImageIcon, "Choose image") }
+                    IconButton(onClick = { error = null; adding = true }) { Icon(Icons.Filled.Add, "New signature") }
+                }
             )
         }
     ) { padding ->
         Column(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().padding(16.dp)) {
+            if (!adding && picture == null) SignatureImageError(error)
             if (store.signatures.isEmpty()) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(SignatureIcon, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(12.dp))
                     Text("No signatures", style = MaterialTheme.typography.titleLarge)
-                    Text("Draw your signature once and reuse it in any document.", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Draw your signature, or choose a picture of it, once and reuse it in any document.", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 SignatureList(modifier = Modifier.weight(1f))
@@ -202,10 +212,20 @@ private fun SavedSignaturesScreen(onBack: () -> Unit) {
     if (adding) {
         ModalBottomSheet(onDismissRequest = { adding = false }) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-                SignaturePad(onUse = { image, _ ->
+                SignaturePad(onChooseImage = { adding = false; error = null; chooseImage() }, onUse = { image, _ ->
                     store.add(image)
                     adding = false
                 })
+            }
+        }
+    }
+    picture?.let { chosen ->
+        ModalBottomSheet(onDismissRequest = { picture = null }) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                SignatureImagePreview(SignatureKind.Signature, chosen, action = SignatureKind.Signature.save, showSave = false, onUse = { image, _ ->
+                    store.add(image)
+                    picture = null
+                }, onCancel = { picture = null })
             }
         }
     }
