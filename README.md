@@ -104,7 +104,7 @@ Version 1.1.0 is in App Store review. It needs iOS 26 or later; the App Store li
   <img src="screenshots/desktop/06-settings.png" width="49%" alt="Settings on the desktop, with the Automatic updates switch">
 </p>
 
-Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 1.7.0):
+Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 1.7.1):
 
 - **macOS:** `.dmg` for Apple silicon (`arm64`) or Intel (`x64`). Signed and notarized by Apple, so it opens without warnings.
 - **Windows:** `.exe` (64-bit). The installer is not code-signed, so Windows may say it protected your PC the first time: choose **More info**, then **Run anyway**.

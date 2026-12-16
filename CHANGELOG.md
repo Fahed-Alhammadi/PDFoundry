@@ -6,6 +6,12 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 Nothing yet.
 
+## Desktop 1.7.1 (2026-12-16)
+
+**Security fix in the update check.**
+
+- The desktop app's updater now uses semver 7.8.6, which fixes a slowdown bug in version range parsing (Dependabot alert 9, moderate). No other changes.
+
 ## Android 1.3.0, desktop 1.7.0 (2026-12-16)
 
 **Sign with a picture of your signature.** On Android and desktop now; the iPhone and iPad app gets it in its next version.
