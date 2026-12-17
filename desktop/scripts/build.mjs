@@ -1,9 +1,10 @@
 // Bundles the window with esbuild into out/ui (the folder the Tauri app serves), and copies what pdf.js loads at run
-// time (its worker, character maps, standard fonts and image decoders), so the window never needs the network.
+// time (its worker, character maps, standard fonts and image decoders) and what Make Searchable loads (tesseract.js's
+// worker, engine and language data), so the window never needs the network.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
-import { copyOcrData } from './ocrdata.mjs';
+import { copyOcrFiles } from './ocrdata.mjs';
 import { welcomeGuide } from '../src/core/pdf.ts';
 
 const production = process.env.NODE_ENV !== 'development';
@@ -40,8 +41,8 @@ cpSync('whatsnew.txt', 'out/ui/about/whatsnew.txt');
 writeFileSync('out/ui/about/third-party-licenses.txt', thirdPartyLicenses());
 // The welcome guide the app writes on its first start (src-tauri/src/window.rs `welcome`).
 writeFileSync('out/ui/welcome.pdf', await welcomeGuide());
-// Make Searchable's English and Arabic data.
-copyOcrData('out/ocr');
+// Make Searchable: tesseract.js's worker, its engine and the English and Arabic data (src/ui/ocr.ts loads only these).
+copyOcrFiles('out/ui/ocr');
 console.log('Built to out/');
 
 /**

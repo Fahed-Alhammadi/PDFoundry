@@ -169,7 +169,7 @@ export async function watermarkPng(style: WatermarkStyle): Promise<Uint8Array> {
 
 /**
  * Make Searchable: says how many pages have no text yet, then reads them one by one (each drawn at 300 dpi and
- * recognised offline in the main process) with progress and Cancel. Resolves the words found per page, or null when
+ * recognised offline in a worker of the window) with progress and Cancel. Resolves the words found per page, or null when
  * cancelled, when there was nothing to do, or when no text was found (each says so; nothing changes).
  */
 export function ocrSheet(doc: PDFDocumentProxy, pages: number[], pageCount: number): Promise<Map<number, OcrWord[]> | null> {

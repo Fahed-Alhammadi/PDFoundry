@@ -62,7 +62,7 @@ test('bytes are never sent as JSON: a call carrying bytes without a binary route
   const { tauri, invoked } = fake();
   const bridge = createBridge(tauri, '');
   await assert.rejects(bridge.call('devCreate', 'x', new Uint8Array(4)), { message: 'Not available yet: devCreate' });
-  await assert.rejects(bridge.call('ocrPage', new Uint8Array(30)), { message: 'Not available yet: ocrPage' });
+  await assert.rejects(bridge.call('devWrite', 'x', new Uint8Array(4)), { message: 'Not available yet: devWrite' });
   assert.equal(invoked.length, 0);
 });
 
