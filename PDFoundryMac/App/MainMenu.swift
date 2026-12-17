@@ -65,12 +65,9 @@ enum MainMenu {
         menu.addItem(item("Duplicate", #selector(NSDocument.duplicate(_:)), "s", [.command, .shift]))
         menu.addItem(item("Rename…", #selector(NSDocument.rename(_:))))
         menu.addItem(item("Move To…", #selector(NSDocument.move(_:))))
-        let revert = NSMenu(title: "Revert To")
-        revert.addItem(item("Last Saved", #selector(NSDocument.revertToSaved(_:))))
-        revert.addItem(item("Browse All Versions…", #selector(NSDocument.browseVersions(_:))))
-        let revertItem = NSMenuItem(title: "Revert To", action: nil, keyEquivalent: "")
-        revertItem.submenu = revert
-        menu.addItem(revertItem)
+        // One standard item: AppKit makes it Revert To › Last Saved / Last Opened / Browse All Versions. The document
+        // asks about waiting redaction boxes first (revertToSaved / browseVersions overrides).
+        menu.addItem(item("Revert To", #selector(NSDocument.revertToSaved(_:))))
         menu.addItem(.separator())
         menu.addItem(tool(.exportImages, title: "Export as Images…"))
         menu.addItem(.separator())

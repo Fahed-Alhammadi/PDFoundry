@@ -34,8 +34,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .compactMap { $0 as? PDFoundryDocument }
             .filter(\.hasWaitingRedactions)
         guard !waiting.isEmpty else { return .terminateNow }
-        ask(waiting) { [self] proceed in replyToTermination(proceed) }
+        ask(waiting) { [self] proceed in
+            guard proceed else { return replyToTermination(false) }
+            Task { replyToTermination(await Self.autosaveChanged(waiting)) }
+        }
         return .terminateLater
+    }
+
+    /// AppKit autosaved every document before asking here, so a document the answer changed (Apply on a document with
+    /// no file yet, which is not saved by Apply) is autosaved again, or the draft kept for next launch would lack the
+    /// redaction. A document with a file was saved by Apply itself. False (Quit stops) when an autosave fails.
+    private static func autosaveChanged(_ documents: [PDFoundryDocument]) async -> Bool {
+        for document in documents where document.isDocumentEdited {
+            do {
+                try await document.autosave(withImplicitCancellability: false)
+            } catch {
+                document.presentError(error)
+                return false
+            }
+        }
+        return true
     }
 
     private func ask(_ documents: [PDFoundryDocument], then done: @escaping (Bool) -> Void) {

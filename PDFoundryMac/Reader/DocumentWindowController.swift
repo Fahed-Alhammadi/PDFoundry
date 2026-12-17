@@ -229,8 +229,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     var canRedoEdit: Bool { !state.isReadOnly && (state.model?.canRedo ?? false) }
 
     /// Edit › Find › Find… (⌘F): puts the cursor in the toolbar's search field.
+    /// A hidden toolbar is shown first, so the field can take the cursor.
     @objc func focusSearch(_ sender: Any?) {
         guard let field = toolbarController.searchField else { return }
+        if let toolbar = window?.toolbar, !toolbar.isVisible { toolbar.isVisible = true }
         window?.makeFirstResponder(field)
     }
 

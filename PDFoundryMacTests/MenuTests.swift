@@ -120,8 +120,9 @@ struct MenuTests {
         #expect(actions["Duplicate"] == "duplicateDocument:")
         #expect(actions["Rename…"] == "renameDocument:")
         #expect(actions["Move To…"] == "moveDocument:")
-        #expect(actions["Last Saved"] == "revertDocumentToSaved:")
-        #expect(actions["Browse All Versions…"] == "browseDocumentVersions:")
+        // One standard item: AppKit turns it into Revert To › Last Saved / Last Opened / Browse All Versions itself.
+        #expect(actions["Revert To"] == "revertDocumentToSaved:")
+        #expect(items(menu).first { $0.title == "Revert To" }?.submenu == nil)
         #expect(actions["Undo"] == "undo:")
         #expect(actions["Redo"] == "redo:")
         let importItem = try #require(items(menu).first { $0.title == "Import from iPhone" })
@@ -221,6 +222,17 @@ struct MenuTests {
         #expect(controller.state.currentResult != first)
         controller.findPreviousMatch(previous)
         #expect(controller.state.currentResult == first)
+    }
+
+    /// ⌘F with the toolbar hidden shows it, so the search field can take the cursor.
+    @Test func findShowsAHiddenToolbar() throws {
+        let document = try open()
+        let (controller, window) = try window(for: document)
+        defer { document.close() }
+        let toolbar = try #require(window.toolbar)
+        toolbar.isVisible = false
+        controller.focusSearch(nil)
+        #expect(toolbar.isVisible)
     }
 
     @Test func zoomCommandsChangeTheScale() throws {
@@ -422,6 +434,43 @@ struct MenuTests {
         await waitUntil { !replies.isEmpty }
         #expect(replies == [answer != .cancel])
         #expect(model.pendingRedactionCount == (answer == .cancel ? 1 : 0))
+    }
+
+    /// AppKit autosaves before it asks the delegate, so an untitled document changed by Apply at Quit is autosaved
+    /// again before the Quit goes on: the draft kept for next launch has the redaction.
+    @Test func applyAtQuitAutosavesAnUntitledDocument() async throws {
+        let pdf = try #require(PDFDocument(data: MarkupFixture.textPDF(["Secret words here", "Second page"])))
+        let document = try PDFoundryDocument(untitled: pdf, name: "Draft")
+        let (controller, _) = try window(for: document)
+        NSDocumentController.shared.addDocument(document)
+        defer {
+            if let url = document.autosavedContentsFileURL { try? FileManager.default.removeItem(at: url) }
+            document.close()
+        }
+        let model = try #require(document.model)
+        let page = try #require(model.document?.page(at: 0))
+        let words = try #require(page.selection(for: page.bounds(for: .mediaBox))?.selectionsByLine().first?.bounds(for: page))
+        model.addRedaction(words.insetBy(dx: -4, dy: -4), page: 0)
+
+        let delegate = AppDelegate()
+        var replies: [Bool] = []
+        var draftAtReply: Data?
+        delegate.replyToTermination = { proceed in
+            replies.append(proceed)
+            draftAtReply = document.autosavedContentsFileURL.flatMap { try? Data(contentsOf: $0) }
+        }
+        delegate.presentDocument = { _ in }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        controller.state.answerLeave(.apply)
+        await waitUntil { !replies.isEmpty }
+        #expect(replies == [true])
+        let draft = try #require(draftAtReply.flatMap(PDFDocument.init(data:)), "autosaved before the reply")
+        #expect(draft.pageCount == 2)
+        #expect(model.pendingRedactionCount == 0)
+        let draftText: String = draft.page(at: 0)?.string ?? ""
+        #expect(draftText.isEmpty, "the draft has the redaction (the redacted page is an image): \(draftText)")
+        let secondText: String = draft.page(at: 1)?.string ?? ""
+        #expect(secondText.contains("Second page"))
     }
 
     @Test func quitWithoutWaitingRedactionsGoesOn() throws {
