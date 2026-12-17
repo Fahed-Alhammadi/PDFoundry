@@ -92,7 +92,6 @@ struct RedactionTests {
         #expect(Self.contains(Self.secret, inFile: written))
     }
 
-    #if os(iOS)
     @Test func redactedWordIsGoneFromTextAndEveryStream() async throws {
         let url = try threePages()
         let (model, view) = await MarkupFixture.open(url)
@@ -203,7 +202,6 @@ struct RedactionTests {
         #expect(Self.mentions(model.document?.page(at: 1)?.string))
         #expect(Self.mentions(PDFDocument(url: url)?.page(at: 1)?.string))
     }
-    #endif
 
     /// Whether `text` has the secret word. (Kept out of `#expect`, whose expansion of `contains` on an optional
     /// chain misreports.)
@@ -242,7 +240,6 @@ struct RedactionTests {
         ])
     }
 
-    #if os(iOS)
     @Test func nothingOfARedactedPageIsLeftAnywhereInTheFile() async throws {
         let url = try MarkupFixture.write(Self.hidingPlaces(), named: "Tagged.pdf", in: folder)
         let places = ["SECRET-PAGE", "SECRET-MC", "SECRET-ALT", "SECRET-ACTUAL", "SECRET-FIELD", "SECRET-XFA", "SECRET-NOTE"]
@@ -261,7 +258,6 @@ struct RedactionTests {
         #expect(saved.page(at: 0)?.string?.contains("Cover") == true)
         #expect(saved.page(at: 2)?.string?.contains("Last") == true)
     }
-    #endif
 
     @Test func largePagesAreRenderedAtALowerResolution() throws {
         #expect(Redaction.dpi(for: CGSize(width: 612, height: 792)) == 300)
@@ -278,7 +274,6 @@ struct RedactionTests {
         #expect(redacted.bounds(for: .mediaBox).size == a0)
     }
 
-    #if os(iOS)
     @Test func discardingLeavesTheFileAlone() async throws {
         let url = try threePages()
         let original = try Data(contentsOf: url)
@@ -288,5 +283,4 @@ struct RedactionTests {
         #expect(model.pendingRedactionCount == 0)
         #expect(try Data(contentsOf: url) == original)
     }
-    #endif
 }

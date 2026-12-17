@@ -49,7 +49,6 @@ enum MarkupFixture {
         }
     }
 
-    #if os(iOS)
     /// A model showing the file in a real PDFView, as the reader does.
     /// Saves finish before each edit returns unless `savesInBackground` (the app's way) is asked for.
     static func open(_ url: URL, password: String? = nil, savesInBackground: Bool = false) async -> (ReaderModel, PDFView) {
@@ -79,7 +78,6 @@ enum MarkupFixture {
         view.currentSelection = page.selection(for: NSRange(range, in: text))
         model.hasSelection = true
     }
-    #endif
 
     /// The centre of the dark pixels of `image` as a fraction of its size (origin top-left), or nil if none.
     static func darkCentre(_ image: CGImage, threshold: UInt8 = 90) -> CGPoint? {

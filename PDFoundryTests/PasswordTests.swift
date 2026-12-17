@@ -45,7 +45,6 @@ struct PasswordTests {
         return url
     }
 
-    #if os(iOS)
     /// A model showing the document in a real PDFView, as the reader does.
     private func open(_ url: URL, password: String? = nil) async throws -> ReaderModel {
         let model = ReaderModel(url: url, savesInBackground: false)
@@ -68,7 +67,6 @@ struct PasswordTests {
         model.placement?.rect = CGRect(x: 100, y: y, width: 150, height: 60)
         model.commitPlacement()
     }
-    #endif
 
     /// Reads the file from disk as another app would: it must ask for the password, and open with it.
     private func reopen(_ url: URL, password: String) throws -> PDFDocument {
@@ -83,7 +81,6 @@ struct PasswordTests {
         document.page(at: 0)?.annotations.filter { $0.type == "Stamp" }.count ?? 0
     }
 
-    #if os(iOS)
     @Test func unlockedWithOwnerPasswordCanEdit() async throws {
         let same = try await open(try makeProtected("pw"))
         #expect(same.isLocked && !same.canEdit)
@@ -135,6 +132,7 @@ struct PasswordTests {
         #expect(stamps(try reopen(url, password: "open-me")) == 1)
     }
 
+    #if os(iOS)
     @Test func protectWhileOpenThenEditStaysProtected() async throws {
         let url = folder.appending(path: "Plain.pdf")
         try plainData().write(to: url)
@@ -151,6 +149,7 @@ struct PasswordTests {
         let shared = try #require(model.temporaryCopy())
         #expect(PDFDocument(url: shared)?.isLocked == true, "a shared copy keeps the password too")
     }
+    #endif
 
     @Test func removePasswordWritesPlainFile() async throws {
         let url = try makeProtected()
@@ -167,6 +166,7 @@ struct PasswordTests {
         #expect(stamps(edited) == 1)
     }
 
+    #if os(iOS)
     @Test func protectRefusesAlreadyProtected() async throws {
         let store = DocumentStore(directory: folder.appending(path: "Library"), linksFile: folder.appending(path: "opened.json"), copyRoots: [])
         let protected = try makeProtected()

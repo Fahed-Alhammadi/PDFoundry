@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Redo, Contents (outline), Document Info, pinned files and cropping.
@@ -250,6 +254,7 @@ struct SmallFeatureTests {
 
     // MARK: Pins
 
+    #if os(iOS)
     private func makeStore() throws -> (DocumentStore, URL, URL) {
         let library = folder.appending(path: "Library")
         let elsewhere = folder.appending(path: "Elsewhere")
@@ -303,5 +308,6 @@ struct SmallFeatureTests {
         await store.refresh()
         #expect(store.pinned.isEmpty)
     }
+    #endif
 }
 

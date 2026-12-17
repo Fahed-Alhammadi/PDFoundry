@@ -62,7 +62,6 @@ struct PageToolsTests {
         #expect(PageNumberStyle.Position.allCases.count == 6)
     }
 
-    #if os(iOS)
     @Test func skipFirstStartsOnPageTwo() async throws {
         var style = PageNumberStyle()
         style.skipFirst = true
@@ -118,11 +117,9 @@ struct PageToolsTests {
         model.undo()
         #expect(PDFDocument(url: url)?.page(at: 0)?.annotations.isEmpty == true)
     }
-    #endif
 
     // MARK: Watermark
 
-    #if os(iOS)
     @Test func watermarkArabicIsDrawn() async throws {
         let url = try blank(pages: 1)
         let blankPage = try #require(PDFDocument(url: url)?.page(at: 0))
@@ -166,7 +163,6 @@ struct PageToolsTests {
         #expect(saved.unlock(withPassword: "pw-9"))
         #expect(saved.page(at: 1)?.annotations.count == 2)
     }
-    #endif
 
     // MARK: Compress
 

@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Fill & Sign's Initials, Date, Check and Cross.
@@ -14,7 +18,7 @@ struct FillSignMarksTests {
     }
 
     private func makePDF() throws -> URL {
-        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { $0.beginPage() }
+        let data = TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { $0.beginPage() }
         let url = folder.appending(path: "Form.pdf")
         try data.write(to: url)
         return url
@@ -31,8 +35,8 @@ struct FillSignMarksTests {
     @Test func initialsAreStoredApartFromSignatures() {
         let signatures = SignatureStore(kind: .signature, root: folder)
         let initials = SignatureStore(kind: .initials, root: folder)
-        let ink = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 30)).image { context in
-            UIColor.black.setFill()
+        let ink = TestImageRenderer(size: CGSize(width: 60, height: 30)).image { context in
+            PlatformColor.black.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 60, height: 30))
         }
 

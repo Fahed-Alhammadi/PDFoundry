@@ -137,6 +137,16 @@ targets:
       - PDFoundryTests/SplitTests.swift
       - PDFoundryTests/PageToolsTests.swift
       - PDFoundryTests/HostSaveTests.swift
+      - PDFoundryTests/SaveSafetyTests.swift
+      - PDFoundryTests/SaveSafetyReviewTests.swift
+      - PDFoundryTests/ReaderSafetyTests.swift
+      - PDFoundryTests/ReviewFixTests.swift
+      - PDFoundryTests/SelectionTests.swift
+      - PDFoundryTests/ShapeCommentTests.swift
+      - PDFoundryTests/FillSignMarksTests.swift
+      - PDFoundryTests/ReaderToolModeTests.swift
+      - PDFoundryTests/SmallFeatureTests.swift
+      - PDFoundryTests/ToolsCatalogTests.swift
     dependencies:
       - target: PDFoundryMac
     settings:

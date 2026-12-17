@@ -66,7 +66,6 @@ struct OCRTests {
         #expect(OCR.pagesNeedingText(document) == [0, 2])
     }
 
-    #if os(iOS)
     @Test func englishWordsBecomeFindableAndThePageLooksTheSame() async throws {
         let url = try mixedFile()
         let (model, _) = await MarkupFixture.open(url)
@@ -150,5 +149,4 @@ struct OCRTests {
         #expect(try Data(contentsOf: url) == original)
         #expect(OCR.nothingFoundMessage == "No text was found on these pages.")
     }
-    #endif
 }

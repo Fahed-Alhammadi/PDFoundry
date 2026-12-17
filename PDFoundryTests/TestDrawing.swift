@@ -97,6 +97,13 @@ final class TestPDFRenderer {
         return data as Data
     }
 }
+
+extension NSView {
+    /// UIKit's name, so the shared fixtures lay out their PDFView the same way on both.
+    func layoutIfNeeded() {
+        layoutSubtreeIfNeeded()
+    }
+}
 #endif
 
 extension PlatformImage {
