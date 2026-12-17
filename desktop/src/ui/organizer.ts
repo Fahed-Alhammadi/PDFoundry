@@ -4,6 +4,7 @@ import { api, title } from './api.ts';
 import { button, confirm, dialog, h, icon, message, pages, toast } from './dom.ts';
 import { renderPage } from './pdfview.ts';
 import { cropSheet } from './crop.ts';
+import { dragStarted, moveTarget, pageAt } from './reorder.ts';
 import type { Reader } from './reader.ts';
 import * as pdf from '../core/pdf.ts';
 
@@ -19,6 +20,55 @@ export function organizer(reader: Reader): void {
   const run = async (action: (bytes: Uint8Array) => Promise<Uint8Array>, next: number[] = []) => {
     if (await reader.change(action)) selected = new Set(next);
     draw();
+  };
+
+  /**
+   * Dragging a page with the mouse or a pen (reorder.ts says why not HTML drag and drop): the page under the pointer
+   * is marked, and dropping moves the dragged page to its place. Touch scrolls the grid as before; the arrows move
+   * pages too.
+   */
+  let suppressClick = false;
+  const startDrag = (down: PointerEvent, from: number) => {
+    if (down.button !== 0 || down.pointerType === 'touch') return;
+    const items = () => [...grid.querySelectorAll<HTMLElement>('.organizer-page')];
+    let dragging = false;
+    let over: number | null = null;
+    const mark = (index: number | null) => {
+      items().forEach((el, i) => el.classList.toggle('drop-target', i === index && i !== from));
+    };
+    const finish = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      items().forEach((el) => el.classList.remove('drop-target', 'dragging'));
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      if (!dragging) {
+        if (!dragStarted(e.clientX - down.clientX, e.clientY - down.clientY)) return;
+        dragging = true;
+        items()[from]?.classList.add('dragging');
+      }
+      e.preventDefault();
+      over = pageAt(items().map((el) => el.getBoundingClientRect()), e.clientX, e.clientY);
+      mark(over);
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      finish();
+      if (!dragging) return; // a click: the button's own click handler selects
+      // The click that follows a drag is not a selection.
+      suppressClick = true;
+      setTimeout(() => (suppressClick = false), 0);
+      const to = moveTarget(from, pageAt(items().map((el) => el.getBoundingClientRect()), e.clientX, e.clientY));
+      if (to !== null) void run((b) => pdf.movePage(b, from, to), [to]);
+    };
+    const cancel = (e: PointerEvent) => {
+      if (e.pointerId === down.pointerId) finish();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
   };
 
   const tool = (name: string, label: string, onclick: () => void, disabled: boolean, danger = false) =>
@@ -48,8 +98,9 @@ export function organizer(reader: Reader): void {
         void renderPage(reader.pdf, index, canvas, 170, 1.5).then((t) => t.promise).catch(() => {});
         const isSelected = selected.has(index);
         const item = h('button.organizer-page', {
-          type: 'button', draggable: true, class: isSelected ? 'selected' : '', 'aria-pressed': String(isSelected), 'aria-label': `Page ${index + 1}`,
+          type: 'button', class: isSelected ? 'selected' : '', 'aria-pressed': String(isSelected), 'aria-label': `Page ${index + 1}`,
           onclick: (e: MouseEvent) => {
+            if (suppressClick) return;
             if (e.shiftKey && selected.size) {
               const from = Math.max(...selected);
               for (let i = Math.min(from, index); i <= Math.max(from, index); i++) selected.add(i);
@@ -58,23 +109,7 @@ export function organizer(reader: Reader): void {
             draw();
           },
         }, h('span.organizer-sheet', { class: size.width > size.height ? 'wide' : '' }, canvas, h('span.tick', icon('check', 14))), h('span.organizer-number', String(index + 1)));
-        item.addEventListener('dragstart', (e) => {
-          e.dataTransfer!.setData('application/x-pdfoundry-page', String(index));
-          e.dataTransfer!.effectAllowed = 'move';
-        });
-        item.addEventListener('dragover', (e) => {
-          if (e.dataTransfer!.types.includes('application/x-pdfoundry-page')) {
-            e.preventDefault();
-            item.classList.add('drop-target');
-          }
-        });
-        item.addEventListener('dragleave', () => item.classList.remove('drop-target'));
-        item.addEventListener('drop', (e) => {
-          e.preventDefault();
-          item.classList.remove('drop-target');
-          const from = Number(e.dataTransfer!.getData('application/x-pdfoundry-page'));
-          if (Number.isInteger(from) && from !== index) void run((b) => pdf.movePage(b, from, index), [index]);
-        });
+        item.addEventListener('pointerdown', (e) => startDrag(e, index));
         return item;
       }),
     );

@@ -248,3 +248,24 @@ fn the_chosen_button_is_read_from_custom_labels_or_the_platforms_own_answers() {
     assert_eq!(choice(&MessageDialogResult::Ok, &labels), 2);
     assert_eq!(choice(&custom("Something else"), &labels), 2);
 }
+
+#[test]
+fn a_dialog_that_is_never_shown_still_answers_once_with_its_fallback() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let sent = tx.clone();
+    Reply::new(move |v: usize| sent.send(v).unwrap(), 2).send(0);
+    let dropped = tx.clone();
+    drop(Reply::new(move |v: usize| dropped.send(v).unwrap(), 2));
+    let failed = tx.clone();
+    let paths: Reply<Result<Vec<PathBuf>, String>> = Reply::new(
+        move |v| failed.send(if v.is_err() { 9 } else { 8 }).unwrap(),
+        Err(NOT_SHOWN.into()),
+    );
+    drop(paths);
+    drop(tx);
+    assert_eq!(
+        rx.iter().collect::<Vec<_>>(),
+        vec![0, 2, 9],
+        "answered once each; dropped = fallback"
+    );
+}

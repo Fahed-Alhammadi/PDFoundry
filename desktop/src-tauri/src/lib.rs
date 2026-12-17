@@ -12,12 +12,14 @@ mod window;
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tauri::ipc::Invoke;
 use tauri::{AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent, Wry};
 use tauri_plugin_opener::OpenerExt;
+
+use window::Arrivals;
 
 use commands::{background, is_dark, lock, send, theme, AppState, Fifo, Job, Route, MAIN_WINDOW};
 
@@ -31,17 +33,22 @@ pub fn context() -> tauri::Context<tauri::Wry> {
 type Queue = Arc<Fifo>;
 
 /// PDFs the system handed over ("Open with", a second launch): listed and sent to the window once it is ready.
+/// The waiting list and the queue are managed from the start, so a second launch that comes very early (even before
+/// setup has finished) waits like any other; nothing here can panic for want of state.
 fn arrive(app: &AppHandle, files: Vec<String>) {
     if files.is_empty() {
         return;
     }
-    let state = app.state::<AppState>();
-    let now = lock(&state.arrivals).arrive(files);
-    if !now.is_empty() {
+    let now = match app.try_state::<Mutex<Arrivals>>() {
+        Some(arrivals) => lock(&arrivals).arrive(files),
+        None => return,
+    };
+    if let (false, Some(queue)) = (now.is_empty(), app.try_state::<Queue>()) {
         let app = app.clone();
-        app.state::<Queue>().push(Job::task({
-            let app = app.clone();
-            move || send(&app, "opened", window::opened(&app.state::<AppState>(), &now))
+        queue.push(Job::task(move || {
+            if let Some(state) = app.try_state::<AppState>() {
+                send(&app, "opened", window::opened(&state, &now));
+            }
         }));
     }
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
@@ -167,15 +174,18 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(queue)
+        .manage(Mutex::new(Arrivals::default()))
         .invoke_handler(move |invoke| {
             let message = &invoke.message;
             let app = message.webview_ref().app_handle().clone();
-            let documents = app
-                .path()
-                .document_dir()
-                .or_else(|_| app.path().home_dir())
-                .unwrap_or_default();
-            match commands::route(message.command(), message.payload(), message.headers(), &documents) {
+            // Only Save As needs the Documents folder (where its dialog starts when the source's folder is gone).
+            let documents = || {
+                app.path()
+                    .document_dir()
+                    .or_else(|_| app.path().home_dir())
+                    .unwrap_or_default()
+            };
+            match commands::route(message.command(), message.payload(), message.headers(), documents) {
                 Route::Direct => handler(invoke),
                 Route::Queue => {
                     let handler = handler.clone();
@@ -186,10 +196,12 @@ pub fn run() {
                 }
                 Route::Ask(question) => {
                     let queue = invoke_queue.clone();
-                    dialogs::ask(&app, question, move |picked| {
-                        queue.push(Job::invoke(invoke, move |invoke| {
+                    dialogs::ask(&app, question, move |picked| match picked {
+                        Ok(picked) => queue.push(Job::invoke(invoke, move |invoke| {
                             commands::answer_dialog(invoke, picked)
-                        }));
+                        })),
+                        // Not shown at all: the window still gets an answer.
+                        Err(e) => invoke.resolver.reject(e),
                     });
                     true
                 }

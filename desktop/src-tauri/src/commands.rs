@@ -64,13 +64,13 @@ pub struct OpenDocument {
 
 /// What the app keeps while it runs: the store (recent files, settings, signatures, recovery on disk), the folders
 /// the user picked for Split's parts (the only folders the window may look into or write new files in), the
-/// document the window has open, files the system asked to open before the window was ready, and whether the window
-/// may close now (after `closeNow`) or a close question is on screen.
+/// document the window has open, and whether the window may close now (after `closeNow`) or a close question is on
+/// screen. (Files the system asked to open before the window was ready wait in `Mutex<Arrivals>`, managed from the
+/// start so a very early second launch finds it.)
 pub struct AppState {
     pub store: Mutex<Store>,
     pub picked_folders: Mutex<HashSet<PathBuf>>,
     pub document: Mutex<OpenDocument>,
-    pub arrivals: Mutex<Arrivals>,
     closing: AtomicBool,
     pub asking: AtomicBool,
     /// Debug builds: the self-test's answers to the next save, pick, folder or image dialog (`devAnswer`).
@@ -87,7 +87,6 @@ impl AppState {
             store: Mutex::new(store),
             picked_folders: Mutex::new(HashSet::new()),
             document: Mutex::new(OpenDocument::default()),
-            arrivals: Mutex::new(Arrivals::default()),
             closing: AtomicBool::new(false),
             asking: AtomicBool::new(false),
             dev_answers: Mutex::new(HashMap::new()),
@@ -117,11 +116,9 @@ impl AppState {
         lock(&self.picked_folders).insert(folder);
     }
 
-    /// The self-test's stand-in answers for the next dialogs (`devAnswer`). Release builds keep none.
+    /// The self-test's stand-in answers for the next dialogs (`devAnswer`). Release builds have none.
+    #[cfg(debug_assertions)]
     pub fn set_dev_answers(&self, answers: &Value) {
-        if !cfg!(debug_assertions) {
-            return;
-        }
         let mut kept = lock(&self.dev_answers);
         for key in ["save", "pick", "folder", "image"] {
             if let Some(answer) = answers.get(key).and_then(Value::as_str) {
@@ -255,7 +252,7 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
         }
         // The window can take events now: hand over what the system asked to open meanwhile.
         "ready" => {
-            let files = lock(&state.arrivals).ready();
+            let files = lock(&app.state::<Mutex<Arrivals>>()).ready();
             if !files.is_empty() {
                 send(&app, "opened", window::opened(&state, &files));
             }
@@ -298,6 +295,7 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
             Ok(Value::Null)
         }
         // Development only: the answer the next save, pick, folder or image dialog gives, without showing it.
+        #[cfg(debug_assertions)]
         "devAnswer" => {
             state.set_dev_answers(arg(&args, 0));
             Ok(Value::Null)
@@ -320,9 +318,12 @@ fn file_arg(args: &Value, index: usize) -> Result<&str, String> {
 }
 
 /// The calls that only touch the window or the system and never wait for a file. Everything else of the app's own
-/// commands goes through the store's queue. `devAnswer` is answered at once so the dialog the self-test asks for
-/// next (routed when it arrives) finds it.
-const QUICK_CALLS: [&str; 3] = ["open", "copyText", "devAnswer"];
+/// commands goes through the store's queue. `devAnswer` (debug builds only) is answered at once so the dialog the
+/// self-test asks for next (routed when it arrives) finds it.
+#[cfg(debug_assertions)]
+const QUICK_CALLS: &[&str] = &["open", "copyText", "devAnswer"];
+#[cfg(not(debug_assertions))]
+const QUICK_CALLS: &[&str] = &["open", "copyText"];
 
 /// The app's commands that touch files or the store.
 const STORE_COMMANDS: [&str; 9] = [
@@ -367,7 +368,8 @@ pub enum Route {
 }
 
 /// The calls of the `pick` command: each shows a dialog (dialogs.rs) and answers packed.
-pub fn route(command: &str, payload: &InvokeBody, headers: &HeaderMap, documents: &Path) -> Route {
+/// `documents`: the Documents folder, asked for only when Save As needs it (not on every request).
+pub fn route(command: &str, payload: &InvokeBody, headers: &HeaderMap, documents: impl FnOnce() -> PathBuf) -> Route {
     match command {
         "pick" => {
             let InvokeBody::Json(json) = payload else {
@@ -384,7 +386,7 @@ pub fn route(command: &str, payload: &InvokeBody, headers: &HeaderMap, documents
             Ok((args, _)) => Route::Ask(dialogs::save_question(
                 &args["suggested"],
                 &args["beside"],
-                documents,
+                &documents(),
                 Path::is_dir,
             )),
             Err(e) => Route::Refuse(e),
@@ -1062,14 +1064,14 @@ mod tests {
         let pick = |name: &str| InvokeBody::Json(json!({ "name": name, "args": [a] }));
         let documents = Path::new("/d");
         assert!(
-            matches!(route("pick", &pick("openDialog"), &headers, documents), Route::Ask(q) if q.call == "openDialog")
+            matches!(route("pick", &pick("openDialog"), &headers, || documents.to_path_buf()), Route::Ask(q) if q.call == "openDialog")
         );
         assert_eq!(
-            route("pick", &pick("openPaths"), &headers, documents),
+            route("pick", &pick("openPaths"), &headers, || documents.to_path_buf()),
             Route::Refuse("Not allowed.".into())
         );
         assert_eq!(
-            route("pick", &InvokeBody::Raw(vec![1]), &headers, documents),
+            route("pick", &InvokeBody::Raw(vec![1]), &headers, || documents.to_path_buf()),
             Route::Refuse("Not allowed.".into())
         );
     }
@@ -1262,9 +1264,11 @@ mod tests {
         for name in names {
             assert!(queued("call", &call(name)), "{name}");
         }
-        for name in ["open", "copyText", "devAnswer"] {
+        for name in ["open", "copyText"] {
             assert!(!queued("call", &call(name)), "{name}");
         }
+        // Release builds have no devAnswer: it goes the normal way and answers "Not available yet".
+        assert_eq!(!queued("call", &call("devAnswer")), cfg!(debug_assertions));
         for command in [
             "read_bytes",
             "open_document",
@@ -1281,6 +1285,23 @@ mod tests {
     }
 
     #[test]
+    fn the_documents_folder_is_looked_up_only_for_save_as() {
+        let headers = HeaderMap::new();
+        let never = || -> PathBuf { panic!("looked up the Documents folder for a request that does not need it") };
+        let call = |name: &str| InvokeBody::Json(json!({ "name": name, "args": [] }));
+        assert_eq!(route("call", &call("recent"), &headers, never), Route::Queue);
+        assert_eq!(route("call", &call("open"), &headers, never), Route::Direct);
+        assert_eq!(
+            route("save_bytes", &InvokeBody::Raw(vec![1]), &headers, never),
+            Route::Queue
+        );
+        assert!(matches!(
+            route("pick", &call("openDialog"), &headers, never),
+            Route::Ask(_)
+        ));
+    }
+
+    #[test]
     fn dialogs_are_shown_before_the_queue_and_only_their_answer_is_queued() {
         let documents = Path::new("/home/me/Documents");
         let headers = HeaderMap::new();
@@ -1293,7 +1314,7 @@ mod tests {
             "pickSignatureImage",
         ] {
             assert!(
-                matches!(route("pick", &call(name), &headers, documents), Route::Ask(q) if q.call == name),
+                matches!(route("pick", &call(name), &headers, || documents.to_path_buf()), Route::Ask(q) if q.call == name),
                 "{name}"
             );
         }
@@ -1306,7 +1327,9 @@ mod tests {
             )
             .unwrap(),
         );
-        let Route::Ask(question) = route("save_as_bytes", &InvokeBody::Raw(b"%PDF".to_vec()), &save, documents) else {
+        let Route::Ask(question) = route("save_as_bytes", &InvokeBody::Raw(b"%PDF".to_vec()), &save, || {
+            documents.to_path_buf()
+        }) else {
             panic!("Save As asks where first");
         };
         assert_eq!(
@@ -1317,22 +1340,32 @@ mod tests {
             }
         );
         assert_eq!(
-            route("save_as_bytes", &InvokeBody::Raw(vec![]), &save, documents),
+            route("save_as_bytes", &InvokeBody::Raw(vec![]), &save, || documents
+                .to_path_buf()),
             Route::Refuse("There is nothing to save.".into()),
             "no dialog for nothing"
         );
         assert!(matches!(
-            route("save_as_bytes", &InvokeBody::Raw(b"%PDF".to_vec()), &headers, documents),
+            route("save_as_bytes", &InvokeBody::Raw(b"%PDF".to_vec()), &headers, || {
+                documents.to_path_buf()
+            }),
             Route::Refuse(_)
         ));
-        assert_eq!(route("call", &call("recent"), &headers, documents), Route::Queue);
-        assert_eq!(route("call", &call("copyText"), &headers, documents), Route::Direct);
         assert_eq!(
-            route("save_bytes", &InvokeBody::Raw(vec![1]), &headers, documents),
+            route("call", &call("recent"), &headers, || documents.to_path_buf()),
             Route::Queue
         );
         assert_eq!(
-            route("plugin:event|listen", &call("x"), &headers, documents),
+            route("call", &call("copyText"), &headers, || documents.to_path_buf()),
+            Route::Direct
+        );
+        assert_eq!(
+            route("save_bytes", &InvokeBody::Raw(vec![1]), &headers, || documents
+                .to_path_buf()),
+            Route::Queue
+        );
+        assert_eq!(
+            route("plugin:event|listen", &call("x"), &headers, || documents.to_path_buf()),
             Route::Direct
         );
     }
@@ -1429,6 +1462,7 @@ mod tests {
     #[test]
     fn the_self_tests_dialog_answers_are_used_once_and_only_in_debug_builds() {
         let t = fixture();
+        #[cfg(debug_assertions)]
         t.state
             .set_dev_answers(&json!({ "save": "/tmp/out.pdf", "folder": "/tmp/parts", "other": "x" }));
         let expected = |v: &str| cfg!(debug_assertions).then(|| v.to_string());

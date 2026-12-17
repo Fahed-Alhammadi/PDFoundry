@@ -198,6 +198,40 @@ fn read_image(file: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(file).map_err(|_| refused())
 }
 
+/// Calls `f` exactly once: with the answer, or with `fallback` when it is dropped unanswered. The dialog plugin shows
+/// a dialog by sending a job to the main thread and drops that job (with our callback in it) when the main thread
+/// can't be reached; without this, the window's request would never be answered.
+pub struct Reply<T: Send + 'static> {
+    f: Option<Box<dyn FnOnce(T) + Send>>,
+    fallback: Option<T>,
+}
+
+impl<T: Send + 'static> Reply<T> {
+    pub fn new(f: impl FnOnce(T) + Send + 'static, fallback: T) -> Self {
+        Reply {
+            f: Some(Box::new(f)),
+            fallback: Some(fallback),
+        }
+    }
+
+    pub fn send(mut self, value: T) {
+        if let Some(f) = self.f.take() {
+            f(value);
+        }
+    }
+}
+
+impl<T: Send + 'static> Drop for Reply<T> {
+    fn drop(&mut self) {
+        if let (Some(f), Some(fallback)) = (self.f.take(), self.fallback.take()) {
+            f(fallback);
+        }
+    }
+}
+
+/// The answer when a dialog could not be shown at all.
+pub const NOT_SHOWN: &str = "The dialog could not be shown. Please try again.";
+
 fn into_paths(picked: Option<Vec<FilePath>>) -> Vec<PathBuf> {
     picked
         .unwrap_or_default()
@@ -206,14 +240,20 @@ fn into_paths(picked: Option<Vec<FilePath>>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Shows a file dialog over the window and hands the chosen paths to `done` (empty: cancelled) on a helper thread.
-/// Debug builds take the self-test's stand-in answer instead, when it gave one.
-pub fn ask<R: Runtime>(app: &AppHandle<R>, question: Question, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
+/// Shows a file dialog over the window and hands the chosen paths to `done` (empty: cancelled) on a helper thread,
+/// or `NOT_SHOWN` when the dialog could not be shown. Debug builds take the self-test's stand-in answer instead, when
+/// it gave one.
+pub fn ask<R: Runtime>(
+    app: &AppHandle<R>,
+    question: Question,
+    done: impl FnOnce(Result<Vec<PathBuf>, String>) + Send + 'static,
+) {
+    let reply = Reply::new(done, Err(NOT_SHOWN.to_string()));
     if let Some(answer) = question
         .dev_key()
-        .and_then(|key| app.state::<AppState>().take_dev_answer(key))
+        .and_then(|key| app.try_state::<AppState>()?.take_dev_answer(key))
     {
-        return done(vec![PathBuf::from(answer)]);
+        return reply.send(Ok(vec![PathBuf::from(answer)]));
     }
     let mut dialog = app.dialog().file().set_title(&question.title);
     for filter in &question.filters {
@@ -223,15 +263,15 @@ pub fn ask<R: Runtime>(app: &AppHandle<R>, question: Question, done: impl FnOnce
         dialog = dialog.set_parent(&window);
     }
     match question.kind {
-        Kind::OpenFile => dialog.pick_file(move |p| done(into_paths(p.map(|p| vec![p])))),
-        Kind::OpenFiles => dialog.pick_files(move |p| done(into_paths(p))),
+        Kind::OpenFile => dialog.pick_file(move |p| reply.send(Ok(into_paths(p.map(|p| vec![p]))))),
+        Kind::OpenFiles => dialog.pick_files(move |p| reply.send(Ok(into_paths(p)))),
         Kind::Folder => dialog
             .set_can_create_directories(true)
-            .pick_folder(move |p| done(into_paths(p.map(|p| vec![p])))),
+            .pick_folder(move |p| reply.send(Ok(into_paths(p.map(|p| vec![p]))))),
         Kind::Save { directory, file_name } => dialog
             .set_directory(directory)
             .set_file_name(file_name)
-            .save_file(move |p| done(into_paths(p.map(|p| vec![p])))),
+            .save_file(move |p| reply.send(Ok(into_paths(p.map(|p| vec![p]))))),
     }
 }
 
@@ -246,13 +286,19 @@ pub fn choice(result: &MessageDialogResult, labels: &[&str; 3]) -> usize {
     }
 }
 
-/// A question with three buttons over the window; `done` gets the chosen button (see `choice`) on a helper thread.
+/// A question with three buttons over the window; `done` gets the chosen button (see `choice`) on a helper thread,
+/// or 2 (the last, Cancel) when the question could not be shown.
+///
+/// The first button is the default (Return/Enter) on Windows (task dialog) and macOS (alert), as Electron's
+/// `defaultId: 0`; the plugin offers no way to choose it, and on Linux (GTK) no button is marked as the default.
+/// The kind is Info: the plugin has no "question" kind; Electron's question looked the same as info on Windows.
 pub fn ask_message<R: Runtime>(
     app: &AppHandle<R>,
     message: &str,
     labels: [&'static str; 3],
     done: impl FnOnce(usize) + Send + 'static,
 ) {
+    let reply = Reply::new(done, 2);
     let mut dialog =
         app.dialog()
             .message(message)
@@ -265,7 +311,7 @@ pub fn ask_message<R: Runtime>(
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         dialog = dialog.parent(&window);
     }
-    dialog.show_with_result(move |result| done(choice(&result, &labels)));
+    dialog.show_with_result(move |result| reply.send(choice(&result, &labels)));
 }
 
 #[cfg(test)]
