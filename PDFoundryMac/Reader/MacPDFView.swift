@@ -35,6 +35,8 @@ final class ReaderCanvasView: NSView {
     private var pendingTab: Task<Void, Never>?
     /// Starts editing a form field: by default a click in its middle, as the user would. Tests replace it.
     var focusField: (PDFAnnotation, PDFPage) -> Void = { _, _ in }
+    /// Whether this window may be sent a click now: it is the key window of the active app. Tests replace it.
+    var isActiveWindow: () -> Bool = { false }
 
     init(model: ReaderModel) {
         self.model = model
@@ -69,6 +71,7 @@ final class ReaderCanvasView: NSView {
         watchScrolling()
         observeModel()
         focusField = { [weak self] widget, page in self?.click(widget, on: page) }
+        isActiveWindow = { [weak self] in (self?.window?.isKeyWindow ?? false) && NSApp.isActive }
     }
 
     @available(*, unavailable)
@@ -182,8 +185,11 @@ final class ReaderCanvasView: NSView {
 
     // MARK: Tab between form fields
 
-    /// Tab (or Shift-Tab) out of a form field goes to the next (or previous) text field. If PDFKit has already
-    /// started editing another field by itself, nothing more is done.
+    /// Tab (or Shift-Tab) out of a form field goes to the next (or previous) text field, by a click on it, but only
+    /// when PDFKit has not moved on by itself. For `tabWait` after the Tab, the keyboard must stay with the PDFView
+    /// itself: if an editor appears (PDFKit started editing a field, even late) or anything else takes the keyboard
+    /// (PDFKit focused a checkbox or list, or the user clicked elsewhere), nothing is clicked. Nor when the window
+    /// isn't the key window of the active app, since the click would land in a window the user isn't using.
     private func tabbed(from editor: NSView, movement: Int?) {
         guard pendingTab == nil, movement == NSTextMovement.tab.rawValue || movement == NSTextMovement.backtab.rawValue,
               let document = pdfView.document else { return }
@@ -193,19 +199,24 @@ final class ReaderCanvasView: NSView {
               let next = FormTabbing.next(after: widget, in: document, backwards: movement == NSTextMovement.backtab.rawValue)
         else { return }
         pendingTab = Task { [weak self] in
-            // Give PDFKit a moment to move on by itself.
-            try? await Task.sleep(for: .milliseconds(50))
-            guard let self else { return }
-            self.pendingTab = nil
-            guard !self.isEditingField, self.model.mode == .reading else { return }
+            defer { self?.pendingTab = nil }
+            // Watch the keyboard for a while: PDFKit may move on by itself, sometimes late.
+            let checks = 6
+            for _ in 0..<checks {
+                try? await Task.sleep(for: Self.tabWait / checks)
+                guard let self, self.keyboardIsWithPDFView else { return }
+            }
+            guard let self, self.model.mode == .reading, self.isActiveWindow() else { return }
             self.focusField(next.widget, next.page)
         }
     }
 
-    /// A text editor inside the page view has the keyboard.
-    private var isEditingField: Bool {
-        guard let responder = window?.firstResponder as? NSText else { return false }
-        return responder.isDescendant(of: pdfView)
+    /// How long a Tab out of a field waits for PDFKit before clicking the next field.
+    static let tabWait = Duration.milliseconds(150)
+
+    /// The PDFView itself has the keyboard: no field editor, no other control.
+    private var keyboardIsWithPDFView: Bool {
+        window?.firstResponder === pdfView
     }
 
     /// Scrolls `widget` into view and clicks its middle, so PDFKit starts editing it as for a real click.

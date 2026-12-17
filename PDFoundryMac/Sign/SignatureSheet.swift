@@ -57,7 +57,12 @@ final class SignatureSheetModel {
 
     enum Screen { case list, pad, preview }
 
+    private enum OpenError: Error { case unreadable, tooLarge }
+
     static let unreadable = "This image could not be opened."
+    /// The largest picture taken, as on desktop: one image, at most 50 MB.
+    static let maxBytes = 50 * 1024 * 1024
+    static let tooLarge = "This image is larger than 50 MB."
 
     let store: SignatureStore
     let purpose: Purpose
@@ -73,6 +78,8 @@ final class SignatureSheetModel {
 
     @ObservationIgnored private var picked: SignatureImage.Bitmap?
     @ObservationIgnored private var generation = 0
+    /// Counts picks, so an older pick still decoding can't replace a newer one.
+    @ObservationIgnored private var picks = 0
 
     init(store: SignatureStore, purpose: Purpose = .use) {
         self.store = store
@@ -95,20 +102,42 @@ final class SignatureSheetModel {
     /// Where Back goes: the saved list if there is one, else the pad.
     var backScreen: Screen { store.signatures.isEmpty ? .pad : .list }
 
-    /// Reads and decodes a picture (off the main thread), then shows its preview. A picture that can't be read shows
-    /// `unreadable` and the sheet stays where it was.
-    func open(_ read: @escaping @Sendable () async -> Data?) async {
+    /// Opens a picture file: its size is checked before anything is read.
+    func open(file url: URL) async {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        await open(size: size) { try? Data(contentsOf: url) }
+    }
+
+    /// Reads and decodes a picture (off the main thread), then shows its preview. A picture of more than `maxBytes`
+    /// (`size`, when known beforehand) is refused without being read: `tooLarge`. One that can't be read, or turns
+    /// out too large, shows `unreadable` / `tooLarge`. Either way the sheet stays where it was. A newer pick wins
+    /// over one still decoding.
+    func open(size: Int? = nil, _ read: @escaping @Sendable () async -> Data?) async {
+        picks += 1
+        let pick = picks
         error = nil
-        working = true
-        let bitmap = await Task.detached(priority: .userInitiated) { () -> SignatureImage.Bitmap? in
-            guard let data = await read() else { return nil }
-            return SignatureImage.decode(data)
-        }.value
-        working = false
-        guard let bitmap else {
-            error = Self.unreadable
+        if let size, size > Self.maxBytes {
+            working = false
+            error = Self.tooLarge
             return
         }
+        working = true
+        let limit = Self.maxBytes
+        let decoded = await Task.detached(priority: .userInitiated) { () -> Result<SignatureImage.Bitmap, OpenError> in
+            guard let data = await read() else { return .failure(.unreadable) }
+            guard data.count <= limit else { return .failure(.tooLarge) }
+            return SignatureImage.decode(data).map { .success($0) } ?? .failure(.unreadable)
+        }.value
+        guard pick == picks else { return }
+        working = false
+        let bitmap: SignatureImage.Bitmap
+        switch decoded {
+        case .success(let value): bitmap = value
+        case .failure(let failure):
+            error = failure == .tooLarge ? Self.tooLarge : Self.unreadable
+            return
+        }
+        // The new picture replaces the one shown; process() makes any cleanup of the old one still running stale.
         picked = bitmap
         removeBackground = true
         result = nil
@@ -196,8 +225,10 @@ struct SignatureSheet: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
             guard let provider = providers.first else { return false }
             Task {
-                let data = await SignatureDrop.data(from: provider)
-                await model.open { data }
+                switch await SignatureDrop.item(from: provider) {
+                case .file(let url): await model.open(file: url)
+                case .data(let data): await model.open(size: data?.count) { data }
+                }
             }
             return true
         }
@@ -268,7 +299,7 @@ struct SignatureSheet: View {
         let model = model
         let done: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
-            Task { await model.open { try? Data(contentsOf: url) } }
+            Task { await model.open(file: url) }
         }
         if let window = NSApp.keyWindow {
             panel.beginSheetModal(for: window, completionHandler: done)
@@ -280,21 +311,25 @@ struct SignatureSheet: View {
 
 /// Reads a picture dropped on the sheet: a file (from Finder) or image data (from another app).
 enum SignatureDrop {
-    static func data(from provider: NSItemProvider) async -> Data? {
+    enum Item {
+        /// A file (from Finder): its size is checked before it is read.
+        case file(URL)
+        /// Image data (from another app), already in memory.
+        case data(Data?)
+    }
+
+    static func item(from provider: NSItemProvider) async -> Item {
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            return await withCheckedContinuation { continuation in
+            let url = await withCheckedContinuation { continuation in
                 _ = provider.loadDataRepresentation(for: .fileURL) { data, _ in
-                    guard let data, let url = URL(dataRepresentation: data, relativeTo: nil) else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
-                    continuation.resume(returning: try? Data(contentsOf: url))
+                    continuation.resume(returning: data.flatMap { URL(dataRepresentation: $0, relativeTo: nil) })
                 }
             }
+            return url.map { .file($0) } ?? .data(nil)
         }
-        return await withCheckedContinuation { continuation in
+        return .data(await withCheckedContinuation { continuation in
             _ = provider.loadDataRepresentation(for: .image) { data, _ in continuation.resume(returning: data) }
-        }
+        })
     }
 }
 
@@ -373,7 +408,8 @@ final class SignaturePadState {
 
     init() {
         ink.lineWidth = 4
-        ink.usesPressure = true
+        // Off, so a drawn signature is the same PNG as on iOS (an even 4 pt line). Can be turned on.
+        ink.usesPressure = false
         ink.color = SignaturePadInk.black.color
         ink.onChange = { [weak self] drawing in self?.isEmpty = drawing.strokes.isEmpty }
     }

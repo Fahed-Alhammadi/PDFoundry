@@ -159,6 +159,14 @@ struct SignTests {
 
     // MARK: Chosen image
 
+    /// Counts calls of a read closure (which runs off the main thread).
+    private nonisolated final class ReadCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls = 0
+        var value: Int { lock.withLock { calls } }
+        func count() { lock.withLock { calls += 1 } }
+    }
+
     private func sheetModel(_ kind: SignatureKind = .signature, purpose: SignatureSheetModel.Purpose = .use) -> (SignatureSheetModel, SignatureStore) {
         let store = SignatureStore(kind: kind, root: folder)
         return (SignatureSheetModel(store: store, purpose: purpose), store)
@@ -206,6 +214,60 @@ struct SignTests {
         #expect(sheet.useTitle == "Save Signature")
         _ = sheet.useImage()
         #expect(store.signatures.count == 1, "saving is the point in Settings")
+    }
+
+    @Test func padDrawsWithoutPressureLikeIOS() {
+        let pad = SignaturePadState()
+        #expect(!pad.ink.usesPressure && pad.ink.lineWidth == 4)
+    }
+
+    @Test func oversizedImageIsRefusedWithoutReadingIt() async throws {
+        let (sheet, _) = sheetModel()
+        // A good picture is showing.
+        await sheet.open { [data = signaturePhoto()] in data }
+        let shown = try #require(sheet.result)
+
+        // A dropped or chosen file over 50 MB: refused by its size, before it is read.
+        let reads = ReadCounter()
+        await sheet.open(size: 50 * 1024 * 1024 + 1) { reads.count(); return Data() }
+        #expect(reads.value == 0)
+        #expect(sheet.error == "This image is larger than 50 MB.")
+        #expect(sheet.screen == .preview && sheet.result === shown, "the sheet stays where it was")
+
+        // A real file: its size comes from the file system (a sparse file, so nothing big is written).
+        let big = folder.appending(path: "Big.png")
+        FileManager.default.createFile(atPath: big.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(60 * 1024 * 1024))
+        try handle.close()
+        sheet.error = nil
+        await sheet.open(file: big)
+        #expect(sheet.error == "This image is larger than 50 MB.")
+        #expect(sheet.result === shown)
+
+        // Data whose size wasn't known beforehand is checked once read.
+        sheet.error = nil
+        await sheet.open { Data(count: 50 * 1024 * 1024 + 1) }
+        #expect(sheet.error == "This image is larger than 50 MB.")
+        #expect(sheet.screen == .preview && sheet.result === shown)
+        try? FileManager.default.removeItem(at: big)
+    }
+
+    @Test func aNewerPickWinsOverAnOlderOneStillDecoding() async throws {
+        let (sheet, _) = sheetModel()
+        let slow = signaturePhoto(width: 600, height: 240), fast = signaturePhoto(width: 800, height: 240)
+        let older = Task {
+            await sheet.open {
+                try? await Task.sleep(for: .milliseconds(300))
+                return slow
+            }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        await sheet.open { fast }
+        let newer = try #require(sheet.result).size
+        await older.value
+        #expect(sheet.result?.size == newer, "the older pick, finished last, did not replace the newer one")
+        #expect(sheet.error == nil && !sheet.working)
     }
 
     @Test func unreadableImageShowsTheErrorAndStays() async {
@@ -358,41 +420,108 @@ struct SignTests {
         #expect(FormTabbing.next(after: name, in: pdf, backwards: true)?.widget === notes)
     }
 
-    @Test func tabOutOfAFieldMovesToTheNextOne() async throws {
+    /// A form open in a canvas, the keyboard with the PDFView, and a stand-in for PDFKit's field editor over "name".
+    private struct TabFixture {
+        let document: PDFoundryDocument
+        let canvas: ReaderCanvasView
+        let window: NSWindow
+        let editor: NSTextView
+
+        func close() {
+            editor.removeFromSuperview()
+            window.close()
+            document.close()
+        }
+
+        /// The editor over "name" closes with `movement`.
+        func end(_ movement: NSTextMovement) {
+            NotificationCenter.default.post(name: NSText.didEndEditingNotification, object: editor,
+                                            userInfo: ["NSTextMovement": movement.rawValue])
+        }
+    }
+
+    private func tabFixture(focused: @escaping (String?) -> Void) throws -> TabFixture {
         let url = folder.appending(path: "Form.pdf")
         try FormFixture.write(to: url)
         let document = try PDFoundryDocument(contentsOf: url, ofType: "com.adobe.pdf")
-        defer { document.close() }
         let model = try #require(document.model)
         let canvas = ReaderCanvasView(model: model)
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 800), styleMask: [.titled],
                               backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        defer { window.close() }
         window.contentView = canvas
         canvas.layoutSubtreeIfNeeded()
         canvas.pdfView.layoutDocumentView()
         let pdf = try #require(model.document)
         let page = try #require(pdf.page(at: 0))
         let name = try #require(FormFields.widgets(in: pdf).first { $0.fieldName == "name" })
-        var focused: [String?] = []
-        canvas.focusField = { widget, _ in focused.append(widget.fieldName) }
-
-        // A field editor over "name", as PDFKit puts one inside the page view, ends with Tab.
+        canvas.focusField = { widget, _ in focused(widget.fieldName) }
+        // The test window is never key; the real check is `isKeyWindow && NSApp.isActive`.
+        canvas.isActiveWindow = { true }
         let documentView = try #require(canvas.pdfView.documentView)
         let rect = documentView.convert(canvas.pdfView.convert(name.bounds, from: page), from: canvas.pdfView)
         let editor = NSTextView(frame: rect)
         documentView.addSubview(editor)
-        NotificationCenter.default.post(name: NSText.didEndEditingNotification, object: editor,
-                                        userInfo: ["NSTextMovement": NSTextMovement.tab.rawValue])
-        for _ in 0..<40 where focused.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        // The editor has closed: the keyboard is back with the PDFView.
+        window.makeFirstResponder(canvas.pdfView)
+        return TabFixture(document: document, canvas: canvas, window: window, editor: editor)
+    }
+
+    @Test func tabOutOfAFieldMovesToTheNextOne() async throws {
+        var focused: [String?] = []
+        let fixture = try tabFixture { focused.append($0) }
+        defer { fixture.close() }
+        fixture.end(.tab)
+        for _ in 0..<60 where focused.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         #expect(focused == ["notes"])
 
+        // Shift-Tab goes back (round to "notes" again from "name": there are two fields).
+        fixture.end(.backtab)
+        for _ in 0..<60 where focused.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(focused == ["notes", "notes"])
+
         // Return or a click elsewhere moves nowhere.
-        NotificationCenter.default.post(name: NSText.didEndEditingNotification, object: editor,
-                                        userInfo: ["NSTextMovement": NSTextMovement.return.rawValue])
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(focused == ["notes"])
-        editor.removeFromSuperview()
+        fixture.end(.return)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(focused.count == 2)
+    }
+
+    @Test func tabDoesNotClickInAWindowThatIsNotActive() async throws {
+        var focused: [String?] = []
+        let fixture = try tabFixture { focused.append($0) }
+        defer { fixture.close() }
+        fixture.canvas.isActiveWindow = { false }
+        fixture.end(.tab)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(focused.isEmpty)
+    }
+
+    @Test func tabDoesNotClickWhenSomethingElseTookTheKeyboard() async throws {
+        var focused: [String?] = []
+        let fixture = try tabFixture { focused.append($0) }
+        defer { fixture.close() }
+        // PDFKit (or the user) put the keyboard on another control: a checkbox, a list, the search field.
+        let other = NSButton(checkboxWithTitle: "Agree", target: nil, action: nil)
+        fixture.canvas.addSubview(other)
+        defer { other.removeFromSuperview() }
+        fixture.end(.tab)
+        fixture.window.makeFirstResponder(other)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(focused.isEmpty)
+    }
+
+    @Test func tabDoesNotClickWhenPDFKitMovesOnLate() async throws {
+        var focused: [String?] = []
+        let fixture = try tabFixture { focused.append($0) }
+        defer { fixture.close() }
+        fixture.end(.tab)
+        // PDFKit starts editing the next field by itself, slower than the first check.
+        try await Task.sleep(for: .milliseconds(70))
+        let late = NSTextView(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+        fixture.canvas.pdfView.documentView?.addSubview(late)
+        defer { late.removeFromSuperview() }
+        fixture.window.makeFirstResponder(late)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(focused.isEmpty, "no second jump")
     }
 }
