@@ -31,6 +31,10 @@ final class ReaderCanvasView: NSView {
     let ink: InkView
     private var clickMonitor: Any?
     private var scrollObserver: NSObjectProtocol?
+    /// A Tab out of a form field waiting to be carried out (both the text and the control notification report it).
+    private var pendingTab: Task<Void, Never>?
+    /// Starts editing a form field: by default a click in its middle, as the user would. Tests replace it.
+    var focusField: (PDFAnnotation, PDFPage) -> Void = { _, _ in }
 
     init(model: ReaderModel) {
         self.model = model
@@ -64,6 +68,7 @@ final class ReaderCanvasView: NSView {
         center.addObserver(self, selector: #selector(fieldEditingEnded(_:)), name: NSControl.textDidEndEditingNotification, object: nil)
         watchScrolling()
         observeModel()
+        focusField = { [weak self] widget, page in self?.click(widget, on: page) }
     }
 
     @available(*, unavailable)
@@ -172,6 +177,50 @@ final class ReaderCanvasView: NSView {
         // Only editors inside this page view (the search field has text too).
         guard let editor = notification.object as? NSView, editor.isDescendant(of: pdfView) else { return }
         model.syncFields()
+        tabbed(from: editor, movement: notification.userInfo?["NSTextMovement"] as? Int)
+    }
+
+    // MARK: Tab between form fields
+
+    /// Tab (or Shift-Tab) out of a form field goes to the next (or previous) text field. If PDFKit has already
+    /// started editing another field by itself, nothing more is done.
+    private func tabbed(from editor: NSView, movement: Int?) {
+        guard pendingTab == nil, movement == NSTextMovement.tab.rawValue || movement == NSTextMovement.backtab.rawValue,
+              let document = pdfView.document else { return }
+        let centre = pdfView.convert(CGPoint(x: editor.bounds.midX, y: editor.bounds.midY), from: editor)
+        guard let page = pdfView.page(for: centre, nearest: false),
+              let widget = page.annotation(at: pdfView.convert(centre, to: page)), widget.type == "Widget",
+              let next = FormTabbing.next(after: widget, in: document, backwards: movement == NSTextMovement.backtab.rawValue)
+        else { return }
+        pendingTab = Task { [weak self] in
+            // Give PDFKit a moment to move on by itself.
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let self else { return }
+            self.pendingTab = nil
+            guard !self.isEditingField, self.model.mode == .reading else { return }
+            self.focusField(next.widget, next.page)
+        }
+    }
+
+    /// A text editor inside the page view has the keyboard.
+    private var isEditingField: Bool {
+        guard let responder = window?.firstResponder as? NSText else { return false }
+        return responder.isDescendant(of: pdfView)
+    }
+
+    /// Scrolls `widget` into view and clicks its middle, so PDFKit starts editing it as for a real click.
+    private func click(_ widget: PDFAnnotation, on page: PDFPage) {
+        guard let window else { return }
+        pdfView.go(to: widget.bounds, on: page)
+        let rect = pdfView.convert(widget.bounds, from: page)
+        let location = pdfView.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                 clickCount: 1, pressure: 1) else { return }
+            NSApp.postEvent(event, atStart: false)
+        }
     }
 }
 

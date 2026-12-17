@@ -99,8 +99,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let editable = !state.isReadOnly && model?.document != nil
         let toolMode = model?.toolMode ?? .none
         toolbarController.set(ReaderToolbar.markup, enabled: editable, on: toolMode == .markup || toolMode == .redact)
-        // Fill & Sign (Task 6), the page organiser (Task 7) and Document Info (Task 11) are not built yet.
-        toolbarController.set(ReaderToolbar.fillSign, enabled: false, on: toolMode == .fillSign)
+        toolbarController.set(ReaderToolbar.fillSign, enabled: editable, on: toolMode == .fillSign)
+        // The page organiser (Task 7) and Document Info (Task 11) are not built yet.
         toolbarController.set(ReaderToolbar.pages, enabled: false)
         toolbarController.set(ReaderToolbar.info, enabled: false)
         toolbarController.set(ReaderToolbar.undo, enabled: editable && (model?.canUndo ?? false))

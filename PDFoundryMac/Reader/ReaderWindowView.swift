@@ -30,6 +30,8 @@ private struct ReaderContent: View {
                 ModeBanner(model: model)
             } else if model.toolMode == .markup {
                 MarkupRow(state: state, model: model)
+            } else if model.toolMode == .fillSign {
+                FillSignRow(state: state)
             } else if model.toolMode == .redact {
                 RedactRow(state: state, model: model)
             }
@@ -49,7 +51,17 @@ private struct ReaderContent: View {
         }
         .frame(minWidth: 420, minHeight: 320)
         .sheet(isPresented: Binding(get: { state.textPrompt != nil }, set: { if !$0 { state.textPrompt = nil } })) {
-            TextPromptSheet(text: state.textPrompt ?? "") { text in model.beginPlacing(text: text) }
+            TextPromptSheet(title: state.textPromptTitle, text: state.textPrompt ?? "") { text in model.beginPlacing(text: text) }
+        }
+        .sheet(item: $state.signatureRequest) { kind in
+            SignatureSheet(store: state.signatureLibrary.store(for: kind)) { image in model.beginPlacing(signature: image) }
+        }
+        // A click on a signature field. The field is taken now: the sheet clears `signingField` as it closes,
+        // before the pick arrives.
+        .sheet(isPresented: Binding(get: { model.signingField != nil }, set: { if !$0 { model.signingField = nil } })) {
+            if let field = model.signingField {
+                SignatureSheet(store: state.signatureLibrary.signatures) { image in model.sign(field, with: image) }
+            }
         }
         .sheet(item: $model.commentDraft) { draft in
             CommentSheet(text: draft.comment?.contents ?? "", isNew: draft.comment == nil) { text in
@@ -201,7 +213,7 @@ struct MarkupRow: View {
             tool("Underline", symbol: "underline") { mark(.underline, color: Self.markRed) }
             tool("Strikethrough", symbol: "strikethrough") { mark(.strikeOut, color: Self.markRed) }
             Divider().frame(height: 18).padding(.horizontal, 4)
-            tool("Text", symbol: "textformat") { state.textPrompt = "" }
+            tool("Text", symbol: "textformat") { state.askForText() }
             tool("Draw", symbol: "scribble.variable", on: model.mode == .drawing) { model.beginDrawing() }
             shapes
             tool("Comment", symbol: "text.bubble", on: model.mode == .commenting) { model.beginComment() }
@@ -265,6 +277,89 @@ struct MarkupRow: View {
     }
 }
 
+/// What a Fill & Sign tool does.
+enum FillSignAction: Equatable {
+    case signature, initials, text, date
+    case mark(Mark)
+}
+
+extension ReaderWindowState {
+    /// Asks for text to place, starting with `text`.
+    func askForText(_ text: String = "", title: String = "Add Text") {
+        textPromptTitle = title
+        textPrompt = text
+    }
+
+    /// Runs a Fill & Sign tool.
+    func fillSign(_ action: FillSignAction) {
+        guard let model, !isReadOnly else { return }
+        switch action {
+        case .signature: signatureRequest = .signature
+        case .initials: signatureRequest = .initials
+        case .text: askForText()
+        // Today's date, which can be changed before it is placed.
+        case .date: askForText(ReaderModel.todayText(), title: "Add Date")
+        case .mark(let mark): model.beginPlacing(mark: mark)
+        }
+    }
+}
+
+/// The Fill & Sign tools, under the toolbar while Fill & Sign is on: Signature, Initials, Text, Date, Check and
+/// Cross. Form fields need no tool: click one and type (Tab goes to the next), or click a signature field to sign it.
+struct FillSignRow: View {
+    let state: ReaderWindowState
+
+    struct Item {
+        let title: String
+        let symbol: String
+        let action: FillSignAction
+    }
+
+    static let items = [
+        Item(title: "Signature", symbol: "signature", action: .signature),
+        Item(title: "Initials", symbol: "characters.uppercase", action: .initials),
+        Item(title: "Text", symbol: "textformat", action: .text),
+        Item(title: "Date", symbol: "calendar", action: .date),
+    ] + Mark.allCases.map { Item(title: $0.title, symbol: $0.symbol, action: .mark($0)) }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Self.items, id: \.title) { item in
+                Button {
+                    state.fillSign(item.action)
+                } label: {
+                    Label(item.title, systemImage: item.symbol)
+                        .padding(.horizontal, 6)
+                        .frame(height: 24)
+                        .contentShape(.rect)
+                }
+                .help(help(for: item))
+                if item.action == .date {
+                    Divider().frame(height: 18).padding(.horizontal, 4)
+                }
+            }
+            Spacer()
+        }
+        .buttonStyle(.borderless)
+        .labelStyle(.titleAndIcon)
+        .controlSize(.large)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func help(for item: Item) -> String {
+        switch item.action {
+        case .signature: "Place a saved signature, draw a new one, or use a picture of it"
+        case .initials: "Place your initials"
+        case .text: "Type text and place it on the page"
+        case .date: "Place today's date"
+        case .mark(let mark): "Place a \(mark.title.lowercased()) mark"
+        }
+    }
+}
+
 /// The Redact tools: mark the selected text, apply the boxes, or finish.
 private struct RedactRow: View {
     let state: ReaderWindowState
@@ -293,15 +388,16 @@ private struct RedactRow: View {
     }
 }
 
-/// Markup › Text: the text to place.
+/// Markup › Text, Fill & Sign › Text and Date: the text to place.
 private struct TextPromptSheet: View {
+    let title: String
     @State var text: String
     let onAdd: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add Text")
+            Text(title)
                 .font(.headline)
             Text("Type the text, then drag it into place.")
                 .foregroundStyle(.secondary)

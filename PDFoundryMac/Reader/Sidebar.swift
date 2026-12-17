@@ -23,8 +23,14 @@ final class ReaderWindowState {
     /// Goes up whenever the document's contents change, so thumbnails are drawn again.
     var contentTick = 0
 
-    /// Text to add (Markup › Text): the prompt is showing while set.
+    /// Text to add (Markup › Text, Fill & Sign › Text and Date): the prompt is showing while set, with this title.
     var textPrompt: String?
+    var textPromptTitle = "Add Text"
+    /// Fill & Sign › Signature or Initials: the signature sheet is showing while set.
+    var signatureRequest: SignatureKind?
+    /// Where saved signatures and initials live: the app's own unless a test gives its own.
+    @ObservationIgnored var signatureLibraryOverride: SignatureLibrary?
+    var signatureLibrary: SignatureLibrary { signatureLibraryOverride ?? .shared }
     var askToApplyRedactions = false
 
     /// Asks the window to show its sidebar (a search fills it).
