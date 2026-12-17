@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PDFoundry",
+  "version": "2.0.0",
+  "identifier": "io.pdfoundry.desktop",
+  "build": {
+    "frontendDist": "../out/ui",
+    "beforeDevCommand": "npm run build",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' ipc: http://ipc.localhost",
+      "capabilities": ["default"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "appimage", "deb"],
+    "publisher": "Fahed Alhammadi",
+    "copyright": "Copyright (c) 2026 Fahed Alhammadi",
+    "category": "Productivity",
+    "shortDescription": "Read, merge, edit and sign PDFs",
+    "longDescription": "Read, merge, edit, fill in and sign PDFs on your computer. Files open where they are and nothing leaves your computer.",
+    "homepage": "https://fahed-alhammadi.github.io/PDFoundry/",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}
