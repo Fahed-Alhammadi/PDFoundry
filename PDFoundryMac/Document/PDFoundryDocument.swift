@@ -281,6 +281,17 @@ final class PDFoundryDocument: NSDocument {
         unsafeBitCast(method, to: Callback.self)(target, selector, document, ObjCBool(shouldClose), contextInfo)
     }
 
+    /// Redaction boxes wait in the document (not applied, not an edit yet).
+    var hasWaitingRedactions: Bool {
+        (model?.pendingRedactionCount ?? 0) > 0
+    }
+
+    /// Quit: asks Apply / Discard / Cancel in the window when redaction boxes wait, and says whether to go on.
+    /// Goes on at once with no boxes (or no window to ask in).
+    func askAboutWaitingRedactions(_ completion: @escaping (Bool) -> Void) {
+        ask(before: .leaveDocument, cancelled: { completion(false) }, then: { completion(true) })
+    }
+
     /// What Revert To does once the redaction question is answered; NSDocument's own revert unless a test sets it.
     var revertAfterQuestion: ((_ browse: Bool, _ sender: Any?) -> Void)?
 
@@ -302,6 +313,14 @@ final class PDFoundryDocument: NSDocument {
         } else {
             super.revertToSaved(sender)
         }
+    }
+
+    // MARK: Menu items
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        // Print… is built in Task 11; until then NSDocument's default would only show an error.
+        if item.action == #selector(printDocument(_:)) { return false }
+        return super.validateUserInterfaceItem(item)
     }
 
     // MARK: Windows

@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import PDFKit
 import SwiftUI
 
 /// One document window: a sidebar (pages, contents, search results) beside the page, under a toolbar.
@@ -213,20 +214,73 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         state.askToRemovePassword = true
     }
 
+    /// The toolbar's and the Edit menu's Undo and Redo (the menu's go through `DocumentWindow`).
     @objc func undoEdit(_ sender: Any?) {
-        guard !state.isReadOnly else { return }
+        guard canUndoEdit else { return }
         state.undo()
     }
 
     @objc func redoEdit(_ sender: Any?) {
-        guard !state.isReadOnly else { return }
+        guard canRedoEdit else { return }
         state.redo()
     }
 
-    /// Puts the cursor in the toolbar's search field.
+    var canUndoEdit: Bool { !state.isReadOnly && (state.model?.canUndo ?? false) }
+    var canRedoEdit: Bool { !state.isReadOnly && (state.model?.canRedo ?? false) }
+
+    /// Edit › Find › Find… (⌘F): puts the cursor in the toolbar's search field.
     @objc func focusSearch(_ sender: Any?) {
         guard let field = toolbarController.searchField else { return }
         window?.makeFirstResponder(field)
+    }
+
+    /// Edit › Find › Find Next (⌘G) and Find Previous (⇧⌘G), wrapping around.
+    @objc func findNextMatch(_ sender: Any?) {
+        state.findNext(forward: true)
+    }
+
+    @objc func findPreviousMatch(_ sender: Any?) {
+        state.findNext(forward: false)
+    }
+
+    /// Edit › Delete: removes the selected mark (as the Delete key does). Text being typed in answers it first.
+    @objc func delete(_ sender: Any?) {
+        guard let model = state.model, model.canEdit, model.selectedAnnotation != nil else { return }
+        model.deleteSelectedAnnotation()
+    }
+
+    // MARK: View menu
+
+    private var pdfView: PDFView? { state.model?.pdfView }
+
+    @objc func zoomInDocument(_ sender: Any?) {
+        pdfView?.zoomIn(sender)
+    }
+
+    @objc func zoomOutDocument(_ sender: Any?) {
+        pdfView?.zoomOut(sender)
+    }
+
+    /// The page at 100%.
+    @objc func actualSize(_ sender: Any?) {
+        guard let pdfView else { return }
+        pdfView.autoScales = false
+        pdfView.scaleFactor = 1
+    }
+
+    /// The page as wide as the window (the window's starting zoom), and kept so as the window is resized.
+    @objc func fitWidth(_ sender: Any?) {
+        pdfView?.autoScales = true
+    }
+
+    @objc func showPagesInSidebar(_ sender: Any?) {
+        state.sidebarTab = .pages
+        setSidebar(visible: true)
+    }
+
+    @objc func showContentsInSidebar(_ sender: Any?) {
+        state.sidebarTab = .contents
+        setSidebar(visible: true)
     }
 
     // MARK: NSWindowDelegate
@@ -236,45 +290,118 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// The document window. Until the menu bar is built (it will carry these), it answers ⌥⌘S (sidebar), ⌘F (find) and
-/// ⇧⌘P (page organizer),
-/// and sends Undo and Redo to the reader (the document has no undo manager of its own).
+// MARK: Menu items
+
+extension DocumentWindowController: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let model = state.model
+        let hasDocument = model?.document != nil
+        let editable = hasDocument && !state.isReadOnly
+        switch menuItem.action {
+        case #selector(toggleReaderSidebar(_:)):
+            menuItem.title = sidebarItem.isCollapsed ? "Show Sidebar" : "Hide Sidebar"
+            return true
+        case #selector(showPagesInSidebar(_:)):
+            menuItem.state = !sidebarItem.isCollapsed && state.sidebarTab == .pages ? .on : .off
+            return hasDocument
+        case #selector(showContentsInSidebar(_:)):
+            menuItem.state = !sidebarItem.isCollapsed && state.sidebarTab == .contents ? .on : .off
+            return hasDocument
+        case #selector(focusSearch(_:)):
+            return hasDocument && toolbarController.searchField != nil
+        case #selector(findNextMatch(_:)), #selector(findPreviousMatch(_:)):
+            return !state.searchResults.isEmpty
+        case #selector(zoomInDocument(_:)):
+            return pdfView?.canZoomIn ?? false
+        case #selector(zoomOutDocument(_:)):
+            return pdfView?.canZoomOut ?? false
+        case #selector(actualSize(_:)):
+            return pdfView != nil
+        case #selector(fitWidth(_:)):
+            menuItem.state = pdfView?.autoScales == true ? .on : .off
+            return pdfView != nil
+        case #selector(organizePages(_:)), #selector(toggleMarkup(_:)), #selector(toggleFillSign(_:)):
+            return editable
+        case #selector(protectDocument(_:)):
+            return canProtect
+        case #selector(removeDocumentPassword(_:)):
+            return canRemovePassword
+        case #selector(delete(_:)):
+            return editable && model?.selectedAnnotation != nil
+        case #selector(undoEdit(_:)):
+            return canUndoEdit
+        case #selector(redoEdit(_:)):
+            return canRedoEdit
+        // Document Info is built in Task 11.
+        case #selector(showDocumentInfo(_:)):
+            return false
+        default:
+            return true
+        }
+    }
+}
+
+// MARK: Continuity Camera (File › Import from iPhone)
+
+extension DocumentWindowController: NSServicesMenuRequestor {
+    /// Takes images and PDFs back from Continuity Camera; they open as a new untitled document.
+    override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?,
+                                 returnType: NSPasteboard.PasteboardType?) -> Any? {
+        if ContinuityImport.accepts(sendType: sendType, returnType: returnType) { return self }
+        return super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    func readSelection(from pasteboard: NSPasteboard) -> Bool {
+        ContinuityImport.read(from: pasteboard)
+    }
+}
+
+/// The document window. Edit › Undo and Redo (⌘Z, ⇧⌘Z) reach it as `undo:` and `redo:`: while text is being typed
+/// in this window (the toolbar's search field, a form field on the page) they undo the typing, as everywhere on the
+/// Mac; otherwise they go to the reader's model (the document has no undo manager of its own). Text in a sheet is
+/// in the sheet's own window and never reaches here.
 final class DocumentWindow: NSWindow {
     private var readerController: DocumentWindowController? { windowController as? DocumentWindowController }
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
-        let key = event.charactersIgnoringModifiers?.lowercased()
-        if flags == [.command, .option], key == "s" {
-            readerController?.toggleReaderSidebar(nil)
-            return true
-        }
-        if flags == [.command, .shift], key == "p" {
-            readerController?.organizePages(nil)
-            return true
-        }
-        if flags == [.command], key == "f" {
-            readerController?.focusSearch(nil)
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
+    /// The undo manager of the text being edited, when the keyboard is in a text editor (a field editor or any
+    /// other text view).
+    private var textUndoManager: UndoManager?? {
+        guard let text = firstResponder as? NSText else { return nil }
+        return .some(text.undoManager)
     }
 
     @objc func undo(_ sender: Any?) {
+        if let text = textUndoManager {
+            if text?.canUndo == true { text?.undo() }
+            return
+        }
         readerController?.undoEdit(sender)
     }
 
     @objc func redo(_ sender: Any?) {
+        if let text = textUndoManager {
+            if text?.canRedo == true { text?.redo() }
+            return
+        }
         readerController?.redoEdit(sender)
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(undo(_:)) {
-            return readerController?.toolbarItem(ReaderToolbar.undo)?.isEnabled ?? false
+        let undoing = item.action == #selector(undo(_:))
+        guard undoing || item.action == #selector(redo(_:)) else {
+            return super.validateUserInterfaceItem(item)
         }
-        if item.action == #selector(redo(_:)) {
-            return readerController?.toolbarItem(ReaderToolbar.redo)?.isEnabled ?? false
+        let menuItem = item as? NSMenuItem
+        if let text = textUndoManager {
+            guard let manager = text else {
+                menuItem?.title = undoing ? "Undo" : "Redo"
+                return false
+            }
+            menuItem?.title = undoing ? manager.undoMenuItemTitle : manager.redoMenuItemTitle
+            return undoing ? manager.canUndo : manager.canRedo
         }
-        return super.validateUserInterfaceItem(item)
+        menuItem?.title = undoing ? "Undo" : "Redo"
+        guard let readerController else { return false }
+        return undoing ? readerController.canUndoEdit : readerController.canRedoEdit
     }
 }
