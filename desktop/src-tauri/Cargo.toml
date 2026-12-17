@@ -51,3 +51,20 @@ tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 # The package download itself (updater.rs), so it goes to a file with a size limit; the updater plugin's own client.
 reqwest = { version = "0.13.5", default-features = false }
+
+# Debug builds only use these (dev.rs: the screenshots take a picture of the web view). They are the web view crates
+# Tauri itself is built on, at the same versions, so nothing new is downloaded or shipped.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSString"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKSnapshotConfiguration", "WKWebView"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3.1.0"
+cairo-rs = { version = "0.22.11", features = ["png"] }

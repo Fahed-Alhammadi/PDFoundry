@@ -61,9 +61,29 @@ test('save sends the bytes as a raw body, the path and flag in headers', async (
 test('bytes are never sent as JSON: a call carrying bytes without a binary route is refused', async () => {
   const { tauri, invoked } = fake();
   const bridge = createBridge(tauri, '');
-  await assert.rejects(bridge.call('devCreate', 'x', new Uint8Array(4)), { message: 'Not available yet: devCreate' });
-  await assert.rejects(bridge.call('devWrite', 'x', new Uint8Array(4)), { message: 'Not available yet: devWrite' });
+  await assert.rejects(bridge.call('makeThumbnail', 'x', new Uint8Array(4)), { message: 'Not available yet: makeThumbnail' });
+  await assert.rejects(bridge.call('setDocument', { bytes: new Uint8Array(4) }), { message: 'Not available yet: setDocument' });
   assert.equal(invoked.length, 0);
+});
+
+test("the self-test's file calls send their bytes raw to dev_bytes and read raw from dev_read", async () => {
+  const { tauri, invoked } = fake((command) => (command === 'dev_read' ? new Uint8Array([7]).buffer : '/data/Test files/x.pdf'));
+  const bridge = createBridge(tauri, '');
+  const bytes = new Uint8Array([1, 2]);
+  assert.equal(await bridge.call('devCreate', 'Interface test', bytes), '/data/Test files/x.pdf');
+  await bridge.call('devWrite', 'Photo', bytes, 'png');
+  await bridge.call('devWriteOver', '/a.pdf', bytes);
+  await bridge.call('devRecovery', '/a.pdf', bytes);
+  assert.deepEqual([...new Uint8Array(await bridge.call('devRead', '/a.pdf'))], [7]);
+  assert.deepEqual(invoked.map((i) => i.command), ['dev_bytes', 'dev_bytes', 'dev_bytes', 'dev_bytes', 'dev_read']);
+  assert.ok(invoked.slice(0, 4).every((i) => i.payload === bytes));
+  assert.deepEqual(invoked.slice(0, 4).map(sentArgs), [
+    { op: 'create', name: 'Interface test' },
+    { op: 'write', name: 'Photo', extension: 'png' },
+    { op: 'writeOver', path: '/a.pdf' },
+    { op: 'recovery', path: '/a.pdf' },
+  ]);
+  assert.deepEqual(invoked[4].payload, { path: '/a.pdf' });
 });
 
 test('save refuses anything but bytes instead of sending an empty body', async () => {

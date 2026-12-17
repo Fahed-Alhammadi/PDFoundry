@@ -5,6 +5,8 @@
 // The window never uses the network: it is served from the app, its content security policy (tauri.conf.json) allows
 // nothing else, and its capability (capabilities/default.json) grants only the app's own commands and events.
 mod commands;
+#[cfg(debug_assertions)]
+mod dev;
 mod dialogs;
 mod menu;
 mod store;
@@ -17,7 +19,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tauri::ipc::Invoke;
-use tauri::{AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent, Wry};
+use tauri::{
+    AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry,
+};
 use tauri_plugin_opener::OpenerExt;
 
 use updater::Updates;
@@ -183,6 +187,7 @@ fn menu_event(app: &AppHandle, id: &str) {
 pub fn run() {
     // The app's commands: the ones that touch files or the store run on one queue, in the order the window sent them;
     // the ones that show a dialog run it first and queue only its answer (commands::route).
+    #[cfg(not(debug_assertions))]
     let handler: Arc<dyn Fn(Invoke<Wry>) -> bool + Send + Sync> = Arc::new(tauri::generate_handler![
         commands::call,
         commands::read_bytes,
@@ -193,6 +198,21 @@ pub fn run() {
         commands::save_parts_bytes,
         commands::recover_bytes,
         commands::signatures_bytes
+    ]);
+    // Development builds also answer the self-test's file calls (dev.rs).
+    #[cfg(debug_assertions)]
+    let handler: Arc<dyn Fn(Invoke<Wry>) -> bool + Send + Sync> = Arc::new(tauri::generate_handler![
+        commands::call,
+        commands::read_bytes,
+        commands::open_document,
+        commands::save_bytes,
+        commands::write_recovery_bytes,
+        commands::add_signature_bytes,
+        commands::save_parts_bytes,
+        commands::recover_bytes,
+        commands::signatures_bytes,
+        dev::dev_bytes,
+        dev::dev_read
     ]);
     let queue: Queue = Arc::new(Fifo::start("pdfoundry-store"));
     let invoke_queue = queue.clone();
@@ -257,6 +277,8 @@ pub fn run() {
             if let Err(e) = window::welcome(&mut store, || assets.get("welcome.pdf".into()).map(|a| a.bytes)) {
                 eprintln!("pdfoundry: the welcome guide could not be written: {e}");
             }
+            #[cfg(debug_assertions)]
+            dev::setup(app, folder.clone())?;
             app.manage(AppState::new(store));
             let cache = store::data_folder(
                 app.path().app_cache_dir()?,
@@ -268,17 +290,7 @@ pub fn run() {
             let argv: Vec<String> = std::env::args().collect();
             let cwd = std::env::current_dir().unwrap_or_default();
             arrive(app.handle(), window::pdfs_from_argv(&argv, &cwd));
-            let appearance = app.state::<AppState>().settings().appearance;
-            // Hidden until its background matches the theme, so it never flashes white in dark mode.
-            let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-                .title("PDFoundry")
-                .inner_size(1100.0, 760.0)
-                .min_inner_size(760.0, 520.0)
-                .theme(theme(appearance))
-                .visible(false)
-                .build()?;
-            window.set_background_color(Some(background(is_dark(&window))))?;
-            window.show()?;
+            open_window(app.handle())?;
             // The daily check (release builds; a development run checks only when asked).
             if !cfg!(debug_assertions) {
                 updater::start(app.handle());
@@ -293,8 +305,39 @@ pub fn run() {
             }
             WindowEvent::CloseRequested { api, .. } => close_requested(window, api),
             WindowEvent::DragDrop(drop) => drag_drop(window.app_handle(), drop),
+            #[cfg(debug_assertions)]
+            WindowEvent::Destroyed => dev::window_destroyed(window.app_handle(), open_window),
             _ => {}
         })
-        .run(context())
-        .expect("PDFoundry could not start");
+        .build(context())
+        .expect("PDFoundry could not start")
+        .run(|app, event| {
+            // The self-test's reopen check closes the only window and opens a new one: the app waits for it.
+            #[cfg(debug_assertions)]
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &event {
+                if dev::keep_running(app) {
+                    api.prevent_exit();
+                }
+            }
+            #[cfg(not(debug_assertions))]
+            let _ = (app, event);
+        });
+}
+
+/// The app's one window. Hidden until its background matches the theme, so it never flashes white in dark mode.
+fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let appearance = app.state::<AppState>().settings().appearance;
+    let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
+        .title("PDFoundry")
+        .inner_size(1100.0, 760.0)
+        .min_inner_size(760.0, 520.0)
+        .theme(theme(appearance))
+        .visible(false);
+    // Test runs: a fixed size, and the web view's own data in the run's data folder.
+    #[cfg(debug_assertions)]
+    let builder = dev::window(builder);
+    let window = builder.build()?;
+    window.set_background_color(Some(background(is_dark(&window))))?;
+    window.show()?;
+    Ok(window)
 }

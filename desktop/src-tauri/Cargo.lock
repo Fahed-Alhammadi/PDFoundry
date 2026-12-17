@@ -2537,7 +2537,13 @@ name = "pdfoundry"
 version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
+ "block2",
+ "cairo-rs",
  "minisign-verify",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "percent-encoding",
  "reqwest",
  "same-file",
@@ -2553,6 +2559,9 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "uuid",
+ "webkit2gtk",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

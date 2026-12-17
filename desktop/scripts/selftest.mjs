@@ -1,41 +1,137 @@
-// Runs the app's own checks in a real window and fails if any of them does:
-//   npm run selftest       pixel checks of the PDF engine and a drive through the interface
-//   npm run screenshots    fills a throwaway library with sample documents and saves each screen to ../screenshots/desktop
-//                          (or to the folder in PDFOUNDRY_SHOTS_DIR)
-// Both use a temporary data folder, so the installed app's documents are never touched. Needs `npm run build` first.
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
+// Runs the app's own checks in a real window (the Tauri app, a debug build) and fails if any of them does:
+//   npm run selftest       the window can be closed and opened again, then the pixel checks of the PDF engine and a
+//                          drive through the interface (src/ui/demo.ts)
+//   npm run screenshots    fills a throwaway library with sample documents and saves each screen as a PNG into
+//                          PDFOUNDRY_SHOTS_DIR (default: a new folder in the system's temp folder, printed at the end)
+//
+// The app is built once as a debug build with the development identifier (io.pdfoundry.desktop.dev) into
+// src-tauri/target/selftest, and started with a throwaway data folder (PDFOUNDRY_DATA), which also holds the web
+// view's own data. So the installed PDFoundry and its documents are never touched, and nothing is left behind.
+//
+// Options: --reopen (only the close-and-reopen check), --screenshots, --no-build (use the binary already built).
+// PDFOUNDRY_APP=<binary> starts that binary instead of building one. On Linux without a display the app runs under
+// xvfb-run. Needs `npm run build` first (the window's files are built into the binary).
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tauriDir = path.join(desktop, 'src-tauri');
+const targetDir = path.join(tauriDir, 'target', 'selftest');
+const windows = process.platform === 'win32';
 
 const shots = process.argv.includes('--screenshots');
-// --reopen: only checks that the window can be closed and opened again (what the Dock icon does on macOS).
 const reopen = process.argv.includes('--reopen');
-const electron = createRequire(import.meta.url)('electron');
+const build = !process.argv.includes('--no-build') && !process.env.PDFOUNDRY_APP;
+/** The fewest checks a full self-test run has (src/ui/demo.ts). Fewer means part of it never ran. */
+const MINIMUM = 128;
+/** macOS CI runners are slow: the Electron run took about 4 minutes there. */
+const LIMIT_MS = 600_000;
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+if (!existsSync(path.join(desktop, 'out', 'ui', 'index.html'))) fail('Run `npm run build` first: out/ui is missing.');
+
+if (build) {
+  console.log('Building the debug app (src-tauri/target/selftest)…');
+  const built = spawnSync('cargo', ['build', '--features', 'tauri/custom-protocol'], {
+    cwd: tauriDir,
+    stdio: 'inherit',
+    shell: windows,
+    env: { ...process.env, CARGO_TARGET_DIR: targetDir, TAURI_CONFIG: JSON.stringify({ identifier: 'io.pdfoundry.desktop.dev' }) },
+  });
+  if (built.status !== 0) fail('The app could not be built.');
+}
+const binary = process.env.PDFOUNDRY_APP ? path.resolve(process.env.PDFOUNDRY_APP) : path.join(targetDir, 'debug', windows ? 'pdfoundry.exe' : 'pdfoundry');
+if (!existsSync(binary)) fail(`There is no app at ${binary}.`);
+
 const work = mkdtempSync(path.join(tmpdir(), 'pdfoundry-selftest-'));
 const result = path.join(work, 'result.json');
-const env = { ...process.env, PDFOUNDRY_DATA: path.join(work, 'data'), ...(reopen ? { PDFOUNDRY_REOPEN: result } : { PDFOUNDRY_SELFTEST: result }) };
-if (shots) env.PDFOUNDRY_SHOTS = path.resolve(process.env.PDFOUNDRY_SHOTS_DIR || '../screenshots/desktop');
-// Linux CI runners cannot start Chromium's sandbox.
-const args = ['.', ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : [])];
+const shotsDir = shots ? path.resolve(process.env.PDFOUNDRY_SHOTS_DIR || mkdtempSync(path.join(tmpdir(), 'pdfoundry-screenshots-'))) : null;
 
-const child = spawn(electron, args, { env, stdio: 'inherit' });
-// macOS CI runners are slow: the full run took about 4 of the old 5 minutes there before the image-signature checks.
+const env = { ...process.env };
+for (const name of ['PDFOUNDRY_SELFTEST', 'PDFOUNDRY_SHOTS', 'PDFOUNDRY_REOPEN']) delete env[name];
+env.PDFOUNDRY_DATA = path.join(work, 'data');
+if (reopen) env.PDFOUNDRY_REOPEN = result;
+else env.PDFOUNDRY_SELFTEST = result;
+if (shotsDir) env.PDFOUNDRY_SHOTS = shotsDir;
+
+// Linux CI runners have no display: a virtual one, larger than the window.
+const headless = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+const [command, args] = headless ? ['xvfb-run', ['-a', '-s', '-screen 0 1600x1000x24', binary]] : [binary, []];
+
+const started = Date.now();
+// Its own process group (not on Windows), so a timeout stops the app and anything it started, and nothing else.
+const child = spawn(command, args, { env, cwd: work, stdio: 'inherit', detached: !windows });
+
+function stop() {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (windows) {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+    return;
+  }
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch {
+    child.kill('SIGTERM');
+  }
+  setTimeout(() => {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {}
+  }, 5000).unref();
+}
+
+let timedOut = false;
 const timer = setTimeout(() => {
-  console.error('The self-test did not finish within 10 minutes.');
-  child.kill();
-}, 600_000);
-child.on('exit', () => {
+  timedOut = true;
+  console.error(`The self-test did not finish within ${LIMIT_MS / 60_000} minutes.`);
+  stop();
+}, LIMIT_MS);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+  stop();
+  process.exit(130);
+});
+
+child.on('exit', (code, signal) => {
   clearTimeout(timer);
   let failed = true;
-  if (existsSync(result)) {
-    const { checks, error } = JSON.parse(readFileSync(result, 'utf8'));
-    for (const c of checks) console.log(`${c.pass ? 'ok  ' : 'FAIL'} ${c.name}${c.pass || !c.detail ? '' : `\n     ${c.detail}`}`);
-    if (error) console.error(error);
-    failed = !!error || checks.some((c) => !c.pass) || (!shots && !reopen && checks.length < 128);
-    console.log(failed ? 'Self-test failed.' : `${checks.length} checks passed.`);
-  } else console.error('The app closed without a result.');
+  if (!timedOut && existsSync(result)) {
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync(result, 'utf8'));
+    } catch (e) {
+      console.error(`The result could not be read: ${e}`);
+    }
+    if (parsed) {
+      const checks = Array.isArray(parsed.checks) ? parsed.checks : [];
+      for (const c of checks) console.log(`${c.pass ? 'ok  ' : 'FAIL'} ${c.name}${c.pass || !c.detail ? '' : `\n     ${c.detail}`}`);
+      const failures = checks.filter((c) => !c.pass);
+      const minimum = reopen ? 1 : shots ? 0 : MINIMUM;
+      if (parsed.error) console.error(`The self-test stopped with an error:\n${parsed.error}`);
+      if (checks.length < minimum) console.error(`Only ${checks.length} checks ran; at least ${minimum} were expected.`);
+      if (failures.length) {
+        console.error(`\n${failures.length} of ${checks.length} checks failed:`);
+        for (const c of failures) console.error(`  FAIL ${c.name}${c.detail ? `: ${c.detail}` : ''}`);
+      }
+      failed = !!parsed.error || failures.length > 0 || checks.length < minimum;
+      const seconds = Math.round((Date.now() - started) / 1000);
+      console.log(failed ? 'Self-test failed.' : `${checks.length} checks passed in ${seconds} s.`);
+    }
+  } else if (!timedOut) {
+    console.error(`The app closed without a result (exit ${signal ?? code}).`);
+    console.error('If a development copy of PDFoundry (io.pdfoundry.desktop.dev) is running, quit it first: it takes over a second start.');
+  }
+  if (shotsDir) {
+    const pictures = existsSync(shotsDir) ? readdirSync(shotsDir).filter((f) => f.endsWith('.png')) : [];
+    console.log(`${pictures.length} screenshots in ${shotsDir}`);
+    if (!pictures.length) failed = true;
+  }
   rmSync(work, { recursive: true, force: true });
   process.exit(failed ? 1 : 0);
 });

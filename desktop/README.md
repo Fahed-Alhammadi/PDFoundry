@@ -14,11 +14,11 @@ npm start                # build and open the app
 npm run typecheck
 npm test                 # unit tests: the PDF engine, OCR (offline), the store and the update signature check
 npm run selftest         # the app's own checks in a real window
-npm run screenshots      # sample documents, then each screen saved to ../screenshots/desktop
+npm run screenshots      # sample documents, then each screen saved to PDFOUNDRY_SHOTS_DIR (default: a temp folder)
 npm run dist:mac         # installers into dist/ (also dist:win and dist:linux)
 ```
 
-The self-test and the screenshots use a temporary data folder, so they never touch the documents of an installed copy.
+The self-test and the screenshots build a debug app with its own identifier and use a temporary data folder, so they never touch an installed copy or its documents.
 
 ## How it works
 

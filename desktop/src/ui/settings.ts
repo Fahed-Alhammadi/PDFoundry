@@ -24,9 +24,15 @@ export class SettingsView {
     void this.render();
   }
 
+  /** Counts renders: one that waited for the app side draws nothing if a newer one started meanwhile. */
+  private renders = 0;
+
   async render(): Promise<void> {
-    if (this.showingAbout) return this.renderAbout();
+    const turn = ++this.renders;
+    if (this.showingAbout) return this.renderAbout(turn);
     const [recent, signatures, initials] = await Promise.all([api.recent(), api.signatures(), api.signatures('initials')]);
+    // Opening About (or another render) while the lists were on their way: that view stays.
+    if (turn !== this.renders) return;
     const appearance = h('div.segmented', { role: 'radiogroup', 'aria-label': 'Appearance' },
       ...(['system', 'light', 'dark'] as const).map((value) =>
         h('button', {
@@ -95,8 +101,8 @@ export class SettingsView {
   private aboutText: { title: string; file: string } | null = null;
 
   /** About PDFoundry, in the shared layout: brand panel, Support, Project, Legal, then the copyright line. */
-  private renderAbout(): void {
-    if (this.aboutText) return void this.renderText(this.aboutText);
+  private renderAbout(turn: number): void {
+    if (this.aboutText) return void this.renderText(this.aboutText, turn);
     const link = (name: string, label: string, target: LinkName) =>
       h('button.row.link', { type: 'button', onclick: () => void api.open(target) },
         h('span.link-icon', icon(name, 20)), h('span.row-text', h('span.row-title', label)), icon('external', 16));
@@ -134,8 +140,9 @@ export class SettingsView {
   }
 
   /** A text shipped with the app (release notes, licenses), readable offline. */
-  private async renderText(text: { title: string; file: string }): Promise<void> {
+  private async renderText(text: { title: string; file: string }, turn: number): Promise<void> {
     const body = await fetch(`about/${text.file}`).then((r) => (r.ok ? r.text() : ''), () => '');
+    if (turn !== this.renders) return;
     this.el.replaceChildren(
       h('header.view-header', h('div.crumb',
         h('button.button.quiet', { type: 'button', onclick: () => { this.aboutText = null; void this.render(); } }, icon('back', 16), 'About'),

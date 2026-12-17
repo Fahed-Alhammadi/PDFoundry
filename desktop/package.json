@@ -14,7 +14,9 @@
     "test": "node --test test/*.test.ts",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "selftest": "npm run build && node scripts/selftest.mjs --reopen && node scripts/selftest.mjs --no-build",
+    "screenshots": "npm run build && node scripts/selftest.mjs --screenshots"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

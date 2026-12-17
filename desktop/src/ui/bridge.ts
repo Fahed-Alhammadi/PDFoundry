@@ -74,6 +74,12 @@ const BINARY: Record<string, (args: unknown[]) => Route> = {
   saveParts: partsRoute,
   signatures: ([kind]) => ({ command: 'signatures_bytes', payload: { kind: kind ?? null }, packed: true }),
   recover: ([id]) => ({ command: 'recover_bytes', payload: { id }, packed: true }),
+  // Development builds only (src-tauri/src/dev.rs): the self-test's own files.
+  devCreate: ([name, bytes]) => ({ command: 'dev_bytes', payload: body(bytes), options: argsHeader({ op: 'create', name }) }),
+  devWrite: ([name, bytes, extension]) => ({ command: 'dev_bytes', payload: body(bytes), options: argsHeader({ op: 'write', name, extension }) }),
+  devWriteOver: ([file, bytes]) => ({ command: 'dev_bytes', payload: body(bytes), options: argsHeader({ op: 'writeOver', path: file }) }),
+  devRecovery: ([file, bytes]) => ({ command: 'dev_bytes', payload: body(bytes), options: argsHeader({ op: 'recovery', path: file }) }),
+  devRead: ([file]) => ({ command: 'dev_read', payload: { path: file } }),
   openDialog: pick('openDialog'),
   pickPdf: pick('pickPdf'),
   pickFolder: pick('pickFolder'),

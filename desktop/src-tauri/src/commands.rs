@@ -287,6 +287,8 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
             if !files.is_empty() {
                 send(&app, "opened", window::opened(&state, &files));
             }
+            #[cfg(debug_assertions)]
+            crate::dev::window_ready(&app);
             Ok(Value::Null)
         }
         // The open document, as the window reports it: kept on the recent list (so it can always be saved), the only
@@ -331,6 +333,9 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
             state.set_dev_answers(arg(&args, 0));
             Ok(Value::Null)
         }
+        // Development only: a picture of the window, and the end of the self-test (dev.rs).
+        #[cfg(debug_assertions)]
+        "devCapture" | "devDone" => crate::dev::call(&app, &name, &args).unwrap_or_else(|| Err(not_yet(&name))),
         _ => Err(not_yet(&name)),
     }
 }
@@ -356,7 +361,11 @@ const QUICK_CALLS: &[&str] = &["open", "copyText", "checkForUpdates", "devAnswer
 #[cfg(not(debug_assertions))]
 const QUICK_CALLS: &[&str] = &["open", "copyText", "checkForUpdates"];
 
-/// The app's commands that touch files or the store.
+/// The app's commands that touch files or the store (in development builds also the self-test's, dev.rs).
+#[cfg(debug_assertions)]
+const DEV_COMMANDS: &[&str] = &["dev_bytes", "dev_read"];
+#[cfg(not(debug_assertions))]
+const DEV_COMMANDS: &[&str] = &[];
 const STORE_COMMANDS: [&str; 9] = [
     "call",
     "read_bytes",
@@ -372,6 +381,9 @@ const STORE_COMMANDS: [&str; 9] = [
 /// Does this request go through the store's queue? All of the app's commands but the quick calls; plugin and event
 /// requests never do.
 pub fn queued(command: &str, payload: &InvokeBody) -> bool {
+    if DEV_COMMANDS.contains(&command) {
+        return true;
+    }
     if !STORE_COMMANDS.contains(&command) {
         return false;
     }
@@ -1323,6 +1335,16 @@ mod tests {
         ] {
             assert!(queued(command, &InvokeBody::Raw(vec![1])), "{command}");
         }
+        // The self-test's own file commands and calls (dev.rs) exist only in development builds, in order like the rest.
+        for command in ["dev_bytes", "dev_read"] {
+            assert_eq!(
+                queued(command, &InvokeBody::Raw(vec![1])),
+                cfg!(debug_assertions),
+                "{command}"
+            );
+        }
+        assert!(queued("call", &call("devCapture")));
+        assert!(queued("call", &call("devDone")));
         assert!(!queued("plugin:event|listen", &InvokeBody::Json(json!({}))));
     }
 

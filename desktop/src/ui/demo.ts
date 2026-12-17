@@ -2063,7 +2063,7 @@ async function aboutTest(check: Check, app: App): Promise<void> {
   };
   check('Software license opens the bundled MIT text', (await open('Software license')).includes('MIT License'));
   const notices = await open('Third-party licenses');
-  check('Third-party licenses list the shipped libraries', ['pdfjs-dist', '@cantoo/pdf-lib', 'tesseract.js', 'Electron'].every((n) => notices.includes(n)));
+  check('Third-party licenses list the shipped libraries', ['pdfjs-dist', '@cantoo/pdf-lib', 'tesseract.js', '@tauri-apps/api'].every((n) => notices.includes(n)));
   check("What's new opens the release notes", (await open("What's new")).length > 20);
   app.settings.showSettings();
 }
