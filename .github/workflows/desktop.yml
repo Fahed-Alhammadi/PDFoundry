@@ -149,6 +149,7 @@ jobs:
 
       # Signed to run locally (ad hoc): the runner has no development certificate.
       - name: Mac tests
+        timeout-minutes: 20
         run: |
           xcodebuild test -project PDFoundry.xcodeproj -scheme PDFoundryMac -destination 'platform=macOS' \
             -derivedDataPath build CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
@@ -182,20 +183,30 @@ jobs:
           echo "SIGN_IDENTITY=$NAME" >> "$GITHUB_ENV"
 
       # Version from the tag, build number from the run number. Notarization uses the repository's App Store Connect
-      # API key; the update key signs the Sparkle feed (the script refuses a key that does not match the app).
-      - name: Package, notarize and write the update feed
+      # API key, written readable by this user only; the raw key is not passed on to the build.
+      - name: Package and notarize
         if: github.ref_type == 'tag'
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: |
+          [ -n "$ASC_PRIVATE_KEY" ] || { echo "::error::A release secret is not set"; exit 1; }
+          KEY_PATH="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          (umask 077 && printf '%s\n' "$ASC_PRIVATE_KEY" > "$KEY_PATH")
+          env -u ASC_PRIVATE_KEY NOTARY_KEY_PATH="$KEY_PATH" NOTARY_KEY_ID="$ASC_KEY_ID" NOTARY_ISSUER_ID="$ASC_ISSUER_ID" \
+            scripts/mac-package.sh "${GITHUB_REF_NAME#desktop-}" "$GITHUB_RUN_NUMBER"
+
+      # The update key signs the Sparkle feed (the script refuses a key that does not match the app). Only this step
+      # gets it: the build above never sees it.
+      - name: Write the update feed
+        if: github.ref_type == 'tag'
+        env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          [ -n "$ASC_PRIVATE_KEY" ] && [ -n "$UPDATE_SIGNING_KEY" ] || { echo "::error::A release secret is not set"; exit 1; }
-          printf '%s\n' "$ASC_PRIVATE_KEY" > "$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8" NOTARY_KEY_ID="$ASC_KEY_ID" NOTARY_ISSUER_ID="$ASC_ISSUER_ID" \
-            scripts/mac-package.sh "${GITHUB_REF_NAME#desktop-}" "$GITHUB_RUN_NUMBER"
+          [ -n "$UPDATE_SIGNING_KEY" ] || { echo "::error::A release secret is not set"; exit 1; }
           v="${GITHUB_REF_NAME#desktop-}"
+          scripts/mac-package.sh appcast "$v"
           for f in "PDFoundry-$v.dmg" "PDFoundry-$v.zip" appcast.xml; do
             [ -f "dist-mac/$f" ] || { echo "::error::dist-mac/$f is missing"; exit 1; }
           done
