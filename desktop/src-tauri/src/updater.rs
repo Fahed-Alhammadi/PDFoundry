@@ -10,6 +10,8 @@
 //
 // Only builds that can replace themselves download: the Windows installer (NSIS) and the Linux AppImage. The .deb and
 // development runs report `available` with a link to the release page.
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -30,6 +32,8 @@ const VISIBLE: Duration = Duration::from_millis(700);
 const REUSE: Duration = Duration::from_secs(30);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// The largest package downloaded: a feed pointing at anything bigger is refused before it fills the disk.
+const MAX_DOWNLOAD: u64 = 500 * 1024 * 1024;
 /// Builds that only report a newer version read it from this target's entry (every latest.json has it).
 const VERSION_ONLY_TARGET: &str = "linux-x86_64";
 
@@ -110,10 +114,19 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// A downloaded, checked update waiting for "Restart to update".
+/// A downloaded, checked update waiting for "Restart to update", in the app's cache folder (not in memory).
 struct Ready {
     update: Update,
-    bytes: Vec<u8>,
+    file: PathBuf,
+}
+
+/// Marks a check as running; the mark goes when the check ends, even if it panics.
+struct Busy<'a>(&'a Updates);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.lock().busy = false;
+    }
 }
 
 #[derive(Default)]
@@ -131,14 +144,33 @@ struct Inner {
 pub struct Updates {
     inner: Mutex<Inner>,
     installable: bool,
+    /// Where a downloaded package waits (a folder of its own in the app's cache folder).
+    folder: PathBuf,
+    max_download: u64,
 }
 
 impl Updates {
-    pub fn new(installable: bool) -> Self {
+    /// `folder` is the updates' own folder; what an earlier run left in it (a download never installed) goes.
+    pub fn new(installable: bool, folder: PathBuf) -> Self {
+        clear(&folder);
         Updates {
             inner: Mutex::new(Inner::default()),
             installable,
+            folder,
+            max_download: MAX_DOWNLOAD,
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_max_download(mut self, max: u64) -> Self {
+        self.max_download = max;
+        self
+    }
+
+    /// The downloaded package waiting to be installed, if any.
+    #[cfg(test)]
+    pub fn ready_file(&self) -> Option<PathBuf> {
+        self.lock().ready.as_ref().map(|r| r.file.clone())
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -169,19 +201,19 @@ impl Updates {
             }
             inner.busy = true;
         }
+        let _busy = Busy(self);
         self.set(UpdateState::Checking, &notify);
         let started = Instant::now();
         let result = self.run(updater, &notify, started);
         let visible = VISIBLE.saturating_sub(started.elapsed());
         let state = match result {
             Ok(state) => state,
-            Err(e) => {
+            Err(message) => {
                 std::thread::sleep(visible);
-                UpdateState::Error { message: message(&e) }
+                UpdateState::Error { message }
             }
         };
         self.set(state, &notify);
-        self.lock().busy = false;
     }
 
     fn run(
@@ -189,7 +221,7 @@ impl Updates {
         updater: impl FnOnce(bool) -> Result<Updater, Error>,
         notify: &impl Fn(&UpdateState),
         started: Instant,
-    ) -> Result<UpdateState, Error> {
+    ) -> Result<UpdateState, String> {
         let reused = match &self.lock().last {
             Some((at, found)) if at.elapsed() < REUSE => Some(found.clone()),
             _ => None,
@@ -197,13 +229,14 @@ impl Updates {
         let found = match reused {
             Some(found) => found,
             None => {
-                let found = tauri::async_runtime::block_on(updater(self.installable)?.check())?;
+                let updater = updater(self.installable).map_err(|e| message(&e))?;
+                let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| message(&e))?;
                 self.lock().last = Some((Instant::now(), found.clone()));
                 found
             }
         };
         std::thread::sleep(VISIBLE.saturating_sub(started.elapsed()));
-        let Some(mut update) = found else {
+        let Some(update) = found else {
             return Ok(UpdateState::None { checked_at: now_ms() });
         };
         let version = update.version.clone();
@@ -211,28 +244,85 @@ impl Updates {
             let url = release_page(&version);
             return Ok(UpdateState::Available { version, url });
         }
-        update.timeout = Some(DOWNLOAD_TIMEOUT);
         let downloading = |percent| UpdateState::Downloading {
             version: version.clone(),
             percent: Some(percent),
         };
         self.set(downloading(0), notify);
-        let (mut received, mut shown) = (0u64, 0u64);
-        let bytes = tauri::async_runtime::block_on(update.download(
-            |chunk, total| {
-                received += chunk as u64;
-                if let Some(total) = total.filter(|t| *t > 0) {
-                    let percent = (received * 100 / total).min(100);
-                    if percent != shown {
-                        shown = percent;
-                        self.set(downloading(percent), notify);
-                    }
+        let mut shown = 0u64;
+        let file = self.download(&update, |received, total| {
+            if let Some(total) = total.filter(|t| *t > 0) {
+                let percent = (received * 100 / total).min(100);
+                if percent != shown {
+                    shown = percent;
+                    self.set(downloading(percent), notify);
                 }
-            },
-            || {},
-        ))?;
-        self.lock().ready = Some(Ready { update, bytes });
+            }
+        })?;
+        self.lock().ready = Some(Ready { update, file });
         Ok(UpdateState::Ready { version })
+    }
+
+    /// Downloads the package into the updates folder (replacing whatever was there), at most `max_download` bytes,
+    /// and checks its signature. Nothing is left behind when it fails.
+    fn download(&self, update: &Update, progress: impl FnMut(u64, Option<u64>)) -> Result<PathBuf, String> {
+        clear(&self.folder);
+        std::fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
+        let part = self.folder.join("download.part");
+        let result = self.fetch(update, &part, progress).and_then(|()| {
+            let bytes = std::fs::read(&part).map_err(|e| e.to_string())?;
+            update.verify(&bytes).map_err(|e| message(&e))?;
+            let file = self.folder.join(format!("PDFoundry-{}.update", update.version));
+            std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
+            Ok(file)
+        });
+        if result.is_err() {
+            clear(&self.folder);
+        }
+        result
+    }
+
+    fn fetch(&self, update: &Update, part: &Path, mut progress: impl FnMut(u64, Option<u64>)) -> Result<(), String> {
+        let url = update.download_url.clone();
+        let mut client = reqwest::Client::builder()
+            .user_agent(concat!("PDFoundry/", env!("CARGO_PKG_VERSION")))
+            .timeout(DOWNLOAD_TIMEOUT);
+        if url.host_str().is_some_and(|h| h == "127.0.0.1" || h == "localhost") {
+            client = client.no_proxy();
+        }
+        let client = client.build().map_err(|e| e.to_string())?;
+        let too_large = || "The update is larger than any PDFoundry release, so it was not downloaded.".to_string();
+        let failed = |e: reqwest::Error| {
+            if e.is_timeout() {
+                "The download took too long.".to_string()
+            } else {
+                format!("The update could not be downloaded: {e}")
+            }
+        };
+        tauri::async_runtime::block_on(async {
+            let mut response = client.get(url).send().await.map_err(failed)?;
+            if !response.status().is_success() {
+                return Err(format!(
+                    "The update could not be downloaded (HTTP {}).",
+                    response.status().as_u16()
+                ));
+            }
+            let total = response.content_length();
+            if total.is_some_and(|t| t > self.max_download) {
+                return Err(too_large());
+            }
+            let mut out = std::fs::File::create(part).map_err(|e| e.to_string())?;
+            let mut received = 0u64;
+            while let Some(chunk) = response.chunk().await.map_err(failed)? {
+                received += chunk.len() as u64;
+                if received > self.max_download {
+                    return Err(too_large());
+                }
+                out.write_all(&chunk).map_err(|e| e.to_string())?;
+                progress(received, total);
+            }
+            out.sync_all().map_err(|e| e.to_string())
+        })
     }
 
     /// "Restart to update": true when an update is ready (it is installed once the window may close).
@@ -263,16 +353,33 @@ impl Updates {
         let Some(ready) = ready else {
             return Err("No update is ready.".into());
         };
-        ready.update.install(&ready.bytes).map_err(|e| {
-            let message = message(&e);
+        // Read, then removed: on Windows the installer ends this process, so nothing could remove it afterwards.
+        let bytes = std::fs::read(&ready.file);
+        clear(&self.folder);
+        let installed = bytes
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| ready.update.install(&bytes).map_err(|e| message(&e)));
+        installed.inspect_err(|message| {
             self.set(
                 UpdateState::Error {
                     message: message.clone(),
                 },
                 &notify,
             );
-            message
         })
+    }
+}
+
+/// Removes the files a download leaves in the updates folder (only those: never anything else that may be there).
+fn clear(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "download.part" || (name.starts_with("PDFoundry-") && name.ends_with(".update")) {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 

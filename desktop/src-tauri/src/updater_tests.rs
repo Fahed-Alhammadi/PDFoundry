@@ -244,9 +244,14 @@ fn served(make: impl FnOnce(&str) -> HashMap<String, Vec<u8>>) -> Server {
                 Some(body) => ("200 OK", body.clone()),
                 None => ("404 Not Found", Vec::new()),
             };
+            // Under /stream/ the length is not announced (the body simply ends when the connection closes).
+            let length = if path.starts_with("/stream/") {
+                String::new()
+            } else {
+                format!("Content-Length: {}\r\n", body.len())
+            };
             let head = format!(
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n",
-                body.len()
+                "HTTP/1.1 {status}\r\n{length}Content-Type: application/octet-stream\r\nConnection: close\r\n\r\n"
             );
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(&body);
@@ -269,7 +274,12 @@ fn app(pubkey: &str) -> App<MockRuntime> {
 
 /// A feed announcing `version` whose one package (for every target) has `served` bytes and `signature`.
 fn feed(version: &str, served: &[u8], signature: &str, base: &str) -> HashMap<String, Vec<u8>> {
-    let entry = json!({ "signature": signature, "url": format!("{base}/package") });
+    feed_at("/package", version, served, signature, base)
+}
+
+/// The same, with the package at `path`.
+fn feed_at(path: &str, version: &str, served: &[u8], signature: &str, base: &str) -> HashMap<String, Vec<u8>> {
+    let entry = json!({ "signature": signature, "url": format!("{base}{path}") });
     let latest = json!({
         "version": version,
         "pub_date": "2026-12-18T10:00:00.000Z",
@@ -280,7 +290,7 @@ fn feed(version: &str, served: &[u8], signature: &str, base: &str) -> HashMap<St
     });
     HashMap::from([
         ("/latest.json".to_string(), latest.to_string().into_bytes()),
-        ("/package".to_string(), served.to_vec()),
+        (path.to_string(), served.to_vec()),
     ])
 }
 
@@ -303,10 +313,17 @@ fn check(updates: &Updates, app: &App<MockRuntime>, base: &str) -> Vec<UpdateSta
 }
 
 struct Signed {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     key: Key,
     bytes: Vec<u8>,
     signature: String,
+}
+
+impl Signed {
+    /// The updates' own folder for this test.
+    fn updates_folder(&self) -> PathBuf {
+        self.dir.path().join("Updates")
+    }
 }
 
 fn signed_package(version: &str) -> Signed {
@@ -317,7 +334,7 @@ fn signed_package(version: &str) -> Signed {
     std::fs::write(&file, &bytes).unwrap();
     let signature = sign(&file, version, &key);
     Signed {
-        _dir: dir,
+        dir,
         key,
         bytes,
         signature,
@@ -329,7 +346,7 @@ fn a_signed_update_is_downloaded_in_the_background_and_waits_for_restart() {
     let p = signed_package("2.0.1");
     let server = served(|base| feed("2.0.1", &p.bytes, &p.signature, base));
     let app = app(&p.key.pubkey);
-    let updates = Updates::new(true);
+    let updates = Updates::new(true, p.updates_folder());
     let shown = check(&updates, &app, &server.url);
     assert_eq!(shown.first(), Some(&UpdateState::Checking));
     assert_eq!(
@@ -356,6 +373,11 @@ fn a_signed_update_is_downloaded_in_the_background_and_waits_for_restart() {
         }
     );
     assert_eq!(*server.hits.lock().unwrap(), ["/latest.json", "/package"]);
+    // It waits in the updates folder, not in memory.
+    let file = updates.ready_file().unwrap();
+    assert_eq!(file, p.updates_folder().join("PDFoundry-2.0.1.update"));
+    assert_eq!(std::fs::read(&file).unwrap(), p.bytes);
+    assert_eq!(names(&p.updates_folder()), ["PDFoundry-2.0.1.update"]);
 
     // Ready: further checks do nothing, and nothing is installed until the user asks.
     assert!(!updates.install_requested());
@@ -376,7 +398,7 @@ fn a_changed_package_is_refused_and_nothing_is_kept() {
     changed[3] ^= 1;
     let server = served(|base| feed("2.0.1", &changed, &p.signature, base));
     let app = app(&p.key.pubkey);
-    let updates = Updates::new(true);
+    let updates = Updates::new(true, p.updates_folder());
     let shown = check(&updates, &app, &server.url);
     assert_eq!(
         shown.last(),
@@ -386,6 +408,7 @@ fn a_changed_package_is_refused_and_nothing_is_kept() {
     );
     assert!(!updates.request_install(), "nothing to install");
     assert_eq!(updates.install(|_| {}), Err("No update is ready.".to_string()));
+    assert!(names(&p.updates_folder()).is_empty(), "the refused download is removed");
 }
 
 #[test]
@@ -393,16 +416,16 @@ fn a_package_signed_for_another_version_or_with_another_key_is_refused() {
     // Signed as 2.0.0 but announced as 2.0.1: an older package passed off as the newer version.
     let p = signed_package("2.0.0");
     let server = served(|base| feed("2.0.1", &p.bytes, &p.signature, base));
-    let updates = Updates::new(true);
+    let updates = Updates::new(true, p.updates_folder());
     let shown = check(&updates, &app(&p.key.pubkey), &server.url);
     assert!(
         matches!(shown.last(), Some(UpdateState::Error { message }) if message.contains("not signed by PDFoundry"))
     );
 
     let p = signed_package("2.0.1");
-    let other = throwaway_key(p._dir.path(), "other");
+    let other = throwaway_key(p.dir.path(), "other");
     let server = served(|base| feed("2.0.1", &p.bytes, &p.signature, base));
-    let updates = Updates::new(true);
+    let updates = Updates::new(true, p.updates_folder());
     let shown = check(&updates, &app(&other.pubkey), &server.url);
     assert!(
         matches!(shown.last(), Some(UpdateState::Error { message }) if message.contains("not signed by PDFoundry"))
@@ -414,7 +437,7 @@ fn a_package_signed_for_another_version_or_with_another_key_is_refused() {
 fn builds_that_cannot_install_link_to_the_release_page_without_downloading() {
     let p = signed_package("2.0.1");
     let server = served(|base| feed("2.0.1", &p.bytes, &p.signature, base));
-    let updates = Updates::new(false);
+    let updates = Updates::new(false, p.updates_folder());
     let shown = check(&updates, &app(&p.key.pubkey), &server.url);
     assert_eq!(
         shown,
@@ -438,7 +461,7 @@ fn up_to_date_says_so_every_time_and_a_quick_second_check_reuses_the_answer() {
     let p = signed_package("2.0.1");
     let server = served(|base| feed("0.0.1", &p.bytes, &p.signature, base));
     let app = app(&p.key.pubkey);
-    let updates = Updates::new(true);
+    let updates = Updates::new(true, p.updates_folder());
     let first = check(&updates, &app, &server.url);
     assert!(matches!(
         first.as_slice(),
@@ -465,7 +488,7 @@ fn up_to_date_says_so_every_time_and_a_quick_second_check_reuses_the_answer() {
 fn a_feed_that_is_missing_is_an_error_and_a_check_always_shows_checking_for_a_moment() {
     let server = served(|_| HashMap::new());
     let p = signed_package("2.0.1");
-    let updates = Updates::new(true);
+    let updates = Updates::new(true, p.updates_folder());
     let started = Instant::now();
     let shown = check(&updates, &app(&p.key.pubkey), &server.url);
     assert!(started.elapsed() >= VISIBLE);
@@ -483,4 +506,96 @@ fn a_feed_that_is_missing_is_an_error_and_a_check_always_shows_checking_for_a_mo
         check(&updates, &app(&p.key.pubkey), &server.url).first(),
         Some(&UpdateState::Checking)
     );
+}
+
+/// The file names in a folder (none when it does not exist), sorted.
+fn names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_package_larger_than_the_limit_is_refused_announced_or_not() {
+    let p = signed_package("2.0.1");
+    let too_large = "The update is larger than any PDFoundry release, so it was not downloaded.";
+    for path in ["/package", "/stream/package"] {
+        let server = served(|base| feed_at(path, "2.0.1", &p.bytes, &p.signature, base));
+        let updates = Updates::new(true, p.updates_folder()).with_max_download(10_000);
+        let shown = check(&updates, &app(&p.key.pubkey), &server.url);
+        assert_eq!(
+            shown.last(),
+            Some(&UpdateState::Error {
+                message: too_large.into()
+            }),
+            "{path}"
+        );
+        assert!(names(&p.updates_folder()).is_empty(), "{path}: nothing left behind");
+        assert!(!updates.request_install());
+    }
+    // Under the limit, without an announced length, it downloads as usual.
+    let server = served(|base| feed_at("/stream/package", "2.0.1", &p.bytes, &p.signature, base));
+    let updates = Updates::new(true, p.updates_folder());
+    let shown = check(&updates, &app(&p.key.pubkey), &server.url);
+    assert_eq!(
+        shown.last(),
+        Some(&UpdateState::Ready {
+            version: "2.0.1".into()
+        })
+    );
+}
+
+#[test]
+fn a_download_an_earlier_run_never_installed_is_removed_at_start_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Updates");
+    std::fs::create_dir(&folder).unwrap();
+    for name in ["download.part", "PDFoundry-2.0.1.update", "notes.txt"] {
+        std::fs::write(folder.join(name), "x").unwrap();
+    }
+    let _updates = Updates::new(true, folder.clone());
+    assert_eq!(names(&folder), ["notes.txt"]);
+}
+
+#[test]
+fn a_check_that_panics_does_not_block_the_next_one() {
+    let p = signed_package("2.0.1");
+    let updates = Updates::new(true, p.updates_folder());
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        updates.check(|_| panic!("a bug in a check"), |_| {});
+    }));
+    assert!(panicked.is_err());
+    let server = served(|base| feed("0.0.1", &p.bytes, &p.signature, base));
+    let shown = check(&updates, &app(&p.key.pubkey), &server.url);
+    assert_eq!(shown.first(), Some(&UpdateState::Checking), "not stuck as busy");
+}
+
+#[test]
+fn restart_to_update_is_dropped_when_the_window_stays_after_its_close_question() {
+    // "Restart to update", then Save in the close question, and the save is cancelled or fails: the window calls
+    // closeCancelled, so a later ordinary close does not install and restart.
+    let p = signed_package("2.0.1");
+    let server = served(|base| feed("2.0.1", &p.bytes, &p.signature, base));
+    let app = app(&p.key.pubkey);
+    let data = p.dir.path().join("data");
+    app.manage(crate::commands::AppState::new(crate::store::Store::new(&data).unwrap()));
+    app.manage(Updates::new(true, p.updates_folder()));
+    let updates = app.state::<Updates>();
+    check(&updates, &app, &server.url);
+    assert!(updates.request_install());
+    let answer = crate::commands::call(app.handle().clone(), "closeCancelled".into(), json!([]));
+    assert_eq!(answer, Ok(Value::Null));
+    assert!(!updates.install_requested());
+    assert!(
+        updates.ready_file().is_some(),
+        "the download stays for the next Restart to update"
+    );
+    assert!(updates.request_install(), "and can be asked for again");
 }

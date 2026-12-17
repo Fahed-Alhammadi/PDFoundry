@@ -8,6 +8,7 @@ import { Reader } from './reader.ts';
 import { SettingsView } from './settings.ts';
 import { ToolsView } from './tools.ts';
 import { runDemo } from './demo.ts';
+import { answerClose } from './closing.ts';
 
 export type Route = 'documents' | 'tools' | 'settings';
 
@@ -129,15 +130,15 @@ async function start(): Promise<void> {
     else if (event === 'opened') {
       show('documents');
       void library.refresh().then(() => library.opened(data as Opened));
-    } else if (event === 'redactionsOnClose') {
-      // Closing the window with areas marked for redaction: the user chose Apply or Discard.
-      void (data === 'apply' ? reader.applyRedactions(false) : Promise.resolve(reader.dropRedactions())).then((done) => {
-        if (done) void api.closeWindow();
-      });
-    } else if (event === 'saveAndClose') {
-      // The user chose Save in the "save your changes?" question on closing the window.
-      void reader.save().then((saved) => {
-        if (saved) void api.closeNow();
+    } else if (event === 'redactionsOnClose' || event === 'saveAndClose') {
+      // Closing the window: the user chose Apply or Discard (waiting redactions), or Save (unsaved changes).
+      void answerClose(event, data, {
+        save: () => reader.save(),
+        applyRedactions: () => reader.applyRedactions(false),
+        dropRedactions: () => reader.dropRedactions(),
+        closeWindow: api.closeWindow,
+        closeNow: api.closeNow,
+        closeCancelled: api.closeCancelled,
       });
     }
   });

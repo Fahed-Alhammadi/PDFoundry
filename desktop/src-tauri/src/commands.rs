@@ -237,6 +237,14 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
             }
             Ok(info)
         }
+        // The window stayed after the close question (its save or redaction step did not happen): a "Restart to
+        // update" waiting on that close is dropped, so a later, ordinary close does not install and restart.
+        "closeCancelled" => {
+            if let Some(updates) = app.try_state::<Updates>() {
+                updates.cancel_install();
+            }
+            Ok(Value::Null)
+        }
         // A check the user asked for always runs (on its own thread; the states arrive as `update` events).
         "checkForUpdates" => {
             updater::check_now(&app);
@@ -512,6 +520,15 @@ impl Fifo {
 
     pub fn push(&self, job: Job) {
         let _ = lock(&self.sender).send(job);
+    }
+
+    /// Waits until everything pushed so far has run (at most `limit`): true when it has.
+    pub fn wait_idle(&self, limit: std::time::Duration) -> bool {
+        let (done, finished) = std::sync::mpsc::channel();
+        self.push(Job::task(move || {
+            let _ = done.send(());
+        }));
+        finished.recv_timeout(limit).is_ok()
     }
 }
 
@@ -1463,6 +1480,24 @@ mod tests {
             invoke_key: INVOKE_KEY.to_string(),
         };
         assert_eq!(get_ipc_response(&webview, request).err(), Some(json!(FAILED)));
+    }
+
+    #[test]
+    fn waiting_for_the_queue_waits_for_everything_pushed_before() {
+        let queue = Fifo::start("test-idle");
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        queue.push(Job::task(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            flag.store(true, Ordering::SeqCst);
+        }));
+        assert!(queue.wait_idle(std::time::Duration::from_secs(10)));
+        assert!(done.load(Ordering::SeqCst));
+        queue.push(Job::task(|| std::thread::sleep(std::time::Duration::from_millis(500))));
+        assert!(
+            !queue.wait_idle(std::time::Duration::from_millis(50)),
+            "gives up after the limit"
+        );
     }
 
     #[test]

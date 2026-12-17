@@ -49,3 +49,5 @@ strip = true
 tauri-plugin-single-instance = "2.5.5"
 # Updates (updater.rs). No zip support: the packages are the plain installer and AppImage.
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
+# The package download itself (updater.rs), so it goes to a file with a size limit; the updater plugin's own client.
+reqwest = { version = "0.13.5", default-features = false }

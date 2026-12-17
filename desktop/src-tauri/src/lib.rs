@@ -91,7 +91,11 @@ fn close_requested(window: &Window, api: &tauri::CloseRequestApi) {
                     }
                 }));
             }
-            window::CloseAction::Stay => app.state::<Updates>().cancel_install(),
+            window::CloseAction::Stay => {
+                if let Some(updates) = app.try_state::<Updates>() {
+                    updates.cancel_install();
+                }
+            }
         }
     });
 }
@@ -100,11 +104,17 @@ fn close_requested(window: &Window, api: &tauri::CloseRequestApi) {
 /// version started: on Windows the installer takes over (this process ends, the installer starts the app again); the
 /// AppImage is replaced and the app restarted. If that fails the window stays and Settings says why.
 fn install_update(app: &AppHandle, api: &tauri::CloseRequestApi) {
-    let updates = app.state::<Updates>();
+    let Some(updates) = app.try_state::<Updates>() else {
+        return;
+    };
     if !updates.install_requested() {
         return;
     }
     api.prevent_close();
+    // The process ends next (the installer or the restart): let the store finish what the window asked first.
+    if !app.state::<Queue>().wait_idle(std::time::Duration::from_secs(10)) {
+        eprintln!("pdfoundry: the store was still busy when the update was installed");
+    }
     match updates.install(|state| send(app, "update", serde_json::json!(state))) {
         Ok(()) => app.restart(),
         Err(e) => {
@@ -196,7 +206,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(queue)
-        .manage(Updates::new(updater::this_build_installable()))
         .manage(Mutex::new(Arrivals::default()))
         .invoke_handler(move |invoke| {
             let message = &invoke.message;
@@ -249,6 +258,12 @@ pub fn run() {
                 eprintln!("pdfoundry: the welcome guide could not be written: {e}");
             }
             app.manage(AppState::new(store));
+            let cache = store::data_folder(
+                app.path().app_cache_dir()?,
+                std::env::var_os("PDFOUNDRY_DATA"),
+                cfg!(debug_assertions),
+            );
+            app.manage(Updates::new(updater::this_build_installable(), cache.join("Updates")));
             // "Open with": the PDFs this start was asked to open wait for the window (`ready`).
             let argv: Vec<String> = std::env::args().collect();
             let cwd = std::env::current_dir().unwrap_or_default();

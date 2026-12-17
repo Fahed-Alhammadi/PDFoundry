@@ -92,6 +92,8 @@ export const api = {
   /** Stops a page being read (it then fails) and frees the recogniser's memory. */
   ocrStop: (): Promise<void> => ocr?.stop() ?? Promise.resolve(),
   closeNow: (): Promise<void> => bridge.call('closeNow'),
+  /** The window stays after the close question (its save or redaction step did not happen). */
+  closeCancelled: (): Promise<void> => bridge.call('closeCancelled'),
 
   /** Saved signatures, or saved initials (kept apart). */
   signatures: async (kind: InkKind = 'signature'): Promise<{ id: string; png: Uint8Array }[]> =>
