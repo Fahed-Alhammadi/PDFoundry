@@ -125,7 +125,7 @@ The Windows and Linux app is built with [Tauri](https://tauri.app): a small Rust
 Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 2.0.0):
 
 - **Windows 10 or 11:** `PDFoundry-X.Y.Z-windows-x64.exe`, or `-windows-arm64.exe` for an ARM computer. The installer is not code-signed, so Windows SmartScreen may say it protected your PC the first time: choose **More info**, then **Run anyway**. It installs for your user account only and needs no administrator rights.
-- **Linux:** `PDFoundry-X.Y.Z-linux-x64.AppImage` or `.deb`, also for arm64. They need glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 and later). Make the AppImage executable (`chmod +x`) and run it; install the `.deb` with `sudo apt install ./PDFoundry-X.Y.Z-linux-x64.deb`.
+- **Linux:** `PDFoundry-X.Y.Z-linux-x64.AppImage` or `.deb`, also for arm64. They need glibc 2.35 or later and WebKitGTK 4.1 (built on Ubuntu 22.04 and self-tested on Ubuntu 24.04; other distributions are not tested). Make the AppImage executable (`chmod +x`) and run it; install the `.deb` with `sudo apt install ./PDFoundry-X.Y.Z-linux-x64.deb`.
 
 The Windows app and the AppImage check for updates once a day, download them in the background and offer **Restart to update** (see [Updating](#updating)). The `.deb` does not update itself; it links to the releases page when a new version is out.
 
