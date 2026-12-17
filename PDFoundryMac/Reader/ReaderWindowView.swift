@@ -100,6 +100,8 @@ private struct ReaderContent: View {
         .sheet(isPresented: $state.showInfo) {
             if let info = state.documentInfo() {
                 InfoSheet(info: info, canEdit: model.canEdit) { state.saveInfo($0) }
+            } else {
+                InfoUnavailableSheet()
             }
         }
         .confirmationDialog("Remove the password from “\(state.documentName())”?", isPresented: $state.askToRemovePassword) {

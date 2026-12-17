@@ -75,6 +75,12 @@ struct InfoSheet: View {
                 } else {
                     Button("Done") { dismiss() }
                         .keyboardShortcut(.defaultAction)
+                    // Esc closes it too.
+                    Button("") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .opacity(0)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 20)
@@ -98,5 +104,24 @@ struct InfoSheet: View {
         }
         let mm = { (points: CGFloat) in Double(points / 72 * 25.4).rounded() }
         return "\(mm(size.width).formatted(format)) × \(mm(size.height).formatted(format)) mm"
+    }
+}
+
+/// Shown in the rare case the document went away while the sheet opened: one line and Done.
+struct InfoUnavailableSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Document Info isn't available for this document.")
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 360)
+        .onExitCommand { dismiss() }
     }
 }

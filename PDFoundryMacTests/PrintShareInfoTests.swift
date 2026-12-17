@@ -88,6 +88,81 @@ struct PrintShareInfoTests {
         #expect(DocumentInfo.Editable(saved.documentAttributes ?? [:]).keywords == "rent, flat")
     }
 
+    /// One line per annotation, as read back: its type, field, value, button state name, place and flags.
+    private func summary(of pdf: PDFDocument) -> [String] {
+        (0..<pdf.pageCount).flatMap { index in
+            (pdf.page(at: index)?.annotations ?? []).map { a in
+                let value = FormFields.value(of: a).map { "\($0)" } ?? "-"
+                let flags = a.value(forAnnotationKey: PDFAnnotationKey(rawValue: "/F")).map { "\($0)" } ?? "-"
+                return "\(a.type ?? "?") \(a.fieldName ?? "") \(value) \(a.buttonWidgetStateString) "
+                    + "\(Int(a.bounds.minX)),\(Int(a.bounds.minY)) F\(flags)"
+            }
+        }.sorted()
+    }
+
+    /// Fills the form (checkbox ticked, Coffee chosen), adds a signature stamp and a watermark, optionally changes
+    /// Document Info, saves, and reads the saved file back.
+    private func savedForm(_ name: String, info: Bool, yesNo: Bool = false) throws -> (summary: [String], raw: [String], title: String?) {
+        let url = folder.appending(path: name)
+        if yesNo { try Data(FormFixture.yesNoSource().utf8).write(to: url) } else { try FormFixture.write(to: url) }
+        let document = try PDFoundryDocument(contentsOf: url, ofType: Self.pdfType)
+        let controller = try window(for: document)
+        defer { document.close() }
+        let model = try #require(document.model)
+        let pdf = try #require(model.document)
+        let widgets = FormFields.widgets(in: pdf)
+        // Checkbox ticked; the second radio button (Coffee, or No) chosen.
+        let box = try #require(widgets.first { $0.fieldName == (yesNo ? "copies" : "agree") })
+        #expect(FormFields.set(box, value: .on(true)))
+        let second = try #require(widgets.first { $0.fieldName == (yesNo ? "answer" : "drink") && $0.bounds.minX > 100 })
+        #expect(FormFields.set(second, value: .on(true)))
+        model.syncFields()
+        let page = try #require(pdf.page(at: 0))
+        let image = try #require(MarkupFixture.signature.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let stamp = ImageStampAnnotation(image: image, bounds: CGRect(x: 320, y: 340, width: 200, height: 80))
+        Annotations.tag(stamp)
+        page.addAnnotation(stamp)
+        model.addWatermark(WatermarkStyle())
+        if info { controller.state.saveInfo(DocumentInfo.Editable(title: "Form", author: "Fahed")) }
+
+        let saved = folder.appending(path: "Saved " + name)
+        try document.data(ofType: Self.pdfType).write(to: saved)
+        let reopened = try PDFoundryDocument(contentsOf: saved, ofType: Self.pdfType)
+        defer { reopened.close() }
+        let back = try #require(reopened.model?.document)
+        // Also as PDFKit reads the file, before the reader repairs anything.
+        let raw = try #require(PDFDocument(url: saved))
+        return (summary(of: back), summary(of: raw), reopened.documentInfo?.title)
+    }
+
+    /// A form read without an information dictionary: changing its Document Info (a second write by PDFKit) keeps the
+    /// ticked checkbox, the chosen radio button, a signature and a locked watermark exactly as a plain save does.
+    @Test func infoOnAFormWithoutInfoKeepsEverythingElse() throws {
+        #expect(!FormFixture.source().contains("/Info"), "the fixture has no information dictionary")
+        let plain = try savedForm("Plain.pdf", info: false)
+        let withInfo = try savedForm("WithInfo.pdf", info: true)
+        #expect(withInfo.title == "Form")
+        #expect(plain.title == nil || plain.title == "")
+        #expect(withInfo.summary == plain.summary)
+        #expect(withInfo.raw == plain.raw, "the file itself holds the same as after a single write")
+        #expect(plain.summary.contains { $0.hasPrefix("Widget agree on(true)") })
+        #expect(plain.summary.filter { $0.hasPrefix("Widget drink on(true)") }.count == 1, "one radio button on")
+        #expect(plain.summary.contains { $0.hasPrefix("Widget drink on(true) Coffee") })
+        #expect(plain.summary.contains { $0.hasPrefix("Stamp") })
+        #expect(plain.summary.contains { $0.hasPrefix("Watermark") })
+    }
+
+    /// The same with a Yes/No radio group and a checkbox with two widgets named On (the names PDFKit loses).
+    @Test func infoOnAYesNoFormWithoutInfoKeepsEverythingElse() throws {
+        let plain = try savedForm("YesNo Plain.pdf", info: false, yesNo: true)
+        let withInfo = try savedForm("YesNo WithInfo.pdf", info: true, yesNo: true)
+        #expect(withInfo.title == "Form")
+        #expect(withInfo.summary == plain.summary)
+        #expect(withInfo.raw == plain.raw)
+        #expect(plain.summary.filter { $0.hasPrefix("Widget answer on(true)") }.count == 1)
+        #expect(plain.summary.filter { $0.hasPrefix("Widget copies on(true)") }.count == 2)
+    }
+
     @Test func unchangedInfoIsNoEdit() throws {
         let document = try open()
         let controller = try window(for: document)
@@ -224,6 +299,8 @@ struct PrintShareInfoTests {
     @Test func untitledSharesATemporaryCopyNamedAfterTheWindow() throws {
         let document = try untitled("Scan Dec 17")
         _ = try window(for: document)
+        // Closed again below to check the copy goes; closing twice does nothing more.
+        defer { document.close() }
         var shared: [URL] = []
         document.shareAfterQuestion = { _, url in shared.append(url) }
         document.share(with: mail, completionHandler: nil)
@@ -260,6 +337,28 @@ struct PrintShareInfoTests {
         #expect(PDFoundryDocument.shareFileName(for: "A/B: C") == "A-B- C.pdf")
         #expect(PDFoundryDocument.shareFileName(for: "  ") == "Untitled.pdf")
         #expect(PDFoundryDocument.shareFileName(for: ".hidden") == "hidden.pdf")
+    }
+
+    /// The share of a document with no file keeps every other delegate call (the window to share from…) going to the
+    /// service's earlier delegate.
+    @Test func shareWatcherPassesOtherCallsOn() {
+        final class Earlier: NSObject, NSSharingServiceDelegate {
+            let window = NSWindow()
+            func sharingService(_ sharingService: NSSharingService, sourceWindowForShareItems items: [Any],
+                                sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? {
+                window
+            }
+        }
+        let earlier = Earlier()
+        var finished: [Bool] = []
+        let watcher = ShareWatcher(previous: earlier) { finished.append($0) }
+        let selector = #selector(NSSharingServiceDelegate.sharingService(_:sourceWindowForShareItems:sharingContentScope:))
+        #expect(watcher.responds(to: selector))
+        #expect(watcher.forwardingTarget(for: selector) as AnyObject? === earlier)
+        #expect(!watcher.responds(to: #selector(NSSharingServiceDelegate.sharingService(_:sourceFrameOnScreenForShareItem:))))
+        watcher.sharingService(mail, didShareItems: [])
+        watcher.sharingService(mail, didShareItems: [])
+        #expect(finished == [true], "reports once")
     }
 
     @Test func toolbarHasShare() throws {

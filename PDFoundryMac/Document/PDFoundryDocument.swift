@@ -149,7 +149,9 @@ final class PDFoundryDocument: NSDocument {
     /// PDFKit leaves out the document's information (title, author, subject, keywords) when it writes a PDF that
     /// was read without an information dictionary, so a Document Info change to such a file would be lost. Such
     /// bytes are read once more (now with a dictionary) and written again with the information. Bytes that already
-    /// carry it are returned as they are.
+    /// carry it are returned as they are. PDFKit gives an open document no way to gain the dictionary before the
+    /// first write (setting `documentAttributes`, or the Quartz Title/Author write options, both tried), so the second
+    /// write is unavoidable for such files; it happens only while the information is non-empty.
     static func keepingInfo(of document: PDFDocument?, in data: Data, password: String?) -> Data {
         guard let attributes = document?.documentAttributes else { return data }
         let wanted = DocumentInfo.Editable(attributes)
@@ -161,6 +163,9 @@ final class PDFoundryDocument: NSDocument {
         }
         let current = written.documentAttributes ?? [:]
         guard DocumentInfo.Editable(current) != wanted else { return data }
+        // Reading back what PDFKit wrote loses checkbox and radio on-names (see `FormFields.repair`); they are put
+        // back, as the reader does after every read, before the bytes are written again.
+        FormFields.repair(written)
         written.documentAttributes = DocumentInfo.attributes(current, setting: wanted)
         return written.dataRepresentation(options: PDFOperations.writeOptions(password: writtenPassword)) ?? data
     }
@@ -594,8 +599,9 @@ private enum OutputError: LocalizedError {
 
 /// The delegate of a share of a document with no file: reports how it ended, and passes every call on to the
 /// delegate the service had before.
-private final class ShareWatcher: NSObject, NSSharingServiceDelegate {
-    private weak var previous: (any NSSharingServiceDelegate)?
+final class ShareWatcher: NSObject, NSSharingServiceDelegate {
+    // Read by AppKit's message forwarding, which isn't main-actor isolated; set once, on the main thread.
+    nonisolated(unsafe) private weak var previous: (any NSSharingServiceDelegate)?
     private var finish: ((Bool) -> Void)?
 
     init(previous: (any NSSharingServiceDelegate)?, finish: @escaping (Bool) -> Void) {
@@ -611,6 +617,17 @@ private final class ShareWatcher: NSObject, NSSharingServiceDelegate {
     func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error) {
         previous?.sharingService?(sharingService, didFailToShareItems: items, error: error)
         done(false)
+    }
+
+    // Every other delegate call (the window to share from, the anchor rect, the source frame…) goes to the earlier
+    // delegate, as if this one weren't there.
+    nonisolated override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || (previous?.responds(to: selector) ?? false)
+    }
+
+    nonisolated override func forwardingTarget(for selector: Selector!) -> Any? {
+        if let previous, previous.responds(to: selector) { return previous }
+        return super.forwardingTarget(for: selector)
     }
 
     private func done(_ success: Bool) {
