@@ -1,0 +1,267 @@
+import AppKit
+import PDFKit
+import SwiftUI
+
+/// What one document window shows besides the page itself: which sidebar list, the search and its results, and the
+/// questions the window asks. The model is the document's, replaced when the document is reverted.
+@Observable
+final class ReaderWindowState {
+    var model: ReaderModel?
+
+    /// The document can't be changed (restrictions, or limited access): editing is off and a notice says why.
+    var isReadOnly: Bool { !(model?.canEdit ?? false) }
+
+    enum SidebarTab: Hashable { case pages, contents, search }
+    var sidebarTab = SidebarTab.pages
+
+    /// The words searched for, and where they are.
+    private(set) var searchQuery = ""
+    private(set) var searchResults: [PDFSelection] = []
+    /// The result shown last, for Find Next and Find Previous.
+    private(set) var currentResult: Int?
+
+    /// Goes up whenever the document's contents change, so thumbnails are drawn again.
+    var contentTick = 0
+
+    /// Text to add (Markup › Text): the prompt is showing while set.
+    var textPrompt: String?
+    var askToApplyRedactions = false
+
+    /// Asks the window to show its sidebar (a search fills it).
+    @ObservationIgnored var showSidebar: () -> Void = {}
+
+    // MARK: Search
+
+    /// Finds `query` in the document, lists the results in the sidebar and highlights them on the page. An empty
+    /// query clears the search.
+    func search(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchQuery = trimmed
+        currentResult = nil
+        guard !trimmed.isEmpty, let document = model?.document, !document.isLocked else {
+            searchResults = []
+            model?.pdfView?.highlightedSelections = nil
+            if sidebarTab == .search { sidebarTab = .pages }
+            return
+        }
+        searchResults = document.findString(trimmed, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        for result in searchResults { result.color = .findHighlightColor }
+        model?.pdfView?.highlightedSelections = searchResults
+        sidebarTab = .search
+        showSidebar()
+        if !searchResults.isEmpty { show(0) }
+    }
+
+    /// Shows result `index`: selected on its page and scrolled to.
+    func show(_ index: Int) {
+        guard searchResults.indices.contains(index), let pdfView = model?.pdfView else { return }
+        currentResult = index
+        let result = searchResults[index]
+        pdfView.setCurrentSelection(result, animate: true)
+        pdfView.go(to: result)
+        model?.syncPage()
+    }
+
+    /// Find Next (forward) or Find Previous, wrapping around.
+    func findNext(forward: Bool = true) {
+        guard !searchResults.isEmpty else { return }
+        let count = searchResults.count
+        let next = currentResult.map { (($0 + (forward ? 1 : -1)) % count + count) % count } ?? 0
+        show(next)
+    }
+
+    /// The text around a result, on one line.
+    static func snippet(of result: PDFSelection) -> String {
+        guard let around = result.copy() as? PDFSelection else { return result.string ?? "" }
+        around.extend(atStart: 30)
+        around.extend(atEnd: 50)
+        let text = (around.string ?? result.string ?? "").components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        return text
+    }
+
+    // MARK: Pages
+
+    /// Shows page `index` in the page view.
+    func go(toPage index: Int) {
+        guard let model, let page = model.document?.page(at: index), let pdfView = model.pdfView else { return }
+        pdfView.go(to: page)
+        model.syncPage()
+    }
+
+    /// Drag reorder in the sidebar.
+    func movePages(from source: IndexSet, to destination: Int) {
+        model?.movePages(from: source, to: destination)
+        contentTick &+= 1
+    }
+}
+
+/// The sidebar: page thumbnails (drag to reorder), Contents (the document's outline) and search results.
+struct ReaderSidebar: View {
+    @Bindable var state: ReaderWindowState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Show", selection: $state.sidebarTab) {
+                Text("Pages").tag(ReaderWindowState.SidebarTab.pages)
+                Text("Contents").tag(ReaderWindowState.SidebarTab.contents)
+                if !state.searchQuery.isEmpty {
+                    Text("Search").tag(ReaderWindowState.SidebarTab.search)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+
+            if let model = state.model {
+                switch state.sidebarTab {
+                case .pages: PagesList(state: state, model: model)
+                case .contents: ContentsList(model: model)
+                case .search: SearchResultsList(state: state)
+                }
+            } else {
+                Spacer()
+            }
+        }
+        .frame(minWidth: 160)
+    }
+}
+
+/// Page thumbnails with their numbers. Click to go to a page; drag to reorder (when the document can be changed).
+private struct PagesList: View {
+    let state: ReaderWindowState
+    let model: ReaderModel
+
+    private struct Item: Identifiable {
+        let index: Int
+        let page: PDFPage
+        var id: ObjectIdentifier { ObjectIdentifier(page) }
+    }
+
+    private var items: [Item] {
+        _ = state.contentTick
+        guard let document = model.document, !document.isLocked else { return [] }
+        return (0..<model.pageCount).compactMap { index in document.page(at: index).map { Item(index: index, page: $0) } }
+    }
+
+    var body: some View {
+        List(selection: Binding<ObjectIdentifier?>(
+            get: { items.first { $0.index == model.pageIndex }?.id },
+            set: { id in if let item = items.first(where: { $0.id == id }) { state.go(toPage: item.index) } }
+        )) {
+            ForEach(items) { item in
+                Thumbnail(page: item.page, number: item.index + 1, tick: state.contentTick)
+                    .tag(item.id)
+            }
+            .onMove { source, destination in
+                guard model.canEdit else { return }
+                state.movePages(from: source, to: destination)
+            }
+            .moveDisabled(!model.canEdit)
+        }
+        .listStyle(.sidebar)
+        .accessibilityLabel("Pages")
+    }
+}
+
+private struct Thumbnail: View {
+    let page: PDFPage
+    let number: Int
+    let tick: Int
+    @State private var image: NSImage?
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Group {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    Color(nsColor: .quaternaryLabelColor)
+                }
+            }
+            .frame(maxWidth: 110, maxHeight: 140)
+            .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
+            Text("\(number)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Page \(number)")
+        .task(id: "\(ObjectIdentifier(page).hashValue)-\(tick)") {
+            image = page.thumbnail(of: CGSize(width: 220, height: 280), for: .cropBox)
+        }
+    }
+}
+
+/// The document's outline. Click an entry to go to it.
+private struct ContentsList: View {
+    let model: ReaderModel
+
+    var body: some View {
+        if model.outline.isEmpty {
+            ContentUnavailableView("No Contents", systemImage: "list.bullet.indent",
+                                   description: Text("This document has no table of contents."))
+        } else {
+            List(model.outline, children: \.children) { entry in
+                Button {
+                    model.go(to: entry)
+                } label: {
+                    HStack {
+                        Text(entry.label)
+                            .lineLimit(2)
+                        Spacer(minLength: 8)
+                        if let index = entry.pageIndex {
+                            Text("\(index + 1)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(entry.page == nil)
+            }
+            .listStyle(.sidebar)
+        }
+    }
+}
+
+/// Where the searched words are. Click a result to show it.
+private struct SearchResultsList: View {
+    let state: ReaderWindowState
+
+    var body: some View {
+        if state.searchResults.isEmpty {
+            ContentUnavailableView.search(text: state.searchQuery)
+        } else {
+            List(selection: Binding<Int?>(get: { state.currentResult }, set: { if let index = $0 { state.show(index) } })) {
+                Section("\(state.searchResults.count) found") {
+                    ForEach(Array(state.searchResults.enumerated()), id: \.offset) { index, result in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(pageTitle(of: result))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text(ReaderWindowState.snippet(of: result))
+                                .lineLimit(2)
+                        }
+                        .padding(.vertical, 2)
+                        .tag(index)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+
+    private func pageTitle(of result: PDFSelection) -> String {
+        guard let page = result.pages.first, let index = state.model?.document?.index(for: page), index != NSNotFound else {
+            return "Page"
+        }
+        return "Page \(index + 1)"
+    }
+}

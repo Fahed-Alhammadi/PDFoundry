@@ -1,0 +1,637 @@
+import AppKit
+import PDFKit
+import PencilKit
+import SwiftUI
+
+/// The page canvas in SwiftUI: the PDFView with the markup overlay and the ink view on top.
+struct MacPDFView: NSViewRepresentable {
+    let model: ReaderModel
+
+    func makeNSView(context: Context) -> ReaderCanvasView {
+        ReaderCanvasView(model: model)
+    }
+
+    func updateNSView(_ canvas: ReaderCanvasView, context: Context) {
+        canvas.update()
+    }
+}
+
+/// The PDF page view with two layers over it, all three the same size, so a point means the same in each:
+/// - `overlay` draws the selected mark (box and corner handles), the shape or box being dragged, pending redaction
+///   boxes and the item being placed, and takes the mouse when it is about one of those (or a tool needs the page).
+///   Everywhere else it lets the click through to the PDFView, which selects text, fills form fields and follows
+///   links as usual.
+/// - `ink` takes the mouse while Draw is on.
+///
+/// The model works in the PDFView's coordinates, which on the Mac point up (`isFlipped` is false); so do both layers.
+final class ReaderCanvasView: NSView {
+    let model: ReaderModel
+    let pdfView: PDFView
+    let overlay: MarkupOverlayView
+    let ink: InkView
+    private var clickMonitor: Any?
+    private var scrollObserver: NSObjectProtocol?
+
+    init(model: ReaderModel) {
+        self.model = model
+        pdfView = PDFView()
+        overlay = MarkupOverlayView(model: model, pdfView: pdfView)
+        ink = InkView()
+        super.init(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+
+        pdfView.autoScales = true
+        pdfView.displayMode = .singlePageContinuous
+        pdfView.displaysPageBreaks = true
+        pdfView.pageShadowsEnabled = true
+        pdfView.document = model.document
+        for view in [pdfView, overlay, ink] as [NSView] {
+            view.frame = bounds
+            view.autoresizingMask = [.width, .height]
+            addSubview(view)
+        }
+        ink.isHidden = true
+        ink.onChange = { [weak model] drawing in model?.drawing = drawing }
+        model.pdfView = pdfView
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: pdfView)
+        center.addObserver(self, selector: #selector(selectionChanged), name: .PDFViewSelectionChanged, object: pdfView)
+        center.addObserver(self, selector: #selector(annotationHit), name: .PDFViewAnnotationHit, object: pdfView)
+        center.addObserver(self, selector: #selector(viewportChanged), name: .PDFViewScaleChanged, object: pdfView)
+        center.addObserver(self, selector: #selector(viewportChanged), name: .PDFViewDocumentChanged, object: pdfView)
+        // A form field's text is final once its editor closes.
+        center.addObserver(self, selector: #selector(fieldEditingEnded(_:)), name: NSText.didEndEditingNotification, object: nil)
+        center.addObserver(self, selector: #selector(fieldEditingEnded(_:)), name: NSControl.textDidEndEditingNotification, object: nil)
+        watchScrolling()
+        observeModel()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var isFlipped: Bool { false }
+
+    /// Brings the layers in line with the model: the document shown, the ink view on while drawing, the overlay redrawn.
+    func update() {
+        if pdfView.document !== model.document {
+            pdfView.document = model.document
+            watchScrolling()
+        }
+        let drawing = model.mode == .drawing
+        if ink.isHidden == drawing {
+            ink.isHidden = !drawing
+            if drawing { window?.makeFirstResponder(ink) }
+        }
+        ink.show(model.drawing)
+        overlay.prepare()
+        overlay.needsDisplay = true
+    }
+
+    /// Redraws whenever something the layers show changes.
+    private func observeModel() {
+        withObservationTracking { [weak self] in
+            guard let model = self?.model else { return }
+            _ = model.mode
+            _ = model.toolMode
+            _ = model.selectedAnnotation
+            _ = model.viewportTick
+            _ = model.boxDraft
+            _ = model.pendingRedactions
+            _ = model.placement
+            _ = model.drawing
+            _ = model.document
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.update()
+                self?.observeModel()
+            }
+        }
+    }
+
+    /// The overlay follows the page as it scrolls.
+    private func watchScrolling() {
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        scrollObserver = nil
+        guard let clip = pdfView.documentView?.enclosingScrollView?.contentView else { return }
+        clip.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip,
+                                                                queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.viewportChanged() }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let clickMonitor {
+            NSEvent.removeMonitor(clickMonitor)
+            self.clickMonitor = nil
+        }
+        guard window != nil else { return }
+        if scrollObserver == nil { watchScrolling() }
+        // Clicks the overlay lets through still reach the model, after the PDFView has had them: a click away
+        // from the selected mark deselects it, and a click on a signature field asks for a signature.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            self?.clickedThrough(event)
+            return event
+        }
+    }
+
+    private func clickedThrough(_ event: NSEvent) {
+        guard event.window === window, !isHidden, ink.isHidden else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(point), overlay.hitTest(convert(point, to: superview)) == nil else { return }
+        model.handleTap(at: pdfView.convert(point, from: self))
+    }
+
+    @objc private func viewportChanged() {
+        model.viewportTick &+= 1
+    }
+
+    @objc private func pageChanged() {
+        model.syncPage()
+    }
+
+    @objc private func selectionChanged() {
+        model.hasSelection = !(pdfView.currentSelection?.string ?? "").isEmpty
+    }
+
+    @objc private func annotationHit() {
+        model.scheduleFieldSync()
+    }
+
+    @objc private func fieldEditingEnded(_ notification: Notification) {
+        // Only editors inside this page view (the search field has text too).
+        guard let editor = notification.object as? NSView, editor.isDescendant(of: pdfView) else { return }
+        model.syncFields()
+    }
+}
+
+/// Draws what is selected or being made over the page, and takes the mouse and keyboard for it. See
+/// `ReaderCanvasView`. All model geometry is in the PDFView's space; this view has the same frame, but converts
+/// anyway, so it stays right if that ever changes.
+final class MarkupOverlayView: NSView {
+    private let model: ReaderModel
+    private unowned let pdfView: PDFView
+
+    /// A corner of a box. y points up, so `top` is the larger y.
+    struct Corner: Equatable, CaseIterable {
+        let right: Bool
+        let top: Bool
+        static let allCases = [Corner(right: false, top: true), Corner(right: true, top: true),
+                               Corner(right: false, top: false), Corner(right: true, top: false)]
+
+        func point(of rect: CGRect) -> CGPoint {
+            CGPoint(x: right ? rect.maxX : rect.minX, y: top ? rect.maxY : rect.minY)
+        }
+    }
+
+    /// What the mouse is doing, with everything in the PDFView's space.
+    private enum Drag {
+        case move(start: CGRect, from: CGPoint)
+        case resize(Corner, start: CGRect, from: CGPoint)
+        case box(from: CGPoint)
+        case placeMove(start: CGRect, from: CGPoint)
+        case placeResize(start: CGRect, from: CGPoint)
+    }
+
+    private var drag: Drag?
+
+    static let handleRadius: CGFloat = 5
+    /// How far from a handle or button a click still hits it.
+    static let hitRadius: CGFloat = 9
+
+    init(model: ReaderModel, pdfView: PDFView) {
+        self.model = model
+        self.pdfView = pdfView
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var isFlipped: Bool { false }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // MARK: Geometry
+
+    /// A point of this view in the PDFView's space, and back.
+    private func toPDF(_ point: CGPoint) -> CGPoint { convert(point, to: pdfView) }
+    private func fromPDF(_ rect: CGRect) -> CGRect { convert(rect, from: pdfView) }
+
+    /// The selected mark's box, in this view.
+    private var selectionBox: CGRect? {
+        model.selectionFrame.map { fromPDF($0) }
+    }
+
+    private var showsHandles: Bool {
+        guard let selected = model.selectedAnnotation else { return false }
+        return selected.isMovable && !selected.isComment
+    }
+
+    private func corner(at point: CGPoint) -> Corner? {
+        guard showsHandles, let box = selectionBox else { return nil }
+        return Corner.allCases.first { corner in
+            let spot = corner.point(of: box)
+            return hypot(spot.x - point.x, spot.y - point.y) <= Self.hitRadius
+        }
+    }
+
+    /// The mark under `point` (this view) that the reader can select.
+    private func mark(at point: CGPoint) -> PDFAnnotation? {
+        let spot = toPDF(point)
+        guard let page = pdfView.page(for: spot, nearest: false) else { return nil }
+        return Annotations.mark(at: pdfView.convert(spot, to: page), on: page)
+    }
+
+    /// The remove button of each pending redaction box: at its top-right corner.
+    private var redactionButtons: [(page: Int, position: Int, centre: CGPoint)] {
+        model.pendingRedactionFrames.map { box in
+            let frame = fromPDF(box.frame)
+            return (box.page, box.position, CGPoint(x: frame.maxX, y: frame.maxY))
+        }
+    }
+
+    /// The handle of the item being placed: its bottom-right corner.
+    private var placementHandle: CGPoint? {
+        guard let rect = model.placement?.rect, !rect.isEmpty else { return nil }
+        let frame = fromPDF(rect)
+        return CGPoint(x: frame.maxX, y: frame.minY)
+    }
+
+    /// Whether a click at `point` (this view) is the overlay's to handle.
+    func takesClick(at point: CGPoint) -> Bool {
+        guard model.document != nil, model.canEdit else { return false }
+        switch model.mode {
+        case .drawing:
+            return false
+        case .placing, .shaping, .commenting:
+            return true
+        case .reading:
+            if model.toolMode == .redact { return true }
+            if corner(at: point) != nil { return true }
+            if let box = selectionBox, box.insetBy(dx: -3, dy: -3).contains(point) { return true }
+            return mark(at: point) != nil
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, let superview else { return nil }
+        let local = convert(point, from: superview)
+        guard bounds.contains(local), takesClick(at: local) else { return nil }
+        return self
+    }
+
+    /// Lays out an item waiting to be placed: centred in the visible page area, or beside the last one placed.
+    func prepare() {
+        guard var placement = model.placement, placement.rect.isEmpty else { return }
+        let area = pdfView.bounds
+        let width = min(area.width * 0.5, 240)
+        let height = width / max(placement.aspect, 0.01)
+        var rect = CGRect(x: area.midX - width / 2, y: area.midY - height / 2, width: width, height: height)
+        if let last = model.lastPlacedRect, rect.intersects(last) {
+            if last.minY - 12 - height >= area.minY {
+                rect.origin.y = last.minY - 12 - height
+            } else if last.maxY + 12 + height <= area.maxY {
+                rect.origin.y = last.maxY + 12
+            }
+        }
+        placement.rect = rect
+        model.placement = placement
+    }
+
+    // MARK: Mouse
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        let spot = toPDF(point)
+        drag = nil
+        switch model.mode {
+        case .drawing:
+            break
+        case .placing:
+            guard let rect = model.placement?.rect else { break }
+            if let handle = placementHandle, hypot(handle.x - point.x, handle.y - point.y) <= Self.hitRadius + 4 {
+                drag = .placeResize(start: rect, from: spot)
+            } else if rect.contains(spot) {
+                drag = .placeMove(start: rect, from: spot)
+            }
+        case .shaping:
+            drag = .box(from: spot)
+            model.boxDraft = (spot, spot)
+        case .commenting:
+            model.handleTap(at: spot)
+        case .reading:
+            if model.toolMode == .redact {
+                if let button = redactionButtons.first(where: { hypot($0.centre.x - point.x, $0.centre.y - point.y) <= Self.hitRadius }) {
+                    model.removeRedaction(page: button.page, at: button.position)
+                } else {
+                    drag = .box(from: spot)
+                    model.boxDraft = (spot, spot)
+                }
+            } else if let corner = corner(at: point), let frame = model.selectionFrame {
+                drag = .resize(corner, start: frame, from: spot)
+            } else {
+                // Inside the selected mark's box keeps it (marks may overlap); elsewhere picks the mark there.
+                if !(selectionBox?.insetBy(dx: -3, dy: -3).contains(point) ?? false) {
+                    model.select(at: spot)
+                }
+                guard let selected = model.selectedAnnotation else { break }
+                if event.clickCount == 2, selected.isComment {
+                    model.commentDraft = ReaderModel.CommentDraft(comment: selected.annotation)
+                } else if selected.isMovable, let frame = model.selectionFrame {
+                    drag = .move(start: frame, from: spot)
+                }
+            }
+        }
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let spot = toPDF(convert(event.locationInWindow, from: nil))
+        switch drag {
+        case .move(let start, let from):
+            model.dragSelected(toViewRect: start.offsetBy(dx: spot.x - from.x, dy: spot.y - from.y))
+        case .resize(let corner, let start, let from):
+            let keepsShape = model.selectedAnnotation.map { Annotations.keepsProportion($0.annotation) } ?? false
+            model.dragSelected(toViewRect: Self.resized(start, corner: corner,
+                                                         by: CGSize(width: spot.x - from.x, height: spot.y - from.y),
+                                                         keepsShape: keepsShape))
+        case .box(let from):
+            model.boxDraft = (from, spot)
+        case .placeMove(let start, let from):
+            model.placement?.rect = start.offsetBy(dx: spot.x - from.x, dy: spot.y - from.y)
+        case .placeResize(let start, _):
+            // The top-left corner stays; the width follows the mouse, the height keeps the item's shape.
+            guard let aspect = model.placement?.aspect, aspect > 0 else { break }
+            let width = max(30, spot.x - start.minX)
+            let height = width / aspect
+            model.placement?.rect = CGRect(x: start.minX, y: start.maxY - height, width: width, height: height)
+        case nil:
+            break
+        }
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let spot = toPDF(convert(event.locationInWindow, from: nil))
+        switch drag {
+        case .move, .resize:
+            model.finishDrag()
+        case .box(let from):
+            model.finishBox(from: from, to: spot)
+        case .placeMove, .placeResize, nil:
+            break
+        }
+        drag = nil
+        needsDisplay = true
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        // The page scrolls under the overlay as usual.
+        pdfView.scrollWheel(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        guard model.mode == .reading, model.canEdit else { return nil }
+        if !(selectionBox?.contains(point) ?? false) { model.select(at: toPDF(point)) }
+        guard let selected = model.selectedAnnotation else { return nil }
+        let menu = NSMenu()
+        if selected.isComment {
+            menu.addItem(MenuAction("Open Comment") { [model] in
+                model.commentDraft = ReaderModel.CommentDraft(comment: selected.annotation)
+            }.item)
+        }
+        menu.addItem(MenuAction("Delete \(selected.title)") { [model] in model.deleteSelectedAnnotation() }.item)
+        return menu
+    }
+
+    /// `rect` with `corner` dragged by `delta`; the opposite corner stays put. Stamps and text keep their shape.
+    static func resized(_ rect: CGRect, corner: Corner, by delta: CGSize, keepsShape: Bool) -> CGRect {
+        let minimum: CGFloat = 14
+        var left = rect.minX, right = rect.maxX, bottom = rect.minY, top = rect.maxY
+        if corner.right { right += delta.width } else { left += delta.width }
+        if corner.top { top += delta.height } else { bottom += delta.height }
+        var width = max(minimum, right - left), height = max(minimum, top - bottom)
+        if keepsShape, rect.width > 0, rect.height > 0 {
+            let scale = max(width / rect.width, height / rect.height, minimum / min(rect.width, rect.height))
+            width = rect.width * scale
+            height = rect.height * scale
+        }
+        let x = corner.right ? rect.minX : rect.maxX - width
+        let y = corner.top ? rect.minY : rect.maxY - height
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    // MARK: Keyboard
+
+    override func keyDown(with event: NSEvent) {
+        let shift = event.modifierFlags.contains(.shift)
+        let step: CGFloat = shift ? 10 : 1
+        switch event.keyCode {
+        case 51, 117: // Delete, Forward Delete
+            guard model.selectedAnnotation != nil, model.canEdit else { return super.keyDown(with: event) }
+            model.deleteSelectedAnnotation()
+        case 123, 124, 125, 126: // ← → ↓ ↑
+            guard model.selectionIsMovable, model.canEdit else { return super.keyDown(with: event) }
+            let direction: CGVector = switch event.keyCode {
+            case 123: CGVector(dx: -1, dy: 0)
+            case 124: CGVector(dx: 1, dy: 0)
+            case 125: CGVector(dx: 0, dy: -1)
+            default: CGVector(dx: 0, dy: 1)
+            }
+            model.nudge(dx: direction.dx * step, dy: direction.dy * step)
+        case 53: // Escape
+            if model.mode != .reading {
+                model.cancelMode()
+            } else if model.selectedAnnotation != nil {
+                model.selectedAnnotation = nil
+            } else {
+                super.keyDown(with: event)
+            }
+        case 36, 76: // Return, Enter
+            guard model.mode == .placing else { return super.keyDown(with: event) }
+            model.commitPlacement()
+        default:
+            super.keyDown(with: event)
+        }
+        needsDisplay = true
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawRedactions()
+        drawDraft()
+        drawSelection()
+        drawPlacement()
+    }
+
+    private func drawRedactions() {
+        guard model.toolMode == .redact || model.pendingRedactionCount > 0 else { return }
+        for box in model.pendingRedactionFrames {
+            let frame = fromPDF(box.frame)
+            NSColor.systemRed.withAlphaComponent(0.12).setFill()
+            frame.fill()
+            NSColor.systemRed.setStroke()
+            let outline = NSBezierPath(rect: frame.insetBy(dx: 1, dy: 1))
+            outline.lineWidth = 2
+            outline.stroke()
+        }
+        guard model.toolMode == .redact else { return }
+        for button in redactionButtons {
+            let circle = CGRect(x: button.centre.x - 8, y: button.centre.y - 8, width: 16, height: 16)
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: circle).fill()
+            NSColor.white.setStroke()
+            let cross = NSBezierPath()
+            cross.lineWidth = 1.8
+            cross.lineCapStyle = .round
+            cross.move(to: CGPoint(x: circle.midX - 3.5, y: circle.midY - 3.5))
+            cross.line(to: CGPoint(x: circle.midX + 3.5, y: circle.midY + 3.5))
+            cross.move(to: CGPoint(x: circle.midX - 3.5, y: circle.midY + 3.5))
+            cross.line(to: CGPoint(x: circle.midX + 3.5, y: circle.midY - 3.5))
+            cross.stroke()
+        }
+    }
+
+    private func drawDraft() {
+        guard let draft = model.boxDraft else { return }
+        let from = convert(draft.from, from: pdfView), to = convert(draft.to, from: pdfView)
+        let rect = CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y))
+        if model.mode == .shaping {
+            model.shapeColor.setStroke()
+            let path: NSBezierPath
+            switch model.shapeKind {
+            case .rectangle: path = NSBezierPath(rect: rect)
+            case .ellipse: path = NSBezierPath(ovalIn: rect)
+            case .line, .arrow:
+                path = NSBezierPath()
+                path.move(to: from)
+                path.line(to: to)
+                path.lineCapStyle = .round
+            }
+            path.lineWidth = 2
+            path.stroke()
+        } else {
+            NSColor.systemRed.withAlphaComponent(0.12).setFill()
+            rect.fill()
+            NSColor.systemRed.setStroke()
+            let outline = NSBezierPath(rect: rect)
+            outline.lineWidth = 2
+            outline.setLineDash([5, 3], count: 2, phase: 0)
+            outline.stroke()
+        }
+    }
+
+    private func drawSelection() {
+        guard let box = selectionBox?.insetBy(dx: -3, dy: -3) else { return }
+        NSColor.controlAccentColor.withAlphaComponent(0.06).setFill()
+        box.fill()
+        NSColor.controlAccentColor.setStroke()
+        let outline = NSBezierPath(rect: box)
+        outline.lineWidth = 1.5
+        outline.stroke()
+        guard showsHandles, let frame = selectionBox else { return }
+        for corner in Corner.allCases {
+            let spot = corner.point(of: frame)
+            let circle = CGRect(x: spot.x - Self.handleRadius, y: spot.y - Self.handleRadius,
+                                width: Self.handleRadius * 2, height: Self.handleRadius * 2)
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: circle).fill()
+            let ring = NSBezierPath(ovalIn: circle)
+            ring.lineWidth = 1.5
+            ring.stroke()
+        }
+    }
+
+    private func drawPlacement() {
+        guard model.mode == .placing, let placement = model.placement, !placement.rect.isEmpty else { return }
+        NSColor.black.withAlphaComponent(0.06).setFill()
+        bounds.fill()
+        let frame = fromPDF(placement.rect)
+        switch placement.content {
+        case .image(let image):
+            image.draw(in: frame)
+        case .text(let text):
+            let font = NSFont(name: "Helvetica", size: max(6, frame.height * 0.62)) ?? .systemFont(ofSize: max(6, frame.height * 0.62))
+            let size = (text as NSString).size(withAttributes: [.font: font])
+            (text as NSString).draw(at: CGPoint(x: frame.minX + 3, y: frame.midY - size.height / 2),
+                                    withAttributes: [.font: font, .foregroundColor: NSColor.black])
+        }
+        NSColor.controlAccentColor.setStroke()
+        let outline = NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4)
+        outline.lineWidth = 1.5
+        outline.setLineDash([6, 4], count: 2, phase: 0)
+        outline.stroke()
+        if let handle = placementHandle {
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(ovalIn: CGRect(x: handle.x - 7, y: handle.y - 7, width: 14, height: 14)).fill()
+        }
+    }
+}
+
+/// A menu item that runs a closure.
+final class MenuAction: NSObject {
+    let item: NSMenuItem
+    private let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.action = action
+        item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        super.init()
+        item.target = self
+        item.action = #selector(run)
+        // The item keeps its runner alive.
+        item.representedObject = self
+    }
+
+    @objc private func run() { action() }
+}
+
+// MARK: - Mac editing actions on the model
+
+extension ReaderModel {
+    /// Moves the selected mark by `dx`, `dy` page points in the direction they point on the screen (y up), as one
+    /// Undo step: the arrow keys (1 pt, with Shift 10 pt). On a rotated page the move follows the screen, not the
+    /// page's own axes. The mark stays on the page.
+    func nudge(dx: CGFloat, dy: CGFloat) {
+        guard let selected = selectedAnnotation, selected.isMovable, dx != 0 || dy != 0 else { return }
+        var delta = CGVector(dx: dx, dy: dy)
+        if let pdfView {
+            let origin = pdfView.convert(CGPoint.zero, to: selected.page)
+            let moved = pdfView.convert(CGPoint(x: dx, y: dy), to: selected.page)
+            let vector = CGVector(dx: moved.x - origin.x, dy: moved.y - origin.y)
+            let length = hypot(vector.dx, vector.dy), wanted = hypot(dx, dy)
+            if length > 0 {
+                // Rounded, so ten nudges of 1 pt make exactly 10 pt.
+                func tidy(_ value: CGFloat) -> CGFloat { (value * 1000).rounded() / 1000 }
+                delta = CGVector(dx: tidy(vector.dx / length * wanted), dy: tidy(vector.dy / length * wanted))
+            }
+        }
+        let bounds = selected.annotation.bounds.offsetBy(dx: delta.dx, dy: delta.dy)
+        moveSelected(to: Self.kept(bounds, inside: selected.page.bounds(for: .cropBox)))
+    }
+
+    /// Moves the pages at `source` to before `destination` (as a list's move does), from the sidebar. Like the
+    /// page organiser, the steps before can't be undone one by one afterwards. Pending redaction boxes ask first.
+    func movePages(from source: IndexSet, to destination: Int) {
+        guard canEdit, let document, !source.isEmpty, !askAboutRedactions(before: .organizePages) else { return }
+        var order = (0..<document.pageCount).compactMap { document.page(at: $0) }
+        let moving = source.sorted().filter { $0 < order.count }.map { order[$0] }
+        let insertAt = destination - source.filter { $0 < destination }.count
+        order.removeAll { page in moving.contains { $0 === page } }
+        order.insert(contentsOf: moving, at: max(0, min(insertAt, order.count)))
+        var changed = false
+        for (index, page) in order.enumerated() {
+            let current = document.index(for: page)
+            guard current != index, current != NSNotFound else { continue }
+            document.removePage(at: current)
+            document.insert(page, at: index)
+            changed = true
+        }
+        if changed { pagesDidChange() }
+    }
+}

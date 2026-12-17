@@ -11,10 +11,20 @@ final class PDFoundryDocument: NSDocument {
 
     /// The open document's model. Set by reading (and replaced when the document is reverted to the file or to a
     /// version), so it is nil only before the first read.
+    ///
+    /// `model.url` is the file as it was first read and does not follow a rename or move in Finder; the window
+    /// title and any name made from the document use `fileURL` / `displayName`, which do.
     private(set) var model: ReaderModel?
 
     /// Called after a revert replaced `model`, so the window can show the new one.
     var modelDidChange: (() -> Void)?
+
+    /// Called whenever the document's contents change (an edit, Undo, Redo), so the window can redraw thumbnails.
+    var contentDidChange: (() -> Void)?
+
+    /// A password handed from a document to its duplicate while the duplicate is read, so the copy of a protected
+    /// file opens without asking again. Set only for the length of `duplicate()`.
+    private static var handedPassword: String?
 
     /// The password the file was opened with, so a revert or a version opens without asking again. In memory only,
     /// for as long as the document is open.
@@ -61,8 +71,8 @@ final class PDFoundryDocument: NSDocument {
         guard let document = PDFDocument(data: data) else { throw PDFoundryError.unreadable(name) }
         var unlockedWith: String?
         if document.isLocked {
-            if let password, document.unlock(withPassword: password) {
-                unlockedWith = password
+            if let known = password ?? Self.handedPassword, document.unlock(withPassword: known) {
+                unlockedWith = known
             } else {
                 var wrong = false
                 while unlockedWith == nil {
@@ -90,25 +100,31 @@ final class PDFoundryDocument: NSDocument {
     // MARK: Writing
 
     /// The bytes the model produces: the document with every edit, re-encrypted with its password if it has one.
+    /// A form field still being typed in is taken first, so a save never misses the last value typed.
     override func data(ofType typeName: String) throws -> Data {
+        model?.syncFields()
         guard let data = model?.documentData() else {
             throw CocoaError(.fileWriteUnknown)
         }
         return data
     }
 
+    override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        super.updateChangeCount(change)
+        contentDidChange?()
+    }
+
+    /// Duplicate (File menu, or Duplicate offered for a file that can't be written): the copy of a protected file is
+    /// opened with the same password instead of asking for it again.
+    override func duplicate() throws -> NSDocument {
+        Self.handedPassword = password
+        defer { Self.handedPassword = nil }
+        return try super.duplicate()
+    }
+
     // MARK: Windows
 
-    /// A plain window for now; the reader window is built on top of this.
     override func makeWindowControllers() {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: true
-        )
-        window.isReleasedWhenClosed = false
-        window.center()
-        addWindowController(NSWindowController(window: window))
+        addWindowController(DocumentWindowController(document: self))
     }
 }

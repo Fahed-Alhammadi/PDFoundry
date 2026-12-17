@@ -425,8 +425,12 @@ final class ReaderModel {
             image = captured.image(from: rect, scale: 3)
         }
         #else
+        // The Mac's ink view keeps strokes in the PDFView's space, where y points up; PencilKit renders with y
+        // pointing down. Mirrored first, so the stamp comes out the right way up (as `InkView.uprightImage` does).
+        let mirrored = captured.transformed(using: CGAffineTransform(scaleX: 1, y: -1))
+        let source = CGRect(x: rect.minX, y: -rect.maxY, width: rect.width, height: rect.height)
         (NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance {
-            image = captured.image(from: rect, scale: 3)
+            image = mirrored.image(from: source, scale: 3)
         }
         #endif
         if let annotation = PDFOperations.stamp(image, on: page, bounds: pdfView.convert(rect, to: page)) {
