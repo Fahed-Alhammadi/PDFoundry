@@ -245,6 +245,38 @@ struct ReaderWindowTests {
         #expect(model.mode == .shaping, "the tool stays on for the next one")
     }
 
+    // MARK: Page analysis
+
+    @Test func pdfKitPageAnalysisIsOff() throws {
+        let document = try open(try file())
+        let (canvas, _, _) = try canvas(for: document)
+        defer { document.close() }
+        try #require(canvas.pdfView.responds(to: NSSelectorFromString("setDocumentAnalysisEnabled:")),
+                     "PDFView no longer has the switch: check whether its page analysis can still starve GCD")
+        #expect(canvas.pdfView.value(forKey: "documentAnalysisEnabled") as? Bool == false)
+    }
+
+    /// With PDFKit's own page analysis on, about 55 documents opened at once left every dispatch thread waiting for
+    /// Vision for ever, and the next Draw hung the main thread. Now dispatch work still runs with 70 open.
+    @Test func manyOpenDocumentsLeaveDispatchThreadsFree() throws {
+        var open: [(PDFoundryDocument, NSWindow)] = []
+        for index in 0..<70 {
+            let document = try self.open(try file("Many \(index).pdf"))
+            let (_, _, window) = try canvas(for: document)
+            open.append((document, window))
+        }
+        defer {
+            for (document, window) in open {
+                window.close()
+                document.close()
+            }
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        let ran = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async { ran.signal() }
+        #expect(ran.wait(timeout: .now() + 10) == .success, "a dispatch thread was free")
+    }
+
     // MARK: Drawing
 
     @Test func drawnStrokeCommitsToThePageUnderIt() throws {

@@ -45,6 +45,7 @@ final class ReaderCanvasView: NSView {
         ink = InkView()
         super.init(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
 
+        Self.turnOffPageAnalysis(of: pdfView)
         pdfView.autoScales = true
         pdfView.displayMode = .singlePageContinuous
         pdfView.displaysPageBreaks = true
@@ -76,6 +77,18 @@ final class ReaderCanvasView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Turns off the page analysis PDFKit runs by itself on the Mac (Vision text and form recognition of every page
+    /// shown). Each document analyses on its own serial queue, and each waiting page blocks a dispatch thread until
+    /// Vision has room; with about 55 or more documents opened at once, the 64 threads GCD allows all wait, the
+    /// analysis that holds Vision's slot cannot get the thread it needs, and nothing finishes again. Anything else
+    /// that needs a dispatch thread then waits for ever too, such as PencilKit loading its paper texture the first
+    /// time Draw is committed (the main thread hung there). PDFoundry reads text only when asked, with Make
+    /// Searchable. The switch is not public API, so it is used only when PDFView still answers to it.
+    static func turnOffPageAnalysis(of view: PDFView) {
+        guard view.responds(to: NSSelectorFromString("setDocumentAnalysisEnabled:")) else { return }
+        view.setValue(false, forKey: "documentAnalysisEnabled")
+    }
 
     override var isFlipped: Bool { false }
 
