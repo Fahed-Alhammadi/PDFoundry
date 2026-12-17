@@ -357,14 +357,6 @@ struct ReaderWindowTests {
         override var isFlipped: Bool { true }
     }
 
-    /// Records the answers NSDocument's close question gets.
-    private final class CloseRecorder: NSObject {
-        var answers: [Bool] = []
-        @objc func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
-            answers.append(shouldClose)
-        }
-    }
-
     private func waitUntil(_ condition: () -> Bool) async {
         for _ in 0..<150 where !condition() {
             try? await Task.sleep(for: .milliseconds(20))
@@ -486,7 +478,8 @@ struct ReaderWindowTests {
         let document = try open(try file())
         let controller = DocumentWindowController(document: document)
         document.addWindowController(controller)
-        defer { document.close() }
+        defer { try? NSFileVersion.removeOtherVersionsOfItem(at: document.fileURL!); document.close() }
+        document.versionWarning = ScriptedVersionWarning(true)
         let model = try #require(document.model)
         model.addRedaction(CGRect(x: 80, y: 650, width: 100, height: 30), page: 0)
         let recorder = CloseRecorder()
@@ -525,11 +518,12 @@ struct ReaderWindowTests {
     }
 
     @Test(arguments: [ReaderWindowState.LeaveAnswer.apply, .discard, .cancel])
-    func revertWithRedactionBoxesAsksFirst(_ answer: ReaderWindowState.LeaveAnswer) throws {
+    func revertWithRedactionBoxesAsksFirst(_ answer: ReaderWindowState.LeaveAnswer) async throws {
         let document = try open(try file())
         let controller = DocumentWindowController(document: document)
         document.addWindowController(controller)
-        defer { document.close() }
+        defer { try? NSFileVersion.removeOtherVersionsOfItem(at: document.fileURL!); document.close() }
+        document.versionWarning = ScriptedVersionWarning(true)
         let model = try #require(document.model)
         var reverts: [Bool] = []
         document.revertAfterQuestion = { browse, _ in reverts.append(browse) }
@@ -543,6 +537,8 @@ struct ReaderWindowTests {
         #expect(model.leaveRequest == .revert)
         #expect(reverts == [true], "not reverted before the answer")
         controller.state.answerLeave(answer)
+        // Apply saves the file first (and deletes its older versions), then the revert goes on.
+        await waitUntil { reverts.count == 2 || answer == .cancel }
         if answer == .cancel {
             #expect(reverts == [true])
             #expect(model.pendingRedactionCount == 1)
@@ -550,5 +546,13 @@ struct ReaderWindowTests {
             #expect(reverts == [true, false])
             #expect(model.pendingRedactionCount == 0)
         }
+    }
+}
+
+/// Stands in for NSDocumentController in `canClose`: records each answer.
+final class CloseRecorder: NSObject {
+    var answers: [Bool] = []
+    @objc func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        answers.append(shouldClose)
     }
 }

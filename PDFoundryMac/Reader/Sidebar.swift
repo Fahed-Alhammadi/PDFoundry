@@ -195,19 +195,37 @@ final class ReaderWindowState {
 
     /// The answer to "Apply the redactions?", asked before something that would lose or change the waiting boxes
     /// (as on iOS): Apply blacks them out, Discard drops them, and either way what was asked for then happens;
-    /// Cancel keeps the boxes and stops it.
+    /// Cancel keeps the boxes and stops it. Apply on a saved file first warns that older versions will be deleted:
+    /// what was asked for goes on only once no boxes are left waiting.
     func answerLeave(_ answer: LeaveAnswer) {
         guard let model, let request = model.leaveRequest else { return }
-        let pagesBefore = pageList
-        // Applied redactions replace pages and Undo/Redo may change them: the search is found again.
-        defer { if pageList != pagesBefore { refreshSearch() } }
         model.leaveRequest = nil
+        let pagesBefore = pageList
         switch answer {
-        case .apply: model.applyRedactions()
+        case .apply:
+            if let redactionApplier {
+                Task {
+                    await redactionApplier()
+                    finishLeave(request, answer: answer, model: model, pagesBefore: pagesBefore)
+                }
+                return
+            }
+            model.applyRedactions()
         case .discard: model.discardRedactions()
         case .cancel: break
         }
-        let goOn = answer != .cancel
+        finishLeave(request, answer: answer, model: model, pagesBefore: pagesBefore)
+    }
+
+    private func finishLeave(_ request: ReaderModel.LeaveRequest, answer: LeaveAnswer, model: ReaderModel,
+                             pagesBefore: [ObjectIdentifier]) {
+        // Applied redactions replace pages and Undo/Redo may change them: the search is found again.
+        defer {
+            if pageList != pagesBefore { refreshSearch() }
+            contentTick &+= 1
+        }
+        // Boxes still waiting (the Versions warning was cancelled, or applying failed) stop it, like Cancel.
+        let goOn = answer != .cancel && model.pendingRedactionCount == 0
         switch request {
         case .closeRedact:
             if goOn { model.toolMode = .none }
@@ -226,8 +244,57 @@ final class ReaderWindowState {
         case .leaveDocument, .revert:
             resolveLeave(goOn)
         case .removePassword:
-            break
+            if goOn { askToRemovePassword = true }
         }
+    }
+
+    // MARK: Hiding content for good (Redact, Protect)
+
+    /// Applies the waiting boxes the document's way (warning, save, older versions deleted) and reports a problem
+    /// itself. Nil: the boxes are applied in the model only (no document, as in some tests).
+    @ObservationIgnored var redactionApplier: (() async -> Void)?
+
+    /// Protects the document the document's way (warning, save, older versions deleted); returns a message when it
+    /// didn't work. Nil: the model is protected directly.
+    @ObservationIgnored var protector: ((String) async -> String?)?
+
+    /// Apply in the Redact row, after "Apply Redactions?".
+    func applyRedactions() {
+        guard let model, model.pendingRedactionCount > 0 else { return }
+        let pagesBefore = pageList
+        let finish = { [weak self] in
+            guard let self else { return }
+            if self.pageList != pagesBefore { self.refreshSearch() }
+            self.contentTick &+= 1
+        }
+        if let redactionApplier {
+            Task {
+                await redactionApplier()
+                finish()
+            }
+        } else {
+            model.applyRedactions()
+            finish()
+        }
+    }
+
+    /// The Protect sheet is showing.
+    var showProtect = false
+    /// "Remove the password?" is showing.
+    var askToRemovePassword = false
+
+    /// Protect in the sheet: nil when it worked or the warning was cancelled (the sheet closes), else what went wrong.
+    func protect(password: String) async -> String? {
+        guard let model else { return "There is no document." }
+        if let protector { return await protector(password) }
+        return model.protect(with: password) ? nil : (model.errorMessage ?? "The document couldn't be protected.")
+    }
+
+    /// Remove Password (after its question): the document is saved without a password from now on. Older versions
+    /// are kept.
+    func removePassword() {
+        askToRemovePassword = false
+        model?.removePassword()
         contentTick &+= 1
     }
 }

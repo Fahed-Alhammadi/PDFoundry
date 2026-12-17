@@ -138,6 +138,76 @@ final class PDFoundryDocument: NSDocument {
         return try super.duplicate()
     }
 
+    // MARK: Hiding content for good (Redact, Protect)
+
+    /// How Apply Redaction or Password-protect ended.
+    enum HidingOutcome: Equatable {
+        /// Done, the file saved and its older versions deleted (or, for a document with no file yet, done in the
+        /// document only: it has no versions).
+        case done
+        /// Cancel in the Versions warning: nothing changed.
+        case cancelled
+        /// Not done, or done but not saved or the versions not deleted: what to tell the user.
+        case failed(String)
+    }
+
+    /// Asks before older versions are deleted. Tests put in their own answer.
+    var versionWarning: any VersionWarning = VersionWarningAlert()
+
+    /// Apply Redaction: older versions of the file still show what the boxes cover, so after a warning
+    /// (Continue / Cancel) the boxes are blacked out, the document is saved at once, and the older versions are
+    /// deleted. Undo in the window still brings the pages back while it is open.
+    func applyRedactionsRemovingVersions() async -> HidingOutcome {
+        guard let model, model.canEdit, model.pendingRedactionCount > 0 else {
+            return .failed("There are no redaction boxes to apply.")
+        }
+        return await hideRemovingVersions {
+            model.applyRedactions()
+            return model.pendingRedactionCount == 0 ? nil : "The redactions couldn't be applied."
+        }
+    }
+
+    /// Password-protect: older versions of the file can be opened without the password, so after a warning
+    /// (Continue / Cancel) the document is protected, saved at once, and its older versions are deleted.
+    /// Remove Password never deletes versions.
+    func protectRemovingVersions(password newPassword: String) async -> HidingOutcome {
+        guard let model, model.canEdit else { return .failed("This document can't be changed.") }
+        guard !model.isProtected else { return .failed("This document already has a password.") }
+        guard !newPassword.isEmpty else { return .failed("Enter a password.") }
+        return await hideRemovingVersions {
+            guard model.protect(with: newPassword) else { return "The document couldn't be protected." }
+            password = newPassword
+            return nil
+        }
+    }
+
+    /// Warns, runs `change` (which returns a message when it didn't work), saves and deletes the older versions.
+    /// A document with no file yet has no versions: no warning, and it is saved when the user saves it.
+    private func hideRemovingVersions(_ change: () -> String?) async -> HidingOutcome {
+        guard let url = fileURL else {
+            return change().map(HidingOutcome.failed) ?? .done
+        }
+        // On top of a sheet that is still open (Protect), else the window: a second sheet on the window itself
+        // would wait for the first to close.
+        var window = windowForSheet
+        while let sheet = window?.attachedSheet { window = sheet }
+        guard await versionWarning.confirmRemovingVersions(in: window) else { return .cancelled }
+        if let problem = change() { return .failed(problem) }
+        do {
+            try await save(to: url, ofType: fileType ?? "com.adobe.pdf", for: .saveOperation)
+        } catch {
+            return .failed("The document couldn't be saved, so its older versions were kept. \(error.localizedDescription)")
+        }
+        // The save may follow a rename; use where the file is now.
+        let saved = fileURL ?? url
+        do {
+            try VersionCleaner.removeOlderVersions(of: saved, presenter: self)
+        } catch {
+            return .failed("The older versions of this file couldn't be deleted. \(error.localizedDescription)")
+        }
+        return .done
+    }
+
     // MARK: Waiting redaction boxes
 
     /// Redaction boxes are held in the model until applied; closing the window or reverting would lose them. As on

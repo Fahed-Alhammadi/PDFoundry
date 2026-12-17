@@ -80,6 +80,7 @@ targets:
       # The reader's model (its host saves on the Mac) and the list of tools.
       - PDFoundry/Features/Reader/ReaderModel.swift
       - PDFoundry/Features/Tools/PDFTool.swift
+      - PDFoundry/Features/Tools/ProtectForm.swift
     info:
       path: PDFoundryMac/Resources/Info.plist
       properties:

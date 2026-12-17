@@ -33,6 +33,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         state.model = document.model
         state.showSidebar = { [weak self] in self?.setSidebar(visible: true) }
         state.resolveLeave = { [weak document] proceed in document?.resolveLeave(proceed: proceed) }
+        state.redactionApplier = { [weak document] in
+            guard let document else { return }
+            if case .failed(let message) = await document.applyRedactionsRemovingVersions() {
+                document.model?.errorMessage = message
+            }
+        }
+        state.protector = { [weak document] password in
+            guard let document else { return nil }
+            if case .failed(let message) = await document.protectRemovingVersions(password: password) { return message }
+            return nil
+        }
         state.documentName = { [weak document] in
             guard let document else { return "Untitled" }
             return document.fileURL?.deletingPathExtension().lastPathComponent ?? document.displayName
@@ -170,6 +181,33 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc func showDocumentInfo(_ sender: Any?) {}
+
+    /// Protect with Password… can be chosen: the document can be changed and has no password yet.
+    var canProtect: Bool {
+        guard let model = state.model, model.document != nil else { return false }
+        return model.canEdit && !model.isProtected
+    }
+
+    /// Remove Password can be chosen: the document can be changed and has a password.
+    var canRemovePassword: Bool {
+        guard let model = state.model, model.document != nil else { return false }
+        return model.canEdit && model.isProtected
+    }
+
+    /// Protect with Password…: the sheet with the password twice (for the menu bar).
+    @objc func protectDocument(_ sender: Any?) {
+        guard canProtect else { return }
+        state.model?.cancelMode()
+        state.showProtect = true
+    }
+
+    /// Remove Password: asks first (and, with redaction boxes waiting, about them before that).
+    @objc func removeDocumentPassword(_ sender: Any?) {
+        guard canRemovePassword, let model = state.model else { return }
+        model.cancelMode()
+        if model.askAboutRedactions(before: .removePassword) { return }
+        state.askToRemovePassword = true
+    }
 
     @objc func undoEdit(_ sender: Any?) {
         guard !state.isReadOnly else { return }

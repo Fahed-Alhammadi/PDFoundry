@@ -78,7 +78,8 @@ private struct ReaderContent: View {
             }
         }
         .alert("Apply Redactions?", isPresented: $state.askToApplyRedactions) {
-            Button("Apply", role: .destructive) { model.applyRedactions() }
+            // On a saved file the Versions warning follows.
+            Button("Apply", role: .destructive) { state.applyRedactions() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(MarkupRow.redactionWarning)
@@ -90,6 +91,15 @@ private struct ReaderContent: View {
             Button("Cancel", role: .cancel) { state.answerLeave(.cancel) }
         } message: {
             Text(MarkupRow.redactionWarning)
+        }
+        .sheet(isPresented: $state.showProtect) {
+            ProtectSheet(name: state.documentName()) { password in await state.protect(password: password) }
+        }
+        .confirmationDialog("Remove the password from “\(state.documentName())”?", isPresented: $state.askToRemovePassword) {
+            Button("Remove Password", role: .destructive) { state.removePassword() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Anyone who has the file will be able to open it.")
         }
         .alert("Couldn't Make the Change", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
@@ -466,5 +476,74 @@ private struct CommentSheet: View {
             }
         }
         .padding(20)
+    }
+}
+
+/// Protect with Password…: the password twice and the warning, as on iOS. The password stays in this sheet's memory
+/// until it is handed to `onProtect`; it is never saved anywhere. On a saved file the Versions warning follows.
+private struct ProtectSheet: View {
+    let name: String
+    /// Protects the document; returns an error message, or nil when it worked or was cancelled.
+    let onProtect: (String) async -> String?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var form = ProtectForm()
+    @State private var isWorking = false
+    @State private var errorMessage: String?
+    @FocusState private var focus: Field?
+
+    private enum Field { case password, confirm }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Protect “\(name)” with a Password")
+                .font(.headline)
+            Form {
+                SecureField("Password:", text: $form.password)
+                    .focused($focus, equals: .password)
+                    .onSubmit { focus = .confirm }
+                SecureField("Confirm:", text: $form.confirm)
+                    .focused($focus, equals: .confirm)
+                    .onSubmit { if form.canProtect { protect() } }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                if form.mismatch {
+                    Text("The passwords don't match.").foregroundStyle(.red)
+                }
+                if let errorMessage {
+                    Text(errorMessage).foregroundStyle(.red)
+                }
+                Label(ProtectForm.warning, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Protect", action: protect)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!form.canProtect || isWorking)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .onAppear { focus = .password }
+    }
+
+    private func protect() {
+        guard form.canProtect, !isWorking else { return }
+        isWorking = true
+        let password = form.password
+        Task {
+            defer { isWorking = false }
+            if let error = await onProtect(password) {
+                errorMessage = error
+            } else {
+                form = ProtectForm()
+                dismiss()
+            }
+        }
     }
 }

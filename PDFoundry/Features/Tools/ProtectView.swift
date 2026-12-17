@@ -1,18 +1,6 @@
 import PDFKit
 import SwiftUI
 
-/// What the Protect sheet asks for: the same password twice.
-struct ProtectForm {
-    var password = ""
-    var confirm = ""
-
-    static let warning = "If you forget the password, the file can't be opened, and it can't be recovered."
-
-    var canProtect: Bool { !password.isEmpty && password == confirm }
-    /// Shown once both fields have something in them but don't match.
-    var mismatch: Bool { !password.isEmpty && !confirm.isEmpty && password != confirm }
-}
-
 /// Password-protect, from the Tools tab or the reader's More menu: the password twice and the warning. The file is
 /// replaced only once both fields match and the user taps Protect. The password stays in this sheet's memory
 /// until it is handed to `onProtect`; it is never saved anywhere.

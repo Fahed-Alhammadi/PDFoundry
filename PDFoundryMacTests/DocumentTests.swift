@@ -109,6 +109,7 @@ struct DocumentTests {
 
     @Test func readWriteRoundTrip() throws {
         let document = try open(try plainFile())
+        defer { document.close() }
         try highlight(in: document)
 
         let data = try document.data(ofType: Self.pdfType)
@@ -121,6 +122,7 @@ struct DocumentTests {
 
     @Test func editMarksDocumentEdited() throws {
         let document = try open(try plainFile())
+        defer { document.close() }
         #expect(!document.isDocumentEdited)
         try highlight(in: document)
         #expect(document.isDocumentEdited)
@@ -128,6 +130,7 @@ struct DocumentTests {
 
     @Test func undoAndRedoKeepTheDocumentEdited() throws {
         let document = try open(try plainFile())
+        defer { document.close() }
         try highlight(in: document)
         let model = try #require(document.model)
         model.undo()
@@ -140,6 +143,7 @@ struct DocumentTests {
     @Test func savedDocumentIsNoLongerEdited() async throws {
         let url = try plainFile()
         let document = try open(url)
+        defer { document.close() }
         try highlight(in: document)
         try await document.save(to: url, ofType: Self.pdfType, for: .autosaveInPlaceOperation)
         #expect(!document.isDocumentEdited)
@@ -150,6 +154,7 @@ struct DocumentTests {
     @Test func saveKeepsTheEarlierVersion() async throws {
         let url = try plainFile()
         let document = try open(url)
+        defer { document.close() }
         try highlight(in: document)
         try await document.save(to: url, ofType: Self.pdfType, for: .saveOperation)
         // NSDocument stores the version in the background.
@@ -166,6 +171,7 @@ struct DocumentTests {
         let password = "open-me"
         let prompt = ScriptedPasswords([password])
         let document = try await withPasswords(prompt) { try open(try protectedFile(password)) }
+        defer { document.close() }
         #expect(prompt.asked.map(\.wrong) == [false])
         #expect(prompt.asked.first?.name == "Secret.pdf")
         let model = try #require(document.model)
@@ -185,6 +191,7 @@ struct DocumentTests {
     @Test func restrictedDocumentIsReadOnly() async throws {
         let prompt = ScriptedPasswords([])
         let document = try await withPasswords(prompt) { try open(try restrictedFile()) }
+        defer { document.close() }
         #expect(prompt.asked.isEmpty, "a file with restrictions only opens without asking")
         #expect(document.isReadOnlyPDF)
         #expect(document.model?.canEdit == false)
@@ -199,6 +206,7 @@ struct DocumentTests {
             .ownerPasswordOption: "owner", .userPasswordOption: "user", .accessPermissionsOption: NSNumber(value: 0),
         ]))
         let document = try await withPasswords(ScriptedPasswords(["user"])) { try open(url) }
+        defer { document.close() }
         #expect(document.isReadOnlyPDF)
         #expect(document.model?.canEdit == false)
     }
@@ -209,6 +217,7 @@ struct DocumentTests {
         let prompt = ScriptedPasswords([password])
         try await withPasswords(prompt) {
             let document = try open(url)
+            defer { document.close() }
             try highlight(in: document)
             try document.revert(toContentsOf: url, ofType: Self.pdfType)
             #expect(prompt.asked.count == 1, "the password entered at opening is used again")
@@ -229,6 +238,7 @@ struct DocumentTests {
     @Test func renamedFileIsFollowed() async throws {
         let url = try plainFile()
         let document = try open(url)
+        defer { document.close() }
         try highlight(in: document)
         try await document.save(to: url, ofType: Self.pdfType, for: .autosaveInPlaceOperation)
 
@@ -248,6 +258,7 @@ struct DocumentTests {
     @Test func deletedFileKeepsItsEdits() async throws {
         let url = try plainFile()
         let document = try open(url)
+        defer { document.close() }
         try highlight(in: document)
         try FileManager.default.removeItem(at: url)
 
@@ -260,6 +271,7 @@ struct DocumentTests {
     @Test func outsideChangeIsNotOverwritten() async throws {
         let url = try plainFile()
         let document = try open(url)
+        defer { document.close() }
         try highlight(in: document)
         try await document.save(to: url, ofType: Self.pdfType, for: .autosaveInPlaceOperation)
 
@@ -297,6 +309,7 @@ struct DocumentTests {
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         }
         let document = try open(url)
+        defer { document.close() }
         try highlight(in: document)
 
         var refusal: NSError?
@@ -318,6 +331,7 @@ struct DocumentTests {
         let url = try protectedFile("right")
         let prompt = ScriptedPasswords(["wrong", "also wrong", "right"])
         let document = try await withPasswords(prompt) { try open(url) }
+        defer { document.close() }
         #expect(prompt.asked.map(\.wrong) == [false, true, true])
         #expect(document.model?.canEdit == true)
     }
