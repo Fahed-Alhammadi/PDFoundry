@@ -110,6 +110,11 @@ final class ReaderModel {
         case cropped([(PDFPage, CGRect)])
         /// The document's information (title, author…) changed, with all of it from before.
         case info([AnyHashable: Any])
+        #if os(macOS)
+        /// Pages moved, added, deleted or rotated by the Mac's page organizer: every page as it was before, in order,
+        /// with its rotation. The page objects (and their marks) are kept, so Undo puts the same pages back.
+        case pages([(PDFPage, Int)])
+        #endif
     }
 
     /// A page put in place of another one. `moved` are annotations carried over from the old page to the new one,
@@ -833,6 +838,12 @@ final class ReaderModel {
             let now = document?.documentAttributes ?? [:]
             document?.documentAttributes = attributes
             return .info(now)
+        #if os(macOS)
+        case .pages(let layout):
+            let now = pageLayout
+            arrangePages { document in Self.arrange(document, as: layout) }
+            return .pages(now)
+        #endif
         case .fields(let changed):
             let now = changed.map { ($0.0, FormFields.value(of: $0.0) ?? $0.1) }
             // Back to front, so a radio group ends as it was.
@@ -1454,3 +1465,80 @@ final class ReaderModel {
     }
     #endif
 }
+
+#if os(macOS)
+// MARK: Page organizer (Mac)
+
+extension ReaderModel {
+    /// Every page in order, with its rotation.
+    fileprivate var pageLayout: [(PDFPage, Int)] {
+        guard let document else { return [] }
+        return (0..<document.pageCount).compactMap { document.page(at: $0) }.map { ($0, $0.rotation) }
+    }
+
+    /// Puts exactly `layout`'s pages in `document`, in that order, with those rotations.
+    fileprivate static func arrange(_ document: PDFDocument, as layout: [(PDFPage, Int)]) {
+        for (index, (page, _)) in layout.enumerated() {
+            let current = document.index(for: page)
+            guard current != index else { continue }
+            if current != NSNotFound, current < document.pageCount { document.removePage(at: current) }
+            document.insert(page, at: min(index, document.pageCount))
+        }
+        while document.pageCount > layout.count { document.removePage(at: document.pageCount - 1) }
+        for (page, rotation) in layout where page.rotation != rotation { page.rotation = rotation }
+    }
+
+    /// Runs `change` with the document out of the page view (PDFView can crash in its layout when pages change
+    /// under it after a search; search highlights point at the old pages, so they go), then shows the same page
+    /// again, or the one now in its place, and reads the fields and the outline again.
+    fileprivate func arrangePages(_ change: (PDFDocument) -> Void) {
+        guard let document else { return }
+        let view = pdfView
+        let shownPage = view?.currentPage
+        let shownIndex = pageIndex
+        view?.highlightedSelections = nil
+        view?.clearSelection()
+        view?.document = nil
+        change(document)
+        if let view {
+            view.document = document
+            if let shownPage, document.index(for: shownPage) != NSNotFound {
+                view.go(to: shownPage)
+            } else if let page = document.page(at: min(shownIndex, max(0, document.pageCount - 1))) {
+                view.go(to: page)
+            }
+        }
+        prepareFields()
+        readOutline()
+        pageCount = document.pageCount
+        pdfView?.layoutDocumentView()
+        syncPage()
+    }
+
+    /// Changes the pages (their order, which pages there are, their rotation) as one Undo step, and saves. Returns
+    /// false when nothing changed, or when it can't be done: the document can't be edited, the change would leave
+    /// no page, or redaction boxes are waiting (they are kept by page number, so the caller asks about them first).
+    @discardableResult
+    func changePages(_ change: (PDFDocument) -> Void) -> Bool {
+        guard canEdit, let document, pendingRedactionCount == 0, mode == .reading else { return false }
+        syncFields()
+        selectedAnnotation = nil
+        let before = pageLayout
+        var changed = false
+        arrangePages { document in
+            change(document)
+            if document.pageCount == 0 {
+                Self.arrange(document, as: before)
+                return
+            }
+            let after = (0..<document.pageCount).compactMap { document.page(at: $0) }
+            changed = after.count != before.count
+                || zip(after, before).contains { $0 !== $1.0 || $0.rotation != $1.1 }
+        }
+        guard changed, document.pageCount > 0 else { return false }
+        record(.pages(before))
+        return true
+    }
+}
+#endif
+

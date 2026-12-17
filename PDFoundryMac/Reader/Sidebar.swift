@@ -113,6 +113,32 @@ final class ReaderWindowState {
     /// A sidebar reorder waiting for the answer about redaction boxes.
     @ObservationIgnored private var pendingReorder: (source: IndexSet, destination: Int)?
 
+    // MARK: Page organizer
+
+    /// The page organizer sheet is showing.
+    var showOrganizer = false
+    /// The organizer was asked for while redaction boxes wait: it opens once they are applied or discarded.
+    @ObservationIgnored private var organizerWaits = false
+    /// The document's name as the window shows it (it follows a rename), for documents made from it (Extract).
+    @ObservationIgnored var documentName: () -> String = { "Untitled" }
+
+    /// Pages in the toolbar (⇧⌘P). With redaction boxes waiting, asks Apply / Discard / Cancel first, as on iOS.
+    func openOrganizer() {
+        guard let model, model.canEdit, model.document != nil else { return }
+        if model.askAboutRedactions(before: .organizePages) {
+            organizerWaits = true
+            return
+        }
+        organizerWaits = false
+        showOrganizer = true
+    }
+
+    /// The organizer closed: thumbnails are drawn again and an active search is run again for the new pages.
+    func organizerClosed() {
+        contentTick &+= 1
+        if !searchQuery.isEmpty { search(searchQuery) }
+    }
+
     // MARK: Waiting redaction boxes
 
     enum LeaveAnswer { case apply, discard, cancel }
@@ -142,8 +168,11 @@ final class ReaderWindowState {
             if answer == .discard { model.redo() }
         case .organizePages:
             let reorder = pendingReorder
+            let organizer = organizerWaits
             pendingReorder = nil
+            organizerWaits = false
             if goOn, let reorder { movePages(from: reorder.source, to: reorder.destination) }
+            if goOn, organizer { showOrganizer = true }
         case .leaveDocument, .revert:
             resolveLeave(goOn)
         case .removePassword:

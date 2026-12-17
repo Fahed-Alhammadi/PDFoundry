@@ -691,34 +691,4 @@ extension ReaderModel {
         let bounds = selected.annotation.bounds.offsetBy(dx: delta.dx, dy: delta.dy)
         moveSelected(to: Self.kept(bounds, inside: selected.page.bounds(for: .cropBox)))
     }
-
-    /// Moves the pages at `source` to before `destination` (as a list's move does), from the sidebar. Like the
-    /// page organiser, the steps before can't be undone one by one afterwards. Pending redaction boxes ask first.
-    func movePages(from source: IndexSet, to destination: Int) {
-        guard canEdit, let document, !source.isEmpty, !askAboutRedactions(before: .organizePages) else { return }
-        var order = (0..<document.pageCount).compactMap { document.page(at: $0) }
-        let moving = source.sorted().filter { $0 < order.count }.map { order[$0] }
-        let insertAt = destination - source.filter { $0 < destination }.count
-        order.removeAll { page in moving.contains { $0 === page } }
-        order.insert(contentsOf: moving, at: max(0, min(insertAt, order.count)))
-        guard order.enumerated().contains(where: { document.index(for: $1) != $0 }) else { return }
-        // Out of the page view while pages move (as the model does when it swaps pages): PDFView can crash in its
-        // layout when pages change under it after a search. Search highlights point at the old order; they go.
-        let shownPage = pdfView?.currentPage
-        let view = pdfView
-        view?.highlightedSelections = nil
-        view?.clearSelection()
-        view?.document = nil
-        for (index, page) in order.enumerated() {
-            let current = document.index(for: page)
-            guard current != index, current != NSNotFound else { continue }
-            document.removePage(at: current)
-            document.insert(page, at: index)
-        }
-        if let view {
-            view.document = document
-            if let shownPage, document.index(for: shownPage) != NSNotFound { view.go(to: shownPage) }
-        }
-        pagesDidChange()
-    }
 }

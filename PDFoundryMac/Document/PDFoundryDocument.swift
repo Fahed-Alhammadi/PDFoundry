@@ -65,8 +65,24 @@ final class PDFoundryDocument: NSDocument {
         }
     }
 
+    /// A new document made from `pdf` (Extract, Merge…), not saved anywhere yet: it is titled `name`, marked edited
+    /// (closing it asks to save, ⌘S asks where), and has no file until the user saves it.
+    convenience init(untitled pdf: PDFDocument, name: String) throws {
+        self.init()
+        guard let data = pdf.dataRepresentation() else { throw PDFoundryError.nothingToSave }
+        untitledName = name
+        fileType = "com.adobe.pdf"
+        try load(data)
+        displayName = name
+        updateChangeCount(.changeDone)
+    }
+
+    /// The name of a new document that has no file yet, for its model's title.
+    private var untitledName: String?
+
     private func load(_ data: Data) throws {
-        let url = fileURL ?? readingURL ?? URL(filePath: NSTemporaryDirectory()).appending(path: "Untitled.pdf")
+        let fallback = (untitledName ?? "Untitled") + ".pdf"
+        let url = fileURL ?? readingURL ?? URL(filePath: NSTemporaryDirectory()).appending(path: fallback)
         let name = url.lastPathComponent
         guard let document = PDFDocument(data: data) else { throw PDFoundryError.unreadable(name) }
         var unlockedWith: String?

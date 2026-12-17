@@ -53,6 +53,9 @@ private struct ReaderContent: View {
         .sheet(isPresented: Binding(get: { state.textPrompt != nil }, set: { if !$0 { state.textPrompt = nil } })) {
             TextPromptSheet(title: state.textPromptTitle, text: state.textPrompt ?? "") { text in model.beginPlacing(text: text) }
         }
+        .sheet(isPresented: $state.showOrganizer, onDismiss: { state.organizerClosed() }) {
+            OrganizerView(model: model, documentName: state.documentName())
+        }
         .sheet(item: $state.signatureRequest) { kind in
             SignatureSheet(store: state.signatureLibrary.store(for: kind)) { image in model.beginPlacing(signature: image) }
         }

@@ -33,6 +33,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         state.model = document.model
         state.showSidebar = { [weak self] in self?.setSidebar(visible: true) }
         state.resolveLeave = { [weak document] proceed in document?.resolveLeave(proceed: proceed) }
+        state.documentName = { [weak document] in
+            guard let document else { return "Untitled" }
+            return document.fileURL?.deletingPathExtension().lastPathComponent ?? document.displayName
+        }
 
         let sidebar = NSHostingController(rootView: ReaderSidebar(state: state))
         sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
@@ -100,8 +104,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let toolMode = model?.toolMode ?? .none
         toolbarController.set(ReaderToolbar.markup, enabled: editable, on: toolMode == .markup || toolMode == .redact)
         toolbarController.set(ReaderToolbar.fillSign, enabled: editable, on: toolMode == .fillSign)
-        // The page organiser (Task 7) and Document Info (Task 11) are not built yet.
-        toolbarController.set(ReaderToolbar.pages, enabled: false)
+        toolbarController.set(ReaderToolbar.pages, enabled: editable)
+        // Document Info (Task 11) is not built yet.
         toolbarController.set(ReaderToolbar.info, enabled: false)
         toolbarController.set(ReaderToolbar.undo, enabled: editable && (model?.canUndo ?? false))
         toolbarController.set(ReaderToolbar.redo, enabled: editable && (model?.canRedo ?? false))
@@ -158,7 +162,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         refreshToolbar()
     }
 
-    @objc func organizePages(_ sender: Any?) {}
+    /// Pages (toolbar, ⇧⌘P): the page organizer sheet. With redaction boxes waiting, the window asks first.
+    @objc func organizePages(_ sender: Any?) {
+        guard !state.isReadOnly else { return }
+        state.model?.cancelMode()
+        state.openOrganizer()
+    }
 
     @objc func showDocumentInfo(_ sender: Any?) {}
 
@@ -187,7 +196,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// The document window. Until the menu bar is built (it will carry these), it answers ⌥⌘S (sidebar) and ⌘F (find),
+/// The document window. Until the menu bar is built (it will carry these), it answers ⌥⌘S (sidebar), ⌘F (find) and
+/// ⇧⌘P (page organizer),
 /// and sends Undo and Redo to the reader (the document has no undo manager of its own).
 final class DocumentWindow: NSWindow {
     private var readerController: DocumentWindowController? { windowController as? DocumentWindowController }
@@ -197,6 +207,10 @@ final class DocumentWindow: NSWindow {
         let key = event.charactersIgnoringModifiers?.lowercased()
         if flags == [.command, .option], key == "s" {
             readerController?.toggleReaderSidebar(nil)
+            return true
+        }
+        if flags == [.command, .shift], key == "p" {
+            readerController?.organizePages(nil)
             return true
         }
         if flags == [.command], key == "f" {
