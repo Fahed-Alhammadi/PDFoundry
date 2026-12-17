@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.servicesMenu = menu.items.first?.submenu?.item(withTitle: "Services")?.submenu
         NSApp.windowsMenu = menu.item(withTitle: "Window")?.submenu
         NSApp.helpMenu = menu.item(withTitle: "Help")?.submenu
+        // Settings › General › Appearance.
+        Appearance.applySaved()
         // Copies shared from documents with no file in an earlier run (the test host may be sharing right now).
         if !Self.isTestHost { PDFoundryDocument.removeSharedCopies() }
     }
@@ -41,6 +43,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Window › PDFoundry.
     @objc func showStartWindow(_ sender: Any?) {
         StartWindowController.shared.showStart()
+    }
+
+    // MARK: Settings and About
+
+    /// PDFoundry › Settings… (⌘,).
+    @objc func showSettingsWindow(_ sender: Any?) {
+        SettingsWindowController.shared.show()
+    }
+
+    /// PDFoundry › About PDFoundry.
+    @objc func showAboutWindow(_ sender: Any?) {
+        AboutWindowController.shared.show()
     }
 
     // MARK: Quit

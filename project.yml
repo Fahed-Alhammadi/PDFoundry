@@ -73,6 +73,9 @@ targets:
       - path: PDFoundryMac
         excludes:
           - Resources/Info.plist
+      # Shown by About › Software license.
+      - path: LICENSE
+        buildPhase: resources
       # The shared Core, made portable by Core/Platform.swift. The iPhone/iPad library stays iOS-only.
       - path: PDFoundry/Core
         excludes:

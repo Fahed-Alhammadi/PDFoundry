@@ -81,10 +81,12 @@ final class SignatureSheetModel {
     /// Counts picks, so an older pick still decoding can't replace a newer one.
     @ObservationIgnored private var picks = 0
 
-    init(store: SignatureStore, purpose: Purpose = .use) {
+    /// Starts on `start` when given (Settings' New Signature opens the pad), else on the saved list, or the pad when
+    /// nothing is saved yet.
+    init(store: SignatureStore, purpose: Purpose = .use, start: Screen? = nil) {
         self.store = store
         self.purpose = purpose
-        screen = store.signatures.isEmpty ? .pad : .list
+        screen = start ?? (store.signatures.isEmpty ? .pad : .list)
     }
 
     var kind: SignatureKind { store.kind }
@@ -190,9 +192,14 @@ struct SignatureSheet: View {
     @State private var dropTargeted = false
     @Environment(\.dismiss) private var dismiss
 
-    init(store: SignatureStore, purpose: SignatureSheetModel.Purpose = .use, onPick: @escaping (NSImage) -> Void) {
+    /// The picture file the sheet opens first (Settings' Choose Image… asks for it before the sheet shows).
+    private let file: URL?
+
+    init(store: SignatureStore, purpose: SignatureSheetModel.Purpose = .use, start: SignatureSheetModel.Screen? = nil,
+         opening file: URL? = nil, onPick: @escaping (NSImage) -> Void) {
         self.onPick = onPick
-        _model = State(initialValue: SignatureSheetModel(store: store, purpose: purpose))
+        self.file = file
+        _model = State(initialValue: SignatureSheetModel(store: store, purpose: purpose, start: start))
     }
 
     var body: some View {
@@ -234,6 +241,9 @@ struct SignatureSheet: View {
         }
         .onChange(of: model.removeBackground) {
             Task { await model.process() }
+        }
+        .task {
+            if let file { await model.open(file: file) }
         }
     }
 
@@ -290,12 +300,7 @@ struct SignatureSheet: View {
 
     /// The system open panel, on this sheet: one picture.
     private func chooseImage() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.prompt = "Choose"
-        panel.message = model.kind == .initials ? "Choose a picture of your initials." : "Choose a picture of your signature."
+        let panel = Self.imagePanel(for: model.kind)
         let model = model
         let done: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
@@ -306,6 +311,17 @@ struct SignatureSheet: View {
         } else {
             panel.begin(completionHandler: done)
         }
+    }
+
+    /// The open panel for one picture of a signature or initials.
+    static func imagePanel(for kind: SignatureKind) -> NSOpenPanel {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.prompt = "Choose"
+        panel.message = kind == .initials ? "Choose a picture of your initials." : "Choose a picture of your signature."
+        return panel
     }
 }
 
