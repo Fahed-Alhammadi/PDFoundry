@@ -77,6 +77,7 @@ targets:
       path: PDFoundryMac/Resources/Info.plist
       properties:
         CFBundleDisplayName: PDFoundry
+        NSPrincipalClass: NSApplication
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
@@ -88,6 +89,11 @@ targets:
               - com.adobe.pdf
     entitlements:
       path: PDFoundryMac/Resources/PDFoundryMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.files.bookmarks.app-scope: true
+        com.apple.security.network.client: true
     settings:
       base:
         MARKETING_VERSION: "2.0.0"
