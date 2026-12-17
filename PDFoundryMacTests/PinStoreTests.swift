@@ -68,6 +68,56 @@ struct PinStoreTests {
         #expect(same(PinStore(file: pinsFile).pinned, [b]), "dropped on disk too")
     }
 
+    /// How many pins are kept on disk (listed or not).
+    private func keptCount() throws -> Int {
+        try JSONDecoder().decode([Data].self, from: Data(contentsOf: pinsFile)).count
+    }
+
+    @Test func pinOnADiskThatIsntConnectedIsKept() throws {
+        let a = try file("A.pdf")
+        let offline = PinStore(file: pinsFile, volumeIsMounted: { _ in false })
+        try offline.pin(a)
+        // As if its disk were ejected: the file can't be found, but its disk isn't there either.
+        try FileManager.default.removeItem(at: a)
+        offline.refresh()
+        #expect(offline.pinned.isEmpty, "not listed")
+        #expect(try keptCount() == 1, "but kept for when the disk is back")
+        #expect(PinStore(file: pinsFile, volumeIsMounted: { _ in false }).pinned.isEmpty)
+        #expect(try keptCount() == 1)
+        // The disk is there and the file isn't: gone.
+        #expect(PinStore(file: pinsFile, volumeIsMounted: { _ in true }).pinned.isEmpty)
+        #expect(try keptCount() == 0)
+    }
+
+    @Test func volumeOfABookmarkIsReadFromIt() throws {
+        let a = try file("A.pdf")
+        let bookmark = try a.bookmarkData(options: [], includingResourceValuesForKeys: [.volumeURLKey], relativeTo: nil)
+        #expect(PinStore.isVolumeMounted(bookmark))
+    }
+
+    @Test func aPlainBookmarkOnlyInsideTheContainer() throws {
+        struct NoScope: Error {}
+        let container = URL(filePath: "/Users/someone/Library/Containers/app/Data", directoryHint: .isDirectory)
+        let scoped: (URL) throws -> Data = { _ in throw NoScope() }
+        let plain: (URL) throws -> Data = { _ in Data([1]) }
+        #expect(try PinStore.bookmark(for: container.appending(path: "tmp/A.pdf"), in: container, scoped: scoped, plain: plain) == Data([1]))
+        #expect(throws: PinStore.PinError.self) {
+            try PinStore.bookmark(for: URL(filePath: "/Users/someone/Documents/A.pdf"), in: container, scoped: scoped, plain: plain)
+        }
+        #expect(try PinStore.bookmark(for: URL(filePath: "/x/A.pdf"), in: container, scoped: { _ in Data([2]) }, plain: plain) == Data([2]))
+    }
+
+    @Test func aPinThatFailsIsReported() throws {
+        let model = StartModel(pins: PinStore(file: pinsFile))
+        var messages: [String] = []
+        model.report = { messages.append($0) }
+        // A file the app has no access to (and that doesn't exist): no bookmark can be made.
+        model.togglePin(URL(filePath: "/nonexistent-\(UUID().uuidString)/Report.pdf"))
+        #expect(messages.count == 1)
+        #expect(messages.first?.contains("Report") == true)
+        #expect(model.pinned.isEmpty)
+    }
+
     @Test func startWindowListsPinnedFilesOnce() throws {
         let a = try file("A.pdf"), b = try file("B.pdf")
         let pins = PinStore(file: pinsFile)

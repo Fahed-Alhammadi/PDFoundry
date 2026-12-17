@@ -8,7 +8,10 @@ struct ExportImagesSheet: View {
     let close: () -> Void
 
     @State private var plan: ExportPlan
-    @State private var isWorking = false
+    @State private var task: Task<Void, Never>?
+    /// This sheet's window, for the folder panel's sheet.
+    @State private var sheetWindow: NSWindow?
+    private var isWorking: Bool { task != nil }
     @State private var errorMessage: String?
 
     init(input: ToolInput, close: @escaping () -> Void) {
@@ -54,8 +57,12 @@ struct ExportImagesSheet: View {
             HStack {
                 if isWorking { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel", action: close)
-                    .keyboardShortcut(.cancelAction)
+                // Stops the work too: nothing is written after Cancel.
+                Button("Cancel") {
+                    task?.cancel()
+                    close()
+                }
+                .keyboardShortcut(.cancelAction)
                 Button("Export…", action: export)
                     .keyboardShortcut(.defaultAction)
                     .disabled(plan.summary == nil || isWorking)
@@ -63,20 +70,24 @@ struct ExportImagesSheet: View {
         }
         .padding(20)
         .frame(width: 420)
+        .background(WindowReader { window in Task { @MainActor in sheetWindow = window } })
     }
 
     private func export() {
         guard case .success(let pages) = plan.chosen, !pages.isEmpty else { return }
         let plan = plan
-        isWorking = true
-        Task {
-            defer { isWorking = false }
-            guard let folder = await MacTools.panels.chooseFolder(title: "Export as Images",
-                                                                  message: "Choose where to save the pictures.") else { return }
+        let input = input
+        let window = sheetWindow
+        task = Task {
+            defer { task = nil }
             do {
-                let written = try await MacTools.exportImages(input, pages: pages, png: plan.png, dpi: plan.dpi, into: folder)
+                guard let written = try await MacTools.exportImages(input, pages: pages, png: plan.png, dpi: plan.dpi,
+                                                                    on: window) else { return }
+                guard !Task.isCancelled else { return }
                 close()
                 NSWorkspace.shared.activateFileViewerSelecting(written)
+            } catch is CancellationError {
+                // Cancel: nothing was put in the folder.
             } catch {
                 errorMessage = error.localizedDescription
             }

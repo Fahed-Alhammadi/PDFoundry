@@ -21,7 +21,7 @@ enum MacTools {
 
     /// Shows a tool's sheet: on `document`'s window, else on the start window.
     static var present: (ToolSheet, PDFoundryDocument?) -> Void = { sheet, document in
-        ToolSheetHost.present(sheet, on: hostWindow(for: document))
+        ToolSheetHost.present(sheet, for: document, on: hostWindow(for: document))
     }
 
     /// Tells the user why a tool can't go on.
@@ -309,6 +309,26 @@ enum MacTools {
         }
     }
 
+    /// Split…: asks for a folder (a sheet on `window`), then writes the parts there. Nil: Cancel in the panel.
+    /// Cancelling the task stops it: nothing is written after that.
+    static func split(_ input: ToolInput, into parts: [[Int]], on window: NSWindow?) async throws -> [URL]? {
+        guard let folder = await panels.chooseFolder(title: "Split PDF", message: "Choose where to save the parts.",
+                                                     on: window) else { return nil }
+        try Task.checkCancellation()
+        let data = try splitParts(input, into: parts)
+        try Task.checkCancellation()
+        return try writeParts(data, baseName: input.name, into: folder)
+    }
+
+    /// Export…: asks for a folder (a sheet on `window`), then makes the pictures there. Nil: Cancel in the panel.
+    /// Cancelling the task stops it: nothing is moved into the folder after that.
+    static func exportImages(_ input: ToolInput, pages: [Int], png: Bool, dpi: CGFloat, on window: NSWindow?) async throws -> [URL]? {
+        guard let folder = await panels.chooseFolder(title: "Export as Images", message: "Choose where to save the pictures.",
+                                                     on: window) else { return nil }
+        try Task.checkCancellation()
+        return try await exportImages(input, pages: pages, png: png, dpi: dpi, into: folder)
+    }
+
     /// Export as Images: the chosen pages (zero-based) as pictures in `folder`, named as on iOS ("<name> page 1.png"),
     /// never over an existing file ("<name> page 1 2.png" then).
     static func exportImages(_ input: ToolInput, pages: [Int], png: Bool, dpi: CGFloat, into folder: URL) async throws -> [URL] {
@@ -475,8 +495,8 @@ protocol ToolPanels {
     func choosePDFs(title: String, multiple: Bool) async -> [URL]
     /// Pictures for Create from Images. Empty: Cancel.
     func chooseImages() async -> [URL]
-    /// The folder for Split's parts or the exported pictures. Nil: Cancel.
-    func chooseFolder(title: String, message: String) async -> URL?
+    /// The folder for Split's parts or the exported pictures, as a sheet on `window` (the tool's sheet). Nil: Cancel.
+    func chooseFolder(title: String, message: String, on window: NSWindow?) async -> URL?
 }
 
 /// The real panels. The sandbox gives the app access to what the user chooses for as long as it runs.
@@ -503,7 +523,7 @@ struct OpenPanels: ToolPanels {
         return await run(panel)
     }
 
-    func chooseFolder(title: String, message: String) async -> URL? {
+    func chooseFolder(title: String, message: String, on window: NSWindow?) async -> URL? {
         let panel = NSOpenPanel()
         panel.title = title
         panel.message = message
@@ -512,13 +532,19 @@ struct OpenPanels: ToolPanels {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        return await run(panel).first
+        return await run(panel, on: window).first
     }
 
-    private func run(_ panel: NSOpenPanel) async -> [URL] {
+    /// Runs the panel as a sheet on `window` (so the tool's sheet waits for it), or on its own.
+    private func run(_ panel: NSOpenPanel, on window: NSWindow? = nil) async -> [URL] {
         await withCheckedContinuation { continuation in
-            panel.begin { response in
+            let done: (NSApplication.ModalResponse) -> Void = { response in
                 continuation.resume(returning: response == .OK ? panel.urls : [])
+            }
+            if let window {
+                panel.beginSheetModal(for: window, completionHandler: done)
+            } else {
+                panel.begin(completionHandler: done)
             }
         }
     }

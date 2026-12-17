@@ -21,6 +21,8 @@ final class StartWindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 420)
         window.tabbingMode = .disallowed
+        // Window › PDFoundry already lists it.
+        window.isExcludedFromWindowsMenu = true
         window.setFrameAutosaveName("PDFoundry start window")
         super.init(window: window)
         window.delegate = self
@@ -80,6 +82,14 @@ final class StartModel {
         }
     }
 
+    /// Tells the user why something didn't work; tests record it.
+    var report: (String) -> Void = { message in
+        let alert = NSAlert()
+        alert.messageText = "Couldn't Pin the File"
+        alert.informativeText = message
+        alert.runModal()
+    }
+
     init(pins: PinStore = .shared) {
         self.pins = pins
     }
@@ -103,7 +113,11 @@ final class StartModel {
         if pins.isPinned(url) {
             pins.unpin(url)
         } else {
-            try? pins.pin(url)
+            do {
+                try pins.pin(url)
+            } catch {
+                report(error.localizedDescription)
+            }
         }
         refresh()
     }
@@ -321,7 +335,7 @@ private struct FileRow: View {
             }
         }
         .padding(.vertical, 2)
-        .task(id: url) { load() }
+        .task(id: url) { await load() }
     }
 
     private var detail: String {
@@ -330,13 +344,23 @@ private struct FileRow: View {
         return "\(folder) · \(modified.formatted(date: .abbreviated, time: .omitted))"
     }
 
-    private func load() {
+    private func load() async {
+        let (date, image) = await Self.preview(of: url)
+        modified = date
+        thumbnail = image.map { NSImage(cgImage: $0, size: .zero) }
+    }
+
+    /// The file's date and a small picture of its first page, read away from the main thread (a protected file has
+    /// no picture: its icon is shown).
+    @concurrent
+    private nonisolated static func preview(of url: URL) async -> (Date?, CGImage?) {
         FileAccess.with(url) {
-            modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            // A protected file has no picture: its icon is shown.
-            guard let document = PDFDocument(url: url), !document.isLocked, let page = document.page(at: 0),
-                  let image = PageImage.image(of: page, dpi: 20) else { return }
-            thumbnail = NSImage(cgImage: image, size: .zero)
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            guard let document = PDFDocument(url: url), !document.isLocked, let page = document.page(at: 0) else {
+                return (date, nil)
+            }
+            let picture = page.thumbnail(of: CGSize(width: 60, height: 76), for: .cropBox)
+            return (date, picture.cgImage(forProposedRect: nil, context: nil, hints: nil))
         }
     }
 }

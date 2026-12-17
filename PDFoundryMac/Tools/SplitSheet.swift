@@ -8,7 +8,10 @@ struct SplitSheet: View {
     let close: () -> Void
 
     @State private var plan: SplitPlan
-    @State private var isWorking = false
+    @State private var task: Task<Void, Never>?
+    /// This sheet's window, for the folder panel's sheet.
+    @State private var sheetWindow: NSWindow?
+    private var isWorking: Bool { task != nil }
     @State private var errorMessage: String?
 
     init(input: ToolInput, close: @escaping () -> Void) {
@@ -49,8 +52,12 @@ struct SplitSheet: View {
             HStack {
                 if isWorking { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel", action: close)
-                    .keyboardShortcut(.cancelAction)
+                // Stops the work too: nothing is written after Cancel.
+                Button("Cancel") {
+                    task?.cancel()
+                    close()
+                }
+                .keyboardShortcut(.cancelAction)
                 Button("Split…", action: split)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!plan.canSplit || isWorking)
@@ -58,20 +65,22 @@ struct SplitSheet: View {
         }
         .padding(20)
         .frame(width: 420)
+        .background(WindowReader { window in Task { @MainActor in sheetWindow = window } })
     }
 
     private func split() {
         guard case .success(let parts) = plan.parts, !parts.isEmpty else { return }
-        isWorking = true
-        Task {
-            defer { isWorking = false }
-            guard let folder = await MacTools.panels.chooseFolder(title: "Split PDF",
-                                                                  message: "Choose where to save the parts.") else { return }
+        let input = input
+        let window = sheetWindow
+        task = Task {
+            defer { task = nil }
             do {
-                let data = try MacTools.splitParts(input, into: parts)
-                let written = try MacTools.writeParts(data, baseName: input.name, into: folder)
+                guard let written = try await MacTools.split(input, into: parts, on: window) else { return }
+                guard !Task.isCancelled else { return }
                 close()
                 NSWorkspace.shared.activateFileViewerSelecting(written)
+            } catch is CancellationError {
+                // Cancel: nothing was written.
             } catch {
                 errorMessage = error.localizedDescription
             }

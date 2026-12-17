@@ -8,8 +8,8 @@ enum ToolSheetHost {
     /// Sheets on screen, kept until they close.
     private static var open: Set<NSWindow> = []
 
-    static func present(_ sheet: ToolSheet, on parent: NSWindow?) {
-        let document = (parent?.windowController as? DocumentWindowController)?.document as? PDFoundryDocument
+    /// `document`: the one the tool runs on (in-place tools), as `MacTools.present` was given it.
+    static func present(_ sheet: ToolSheet, for document: PDFoundryDocument?, on parent: NSWindow?) {
         present(on: parent) { close in
             content(for: sheet, document: document, close: close)
         }

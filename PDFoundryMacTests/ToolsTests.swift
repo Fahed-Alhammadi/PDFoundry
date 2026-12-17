@@ -152,6 +152,71 @@ struct ToolsTests {
         #expect(written.allSatisfy { $0.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL })
     }
 
+    /// Waits (a few turns of the main actor) until the held folder panel is up.
+    private func waitForPanel(_ panels: FakePanels) async {
+        for _ in 0..<200 where !panels.isShowingFolderPanel { await Task.yield() }
+    }
+
+    private func contents(_ url: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
+    }
+
+    @Test func cancellingSplitWhileTheFolderPanelIsUpWritesNothing() async throws {
+        let output = folder.appending(path: "Parts")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let panels = FakePanels(folder: output)
+        panels.holdsFolder = true
+        let input = ToolInput(name: "A", data: MarkupFixture.textPDF(["1", "2"]), password: nil, pageCount: 2)
+        try await withSeams(panels: panels) { _ in
+            let task = Task { try await MacTools.split(input, into: [[0], [1]], on: nil) }
+            await waitForPanel(panels)
+            #expect(panels.asked == ["Split PDF"])
+            task.cancel()
+            panels.answerFolder()
+            let result = await task.result
+            #expect(throws: CancellationError.self) { try result.get() }
+        }
+        #expect(try contents(output).isEmpty, "nothing written after Cancel")
+
+        // Not cancelled: written.
+        let done = FakePanels(folder: output)
+        try await withSeams(panels: done) { _ in
+            let written = try #require(try await MacTools.split(input, into: [[0], [1]], on: nil))
+            #expect(names(written) == ["A (part 1).pdf", "A (part 2).pdf"])
+        }
+        // Cancel in the panel: nothing.
+        try await withSeams(panels: FakePanels(folder: nil)) { _ in
+            let written = try await MacTools.split(input, into: [[0]], on: nil)
+            #expect(written == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func cancellingExportWritesNothing(afterTheFolderIsChosen: Bool) async throws {
+        let output = folder.appending(path: "Pictures \(afterTheFolderIsChosen)")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: output.appending(path: "Other.txt"))
+        let panels = FakePanels(folder: output)
+        panels.holdsFolder = true
+        let input = ToolInput(name: "A", data: MarkupFixture.textPDF((1...8).map { "Page \($0)" }), password: nil, pageCount: 8)
+        try await withSeams(panels: panels) { _ in
+            let task = Task { try await MacTools.exportImages(input, pages: Array(0..<8), png: true, dpi: 300, on: nil) }
+            await waitForPanel(panels)
+            if afterTheFolderIsChosen {
+                // The folder is chosen and the pictures are being made when Cancel comes.
+                panels.answerFolder()
+                await Task.yield()
+                task.cancel()
+            } else {
+                task.cancel()
+                panels.answerFolder()
+            }
+            let result = await task.result
+            #expect(throws: CancellationError.self) { try result.get() }
+        }
+        #expect(try contents(output) == ["Other.txt"], "the folder is as it was")
+    }
+
     // MARK: New untitled documents, the source never written
 
     @Test func compressOpensUntitledAndLeavesSourceAlone() async throws {
@@ -501,8 +566,21 @@ final class FakePanels: ToolPanels {
         return images
     }
 
-    func chooseFolder(title: String, message: String) async -> URL? {
+    /// When set, the folder panel stays up until `answerFolder()`.
+    var holdsFolder = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func chooseFolder(title: String, message: String, on window: NSWindow?) async -> URL? {
         asked.append(title)
+        if holdsFolder { await withCheckedContinuation { waiting = $0 } }
         return folder
     }
+
+    /// The user picks the folder in a held panel.
+    func answerFolder() {
+        waiting?.resume()
+        waiting = nil
+    }
+
+    var isShowingFolderPanel: Bool { waiting != nil }
 }
