@@ -105,13 +105,15 @@ struct MenuTests {
     @Test func standardItemsAreThere() throws {
         let menu = MainMenu.build()
         let titles = Set(items(menu).map(\.title))
-        for title in ["About PDFoundry", "Check for Updates…", "Open Recent", "Rename…", "Move To…", "Revert To",
+        for title in ["About PDFoundry", "Check for Updates…", "Rename…", "Move To…", "Revert To",
                       "Export as Images…", "Share", "Cut", "Copy", "Paste", "Delete", "Select All", "Actual Size",
                       "Pages", "Contents", "Enter Full Screen", "Minimize", "PDFoundry Help", "Send Feedback",
                       "Website", "Privacy Policy", "Password-protect…", "Remove Password", "Import from iPhone"] {
             #expect(titles.contains(title), "\(title) is missing")
         }
-        let recent = try #require(items(menu).first { $0.title == "Open Recent" }?.submenu)
+        // AppKit adds Open Recent to the installed menu bar itself (see TestHostHygieneTests).
+        let installed = try #require(NSApp.mainMenu?.item(withTitle: "File")?.submenu)
+        let recent = try #require(installed.items.first { $0.title == "Open Recent" }?.submenu)
         #expect(recent.items.contains { $0.action == #selector(NSDocumentController.clearRecentDocuments(_:)) })
         // NSDocument's own actions, by their Objective-C names.
         let actions = Dictionary(items(menu).compactMap { item in item.action.map { (item.title, NSStringFromSelector($0)) } },

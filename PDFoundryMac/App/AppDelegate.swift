@@ -23,6 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Appearance.applySaved()
         // Copies shared from documents with no file in an earlier run (the test host may be sharing right now).
         if !Self.isTestHost { PDFoundryDocument.removeSharedCopies() }
+        #if DEBUG
+        // The test runs' temporary files (they run inside the Debug app) are taken off Open Recent.
+        DebugLeftovers.removeTemporaryRecents()
+        #endif
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -33,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: Start window
 
     /// Whether this run hosts the tests: no start window then (it would cover the test run's windows).
-    private static var isTestHost: Bool {
+    static var isTestHost: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 

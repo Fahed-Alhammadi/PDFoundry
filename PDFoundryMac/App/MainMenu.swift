@@ -47,12 +47,7 @@ enum MainMenu {
         menu.addItem(importItem)
         menu.addItem(.separator())
         menu.addItem(item("Open…", #selector(NSDocumentController.openDocument(_:)), "o"))
-        // NSDocumentController fills the menu that holds Clear Menu with the recent files.
-        let recent = NSMenu(title: "Open Recent")
-        recent.addItem(item("Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:))))
-        let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
-        recentItem.submenu = recent
-        menu.addItem(recentItem)
+        // Open Recent: AppKit adds it after Open… itself (a second one built here showed up twice).
         menu.addItem(.separator())
         menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
         // Save keeps a version (autosave in place); Duplicate replaces Save As, the Apple way.

@@ -25,6 +25,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         )
         super.init(window: window)
         window.isReleasedWhenClosed = false
+        // Windows the tests open must not come back when the Debug app is launched.
+        window.isRestorable = !AppDelegate.isTestHost
         window.tabbingMode = .automatic
         window.tabbingIdentifier = "PDFoundry document"
         window.toolbarStyle = .unified
