@@ -28,7 +28,7 @@ final class PDFoundryDocument: NSDocument {
 
     /// The password the file was opened with, so a revert or a version opens without asking again. In memory only,
     /// for as long as the document is open.
-    private var password: String?
+    private(set) var password: String?
 
     /// The file being read, for the password question: `fileURL` may not be set yet while the file is first read.
     nonisolated(unsafe) private var readingURL: URL?
@@ -196,6 +196,16 @@ final class PDFoundryDocument: NSDocument {
         case failed(String)
     }
 
+    /// Remove Password worked: the document forgets the old password too (a revert or a duplicate no longer uses it).
+    func forgetRemovedPassword() {
+        guard model?.password == nil else { return }
+        password = nil
+    }
+
+    /// Set when Apply Redaction or Password-protect changed the document but its save, or the deletion of the older
+    /// versions, failed: the change is kept, and the older versions are deleted after the next successful save.
+    private(set) var versionsNeedRemoving = false
+
     /// Asks before older versions are deleted. Tests put in their own answer.
     var versionWarning: any VersionWarning = VersionWarningAlert()
 
@@ -253,18 +263,63 @@ final class PDFoundryDocument: NSDocument {
         }
         guard await versionWarning.confirmRemovingVersions(in: window) else { return .cancelled }
         if let problem = change() { return .failed(problem) }
+        // From here the change is in the document (and a later autosave writes it): its older versions must go,
+        // now or after the next save that works.
+        versionsNeedRemoving = true
+        hidingSaveRunning = true
+        defer { hidingSaveRunning = false }
         do {
             try await save(to: url, ofType: fileType ?? "com.adobe.pdf", for: .saveOperation)
         } catch {
-            return .failed("The document couldn't be saved, so its older versions were kept. \(error.localizedDescription)")
+            return .failed("The document couldn't be saved, so its older versions were kept for now. They will be "
+                + "deleted after the next successful save. \(error.localizedDescription)")
         }
         do {
             try await removeOlderVersionsAfterSaving(fallback: url)
+            versionsNeedRemoving = false
         } catch {
-            return .failed("The older versions of this file couldn't be deleted. \(error.localizedDescription)")
+            return .failed("The older versions of this file couldn't be deleted. They will be deleted after the next "
+                + "successful save. \(error.localizedDescription)")
         }
         return .done
     }
+
+    /// Set while `hideRemovingVersions` saves and deletes the versions itself (and says how it went).
+    private var hidingSaveRunning = false
+
+    /// Every save. After one that worked and wrote the document's file, older versions still owed by an earlier
+    /// Apply Redaction or Password-protect (`versionsNeedRemoving`) are deleted, in the same order as there: once
+    /// this save's own file access has ended, so the version it kept is deleted too.
+    override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping ((any Error)?) -> Void) {
+        super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            completionHandler(error)
+            guard error == nil, let self, self.versionsNeedRemoving, !self.hidingSaveRunning else { return }
+            switch saveOperation {
+            case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation:
+                Task { await self.removeOwedVersions(fallback: url) }
+            default:
+                // A copy saved elsewhere (Save To, autosave elsewhere) is not the document's file.
+                break
+            }
+        }
+    }
+
+    /// Deletes the older versions owed since an earlier failure; a failure keeps them owed for the next save.
+    private func removeOwedVersions(fallback url: URL) async {
+        guard versionsNeedRemoving, !hidingSaveRunning, !cleanupRunning else { return }
+        cleanupRunning = true
+        defer { cleanupRunning = false }
+        do {
+            try await removeOlderVersionsAfterSaving(fallback: url)
+            versionsNeedRemoving = false
+        } catch {
+            // Still owed: tried again after the next successful save.
+        }
+    }
+
+    /// Set while `removeOwedVersions` runs, so two saves in a row don't run it twice at once.
+    private var cleanupRunning = false
 
     /// Deletes the older versions once the save is completely finished. A Save keeps the file as it was before
     /// as a new version, and NSDocument stores it after the save's completion handler has run but while it still

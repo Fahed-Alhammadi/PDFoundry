@@ -302,9 +302,12 @@ final class ReaderWindowState {
     /// are kept.
     func removePassword() {
         askToRemovePassword = false
-        model?.removePassword()
+        if model?.removePassword() == true { passwordRemoved() }
         contentTick &+= 1
     }
+
+    /// Tells the document the password is gone, so it doesn't keep the old one in memory.
+    @ObservationIgnored var passwordRemoved: () -> Void = {}
 
     // MARK: Document Info
 

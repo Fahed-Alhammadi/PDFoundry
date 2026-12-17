@@ -227,10 +227,12 @@ struct VersionCleanerTests {
         #expect(controller.canRemovePassword)
         #expect(!controller.canProtect)
 
+        #expect(document.password == "secret")
         controller.removeDocumentPassword(nil)
         #expect(controller.state.askToRemovePassword, "Remove Password asks first")
         controller.state.removePassword()
         #expect(document.model?.isProtected == false)
+        #expect(document.password == nil, "the document forgets the removed password too")
         try await document.save(to: url, ofType: Self.pdfType, for: .saveOperation)
         #expect(PDFDocument(url: url)?.isEncrypted == false)
         #expect(warning.asked == 0, "no Versions warning")
@@ -371,6 +373,89 @@ struct VersionCleanerTests {
         let message = try #require(model.errorMessage, "the problem is shown")
         #expect(message.contains(failure == .save ? "couldn't be saved" : "couldn't be deleted"))
         #expect(model.pendingRedactionCount == 0, "the redaction is still in the window")
+    }
+
+    /// When the save after Apply Redaction or Password-protect fails, or the cleanup does, the change stays in the
+    /// document; the older versions are deleted after its next successful save, and the user is told so.
+    @Test(arguments: Failure.allCases)
+    func versionsAreRemovedAfterTheNextSuccessfulSave(_ failure: Failure) async throws {
+        let locked = folder.appending(path: "Later \(failure)")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        let url = try MarkupFixture.write(MarkupFixture.textPDF(["\(Self.word) report"]), named: "Report.pdf", in: locked)
+        let document = try open(url)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+            cleanUp(url, document)
+        }
+        try await makeVersions(of: document, at: url)
+        document.versionWarning = ScriptedVersionWarning(true)
+        switch failure {
+        case .save:
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        case .cleanup:
+            document.versionCleaner = { _, _ in throw CleanupRefused() }
+        }
+        let model = try #require(document.model)
+        try boxTheWord(in: model)
+
+        guard case .failed(let message) = await document.applyRedactionsRemovingVersions() else {
+            Issue.record("Apply should not fully work")
+            return
+        }
+        #expect(message.contains("after the next successful save"), "the user is told: \(message)")
+        #expect(document.versionsNeedRemoving)
+        #expect(!versions(of: url).isEmpty, "the older versions are still there for now")
+
+        // The next save works: the older versions go, and the flag is cleared.
+        switch failure {
+        case .save:
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        case .cleanup:
+            document.versionCleaner = { url, presenter in try VersionCleaner.removeOlderVersions(of: url, presenter: presenter) }
+        }
+        try await document.save(to: url, ofType: Self.pdfType, for: .saveOperation)
+        await waitUntil { !document.versionsNeedRemoving }
+        #expect(!document.versionsNeedRemoving)
+        await expectNoVersionsLater(of: url)
+        #expect(try !text(at: url).contains(Self.word), "the file holds the redaction")
+    }
+
+    /// A cleanup that fails again after the next save keeps the flag, and the one after that clears it.
+    @Test func cleanupThatFailsAgainIsTriedOnTheSaveAfter() async throws {
+        let url = try plainFile("Again.pdf")
+        let document = try open(url)
+        defer { cleanUp(url, document) }
+        try await makeVersions(of: document, at: url)
+        document.versionWarning = ScriptedVersionWarning(true)
+        nonisolated(unsafe) var refusals = 2
+        document.versionCleaner = { url, presenter in
+            if refusals > 0 {
+                refusals -= 1
+                throw CleanupRefused()
+            }
+            try VersionCleaner.removeOlderVersions(of: url, presenter: presenter)
+        }
+        try boxTheWord(in: try #require(document.model))
+        guard case .failed = await document.applyRedactionsRemovingVersions() else {
+            Issue.record("the first cleanup is refused")
+            return
+        }
+        #expect(document.versionsNeedRemoving)
+
+        document.updateChangeCount(.changeDone)
+        try await document.save(to: url, ofType: Self.pdfType, for: .saveOperation)
+        await waitUntil { refusals == 0 }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(document.versionsNeedRemoving, "refused again: still to do")
+
+        document.updateChangeCount(.changeDone)
+        try await document.save(to: url, ofType: Self.pdfType, for: .saveOperation)
+        await waitUntil { !document.versionsNeedRemoving }
+        #expect(!document.versionsNeedRemoving)
+        await expectNoVersionsLater(of: url)
     }
 
     @Test func revertStopsWhenApplyDoesNotFullyWork() async throws {

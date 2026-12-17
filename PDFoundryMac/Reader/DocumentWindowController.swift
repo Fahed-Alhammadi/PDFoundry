@@ -40,6 +40,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             if case .failed(let message) = outcome { document.model?.errorMessage = message }
             return outcome
         }
+        state.passwordRemoved = { [weak document] in document?.forgetRemovedPassword() }
         state.protector = { [weak document] password, window in
             guard let document else { return nil }
             if case .failed(let message) = await document.protectRemovingVersions(password: password, warningOn: window) {
