@@ -767,12 +767,14 @@ fn settings_are_kept_with_defaults_for_anything_missing_or_wrong() {
 #[test]
 fn the_data_folder_is_the_app_data_folder_unless_a_debug_build_is_told_otherwise() {
     let app = PathBuf::from("/app/data");
+    // An absolute path on every system ("/tmp/..." has no drive on Windows, so it would be resolved against one).
+    let test_data = std::env::temp_dir().join("test-data");
     assert_eq!(
-        data_folder(app.clone(), Some("/tmp/test-data".into()), true),
-        PathBuf::from("/tmp/test-data")
+        data_folder(app.clone(), Some(test_data.clone().into()), true),
+        test_data
     );
     assert_eq!(
-        data_folder(app.clone(), Some("/tmp/test-data".into()), false),
+        data_folder(app.clone(), Some(test_data.into()), false),
         app,
         "release builds ignore it"
     );

@@ -265,7 +265,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
-          key: ${{ matrix.name }}
+          # The runner image is not in rust-cache's key: a cache saved on another image once left the arm64 build
+          # with dependencies cargo thought were built but could not find (E0463).
+          key: ${{ matrix.name }}-${{ matrix.os }}
       - run: npm ci
         working-directory: desktop
 
