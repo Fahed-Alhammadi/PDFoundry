@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Packages the native Mac app (target PDFoundryMac) for a desktop release, into dist-mac/:
+#   scripts/mac-package.sh [version] [build number]
+# version defaults to MARKETING_VERSION of the Mac target (project.yml); the build number defaults to 1 (CI passes
+# the workflow run number). Run from anywhere; needs Xcode 27 and XcodeGen.
+#
+# Always:
+#   - a Release archive, exported for Developer ID (signed with SIGN_IDENTITY, default "Developer ID Application",
+#     found in the keychain search list; hardened runtime and secure timestamp)
+#   - dist-mac/PDFoundry-<version>.zip (ditto; what Sparkle downloads) and dist-mac/PDFoundry-<version>.dmg (hdiutil,
+#     signed; what people download)
+# Only when their inputs are set (CI does this for a desktop-* tag; a local run skips them and says so):
+#   - notarize and staple: NOTARY_KEY_PATH (App Store Connect API key, .p8), NOTARY_KEY_ID, NOTARY_ISSUER_ID.
+#     The app is notarized and stapled before the zip and dmg are made, then the dmg is notarized and stapled too.
+#   - dist-mac/appcast.xml, the Sparkle feed: UPDATE_SIGNING_KEY (the project's Ed25519 update key, PEM). It is
+#     converted to Sparkle's form and passed on stdin, never written to disk, and refused if it does not match
+#     SUPublicEDKey in the app. The installed apps read releases/latest/download/appcast.xml and download the zip
+#     from the release named in it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+SIGN_IDENTITY=${SIGN_IDENTITY:-Developer ID Application}
+TEAM_ID=JEXQBK3SQ5
+REPO=${GITHUB_REPOSITORY:-Fahed-Alhammadi/PDFoundry}
+OUT=dist-mac
+DERIVED=build
+TOOLS=$DERIVED/SourcePackages/artifacts/sparkle/Sparkle/bin
+
+xcodegen generate --quiet
+
+VERSION=${1:-}
+if [ -z "$VERSION" ]; then
+  VERSION=$(xcodebuild -project PDFoundry.xcodeproj -target PDFoundryMac -configuration Release -showBuildSettings 2>/dev/null |
+    awk '$1 == "MARKETING_VERSION" { print $3; exit }')
+fi
+BUILD=${2:-1}
+[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must be X.Y.Z, got '$VERSION'" >&2; exit 2; }
+[[ $BUILD =~ ^[0-9]+$ ]] || { echo "Build number must be a whole number, got '$BUILD'" >&2; exit 2; }
+echo "Packaging PDFoundry for Mac $VERSION ($BUILD)"
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+ARCHIVE=$OUT/PDFoundry.xcarchive
+EXPORT=$OUT/export
+APP=$EXPORT/PDFoundry.app
+ZIP=$OUT/PDFoundry-$VERSION.zip
+DMG=$OUT/PDFoundry-$VERSION.dmg
+
+# 1. Archive (Release) and export for Developer ID.
+xcodebuild archive -quiet \
+  -project PDFoundry.xcodeproj -scheme PDFoundryMac -configuration Release \
+  -destination 'generic/platform=macOS' -derivedDataPath "$DERIVED" -archivePath "$ARCHIVE" \
+  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$SIGN_IDENTITY" DEVELOPMENT_TEAM="$TEAM_ID" \
+  OTHER_CODE_SIGN_FLAGS=--timestamp
+
+cat > "$OUT/ExportOptions.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>method</key><string>developer-id</string>
+  <key>signingStyle</key><string>manual</string>
+  <key>signingCertificate</key><string>$SIGN_IDENTITY</string>
+  <key>teamID</key><string>$TEAM_ID</string>
+</dict>
+</plist>
+PLIST
+xcodebuild -exportArchive -quiet -archivePath "$ARCHIVE" -exportPath "$EXPORT" -exportOptionsPlist "$OUT/ExportOptions.plist"
+codesign --verify --deep --strict --verbose=2 "$APP"
+
+# 2. Notarize and staple the app (when the notary key is given).
+NOTARIZE=false
+if [ -n "${NOTARY_KEY_PATH:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER_ID:-}" ]; then
+  NOTARIZE=true
+else
+  echo "No notary key given (NOTARY_KEY_PATH, NOTARY_KEY_ID, NOTARY_ISSUER_ID): not notarizing. Gatekeeper will refuse this build on other Macs."
+fi
+
+notarize() { # <file to submit> <file to staple>
+  local result
+  result=$(mktemp)
+  echo "Submitting $(basename "$1") to Apple's notary service (usually a few minutes)..."
+  xcrun notarytool submit "$1" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+    --wait --timeout 30m --output-format json > "$result"
+  local status id
+  status=$(plutil -extract status raw "$result")
+  id=$(plutil -extract id raw "$result")
+  rm -f "$result"
+  if [ "$status" != Accepted ]; then
+    echo "Notarization of $(basename "$1") finished with status: $status" >&2
+    xcrun notarytool log "$id" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" >&2 || true
+    exit 1
+  fi
+  # Apple publishes a new ticket with a delay, so stapling gets a few tries.
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    xcrun stapler staple "$2" && return 0
+    [ "$attempt" = 6 ] && exit 1
+    echo "Stapling failed (attempt $attempt), retrying in 30 s..." >&2
+    sleep 30
+  done
+}
+
+if [ "$NOTARIZE" = true ]; then
+  ditto -c -k --keepParent "$APP" "$OUT/notarize.zip"
+  notarize "$OUT/notarize.zip" "$APP"
+  rm "$OUT/notarize.zip"
+  spctl --assess --type execute -vv "$APP"
+fi
+
+# 3. The zip for Sparkle and the dmg for people, both from the (stapled) app.
+ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+
+STAGE=$OUT/dmg
+mkdir -p "$STAGE"
+ditto "$APP" "$STAGE/PDFoundry.app"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -quiet -volname PDFoundry -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+rm -rf "$STAGE"
+codesign --sign "$SIGN_IDENTITY" --timestamp "$DMG"
+codesign --verify --strict "$DMG"
+
+if [ "$NOTARIZE" = true ]; then
+  notarize "$DMG" "$DMG"
+  spctl --assess --type open --context context:primary-signature -vv "$DMG"
+fi
+
+# 4. The Sparkle feed (when the update key is given).
+if [ -n "${UPDATE_SIGNING_KEY:-}" ]; then
+  [ -x "$TOOLS/generate_appcast" ] || { echo "Sparkle's tools are missing ($TOOLS)" >&2; exit 1; }
+  sparkle_key() { # private (seed) or public half of the key, in Sparkle's form (base64 of the raw 32 bytes)
+    node -e '
+      const { createPrivateKey, createPublicKey } = require("node:crypto");
+      const key = createPrivateKey(process.env.UPDATE_SIGNING_KEY);
+      const der = process.argv[1] === "public"
+        ? createPublicKey(key).export({ type: "spki", format: "der" })
+        : key.export({ type: "pkcs8", format: "der" });
+      console.log(der.subarray(-32).toString("base64"));' "$1"
+  }
+  EXPECTED=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP/Contents/Info.plist")
+  [ "$(sparkle_key public)" = "$EXPECTED" ] || { echo "The update key does not match SUPublicEDKey in the app" >&2; exit 1; }
+
+  TAG=desktop-$VERSION
+  FEED=$OUT/feed
+  mkdir -p "$FEED"
+  cp "$ZIP" "$FEED/"
+  sparkle_key private | "$TOOLS/generate_appcast" --ed-key-file - \
+    --download-url-prefix "https://github.com/$REPO/releases/download/$TAG/" \
+    --link "https://fahed-alhammadi.github.io/PDFoundry/" \
+    --full-release-notes-url "https://github.com/$REPO/releases/tag/$TAG" \
+    -o "$OUT/appcast.xml" "$FEED"
+  rm -rf "$FEED"
+
+  # The zip must carry a signature the public key in the app accepts.
+  SIGNATURE=$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$OUT/appcast.xml" | head -1)
+  [ -n "$SIGNATURE" ] || { echo "appcast.xml has no signature" >&2; exit 1; }
+  sparkle_key private | "$TOOLS/sign_update" --ed-key-file - --verify "$ZIP" "$SIGNATURE"
+  echo "Wrote $OUT/appcast.xml for $TAG"
+else
+  echo "No update key given (UPDATE_SIGNING_KEY): skipping appcast.xml. Sparkle needs it for a release."
+fi
+
+rm -rf "$ARCHIVE" "$OUT/ExportOptions.plist"
+echo "Done:"
+ls -l "$OUT"

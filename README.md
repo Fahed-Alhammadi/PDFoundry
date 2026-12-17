@@ -25,16 +25,16 @@
   <a href="https://github.com/Fahed-Alhammadi/PDFoundry/issues">Support</a>
 </p>
 
-<p align="center"><img src="screenshots/desktop/02-signed.png" alt="PDFoundry on the desktop: a contract with a highlighted passage and a signature placed on the signature line, next to the list of pages." width="860"></p>
+<p align="center"><img src="screenshots/desktop/mac-04-sign.png" alt="PDFoundry on a Mac: a lease agreement with a signature and a date placed on its signature lines, next to the page sidebar and the Fill &amp; Sign tools." width="860"></p>
 
-PDFoundry is a small PDF app that does a few jobs well: reading, merging and splitting, marking up and redacting, filling in forms, signing, password protection, and making scanned pages searchable. It works entirely on the device. The phone apps are native (Swift on iPhone and iPad, Kotlin on Android); the desktop app is built with Electron.
+PDFoundry is a small PDF app that does a few jobs well: reading, merging and splitting, marking up and redacting, filling in forms, signing, password protection, and making scanned pages searchable. It works entirely on the device. The iPhone, iPad and Mac apps are native, written in Swift from the same code; the Android app is native Kotlin; the Windows and Linux app is built with Electron.
 
 > **Status:** the desktop app and the [Android app](https://play.google.com/store/apps/details?id=io.pdfoundry.app) are released. The iPhone and iPad app is in App Store review; its link will be added here when it is public. Most testing so far has been on simulators and emulators; see [Known limitations](#known-limitations).
 
 ## Why PDFoundry
 
-- **Nothing leaves your device.** No account, no server, no analytics and no ads. The phone apps make no network requests at all.
-- **Your files stay where they are.** A PDF opens in place, with no copy made. The desktop app writes only when you choose Save; the phone apps save each change and can revert to the file as you opened it.
+- **Nothing leaves your device.** No account, no server, no analytics and no ads. The phone apps make no network requests at all; the computer apps go online only to check for their own updates.
+- **Your files stay where they are.** A PDF opens in place, with no copy made. The Mac app saves like Apple's own apps, automatically and with older versions you can go back to. The Windows and Linux app writes only when you choose Save. The phone apps save each change and can revert to the file as you opened it.
 - **Real PDF marks.** Highlights, shapes, comments, signatures and form values are standard PDF annotations and fields, so other PDF apps show and keep them.
 - **The whole toolbox in one app.** Merge, split, extract, compress, redact, password-protect, page numbers, watermarks and offline text recognition in English and Arabic.
 - **Free and open source** under the MIT License.
@@ -63,7 +63,8 @@ PDFoundry is a small PDF app that does a few jobs well: reading, merging and spl
 |---|---|---|
 | Android (8 or later) | Read, mark up, fill in, sign and organize PDFs; scan paper with Google's document scanner; every tool in the Tools tab | <a href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
 | iPhone and iPad (iOS 26 or later) | The same, with Apple Pencil, the document camera and Files integration | In App Store review; the link will be added here once it is approved |
-| macOS, Windows and Linux | The same tools on a computer; files open in place and are written when you choose Save | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
+| Mac (macOS 26 or later) | A native Mac app with the same tools; files open in place, save automatically and keep older versions | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
+| Windows and Linux | The same tools on a computer; files open in place and are written when you choose Save | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
 
 ### Android
 
@@ -95,7 +96,22 @@ Install PDFoundry from [Google Play](https://play.google.com/store/apps/details?
 
 Version 1.1.0 is in App Store review. It needs iOS 26 or later; the App Store link will be added here once the app is approved.
 
-### Desktop app
+### Mac
+
+<p align="center">
+  <img src="screenshots/desktop/mac-01-start.png" width="49%" alt="The start window on a Mac: recent files and the Tools">
+  <img src="screenshots/desktop/mac-03-markup.png" width="49%" alt="A document with highlights, a comment and a selected rectangle on a Mac">
+  <img src="screenshots/desktop/mac-05-organizer.png" width="49%" alt="Organize Pages on a Mac">
+  <img src="screenshots/desktop/mac-07-settings.png" width="49%" alt="Settings on a Mac">
+</p>
+
+A native Mac app, written in Swift with SwiftUI and AppKit and built from the iPhone and iPad code. It has the same tools, and it works like other Mac apps: a window per document, window tabs, the menu bar with keyboard shortcuts, automatic saving with Versions, Print and Share. Each screenshot also has a dark version in `screenshots/desktop/`.
+
+Download `PDFoundry-X.Y.Z.dmg` from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 2.0.0), open it and drag PDFoundry to Applications. It runs on macOS 26 or later, on Apple silicon and Intel. It is signed and notarized by Apple, so it opens without warnings.
+
+The app checks for updates once a day and downloads them in the background (see [Updating](#updating)).
+
+### Windows and Linux
 
 <p align="center">
   <img src="screenshots/desktop/01-library.png" width="49%" alt="Recent files on the desktop">
@@ -106,7 +122,6 @@ Version 1.1.0 is in App Store review. It needs iOS 26 or later; the App Store li
 
 Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 1.7.1):
 
-- **macOS:** `.dmg` for Apple silicon (`arm64`) or Intel (`x64`). Signed and notarized by Apple, so it opens without warnings.
 - **Windows:** `.exe` (64-bit). The installer is not code-signed, so Windows may say it protected your PC the first time: choose **More info**, then **Run anyway**.
 - **Linux:** `.AppImage` or `.deb`, for x86_64 and arm64.
 
@@ -114,102 +129,104 @@ The app checks for updates once a day, downloads them in the background and offe
 
 ## Features
 
-| | iPhone and iPad | Android | macOS, Windows and Linux |
-|---|---|---|---|
-| **Read** | Open a PDF where it is in Files, or receive one from Mail, Safari or the share sheet. Search the text. Scroll vertically or sideways | Open a PDF where it is with the file picker, or receive one from any app's share menu. Search the text. Pinch to zoom | Open a PDF where it is, or drop it onto the window. Search the text. Zoom |
-| **Scan and create** | Scan paper with the camera. Build a PDF from photos | Scan paper with Google's document scanner. Build a PDF from photos | Build a PDF from images. No scanning |
-| **Merge** | Select documents, drag them into order, merge | Select documents, order them with arrows, merge | Select documents, order them with arrows, merge |
-| **Split** | Split a PDF into every page, every few pages, or the page ranges you type. The original is not changed | Same | Same, into a folder you choose |
-| **Tools** | A Tools tab in four sections. Create: Scan Document, Create from Photos, Export as Images. Combine & split: Merge PDFs, Extract Pages, Split PDF. Protect & optimize: Password-protect, Compress, Redact. Enhance: Make Searchable, Page Numbers, Watermark | Same | A Tools page in the sidebar with the same sections and tools, except scanning: Create from Images instead of Scan Document and Create from Photos |
-| **Reader** | A bar with three labelled groups: Markup, Fill & Sign and Pages, plus Undo and Redo. Contents jumps through the PDF's table of contents. Document Info shows file details and edits title, author, subject and keywords. Page Numbers, Watermark and Make Searchable are also in the More menu | Same | Same |
-| **Markup** | Select text, then highlight (four colours), underline or strike through. Shapes: rectangle, ellipse, line and arrow. Comments as sticky notes | Same | Same |
-| **Marks** | Every mark is a real PDF annotation, so other PDF apps show it. Tap a mark later, even after reopening the file, to move, resize or delete it. Highlights, underlines and strikethroughs can be deleted but not moved | Same | Same, with a click |
-| **Redact** | Draw boxes or select text, then tap **Apply**. Each redacted page becomes an image, so the hidden text is really gone from the file | Same | Same |
-| **Export and compress** | Export pages as PNG or JPEG images, at screen or print quality. Compress makes a smaller copy; the text stays selectable | Same | Same |
-| **Enhance** | Make Searchable recognises the text of scanned pages (English and Arabic, fully offline) so it can be searched and selected. Add page numbers or a text watermark | Same | Same |
-| **Text and drawing** | Type anywhere. Draw with a finger or Apple Pencil | Type anywhere (Arabic shapes correctly). Draw with a finger or stylus, or with a highlighter pen | Type anywhere (Arabic shapes correctly). Draw with the mouse or a pen, or with a highlighter pen |
-| **Fill & Sign** | Signature, Initials, Text, Date, ✓ and ✗. Draw a signature or initials, or choose a picture of them (the paper is removed automatically), reuse them, drag and resize before placing | Same (✓ and ✗ share one Mark button on narrow phones) | Same |
-| **Forms** | Fill in a PDF's own form fields: text, check boxes, radio buttons, lists, and signature fields. Values stay real form fields, so other apps can still read and change them | Same | Same |
-| **Pages** | Reorder by dragging. Rotate, duplicate, extract, delete, add blank pages, crop | Reorder with arrows. Rotate, duplicate, extract, delete, add blank pages, crop | Reorder by dragging or with arrows. Rotate, duplicate, extract, delete, add blank pages, crop |
-| **Undo** | Undo and redo recent edits. Revert to Original puts the file back as it was when you opened it | Undo and redo the last ten changes while the document is open. Revert to original puts the file back as it was when you opened it | Undo and redo the last ten changes; nothing is written until you save |
-| **Safe saving** | Before every save PDFoundry checks whether another app or device changed the file. If so, nothing is written and you choose: Save a Copy, Reload or Replace. A save that was interrupted can be undone at the next launch | Same check. A save that was cut short is finished only when the file is certainly the half-written one, never over a newer version | Same check. Saves are flushed to disk before the file is swapped in, and unsaved changes are kept for recovery if the app closes unexpectedly (not for password-protected files) |
-| **Manage** | Rename, duplicate, share, print, delete, pin to the top. A file opened where it is can be removed from the list or copied into the app; the file itself is not touched. A file opened twice is listed once | Same | Save, Save As, print. A list of recent files, with pins at the top |
-| **Storage** | Files you open stay where you keep them, and changes are saved to the same file. Scans, new PDFs and received files go in the app's folder in Files | Files you open stay where you keep them, and changes are saved to the same file. Scans, new PDFs and received files are kept inside the app | Files stay where you keep them. Changes are written when you choose Save |
-| **Passwords** | Protect a PDF with a password (Tools or the reader's More menu), or remove it. A protected PDF can be edited once you enter its password, and every save keeps it | Same | Same |
-| **Accessibility** | Works with VoiceOver, larger text sizes, Dark Mode, Increase Contrast and Reduce Motion (checked on iPhone and iPad) | Not checked yet | Not checked yet |
-| **Permissions** | Camera, asked only when you tap Scan Document. Adding to your photo library, asked only when you tap Save Image in the share sheet after Export as Images. If camera access is off, Scan Document says so and offers Open Settings | None | None. Goes online only to check for its own updates, which you can switch off in Settings |
+| | iPhone and iPad | Android | Windows and Linux | Mac |
+|---|---|---|---|---|
+| **Read** | Open a PDF where it is in Files, or receive one from Mail, Safari or the share sheet. Search the text. Scroll vertically or sideways | Open a PDF where it is with the file picker, or receive one from any app's share menu. Search the text. Pinch to zoom | Open a PDF where it is, or drop it onto the window. Search the text. Zoom | Open a PDF where it is, from the start window or Open Recent, or drop it on the app. Search the text. Zoom. The sidebar shows the pages and the Contents |
+| **Scan and create** | Scan paper with the camera. Build a PDF from photos | Scan paper with Google's document scanner. Build a PDF from photos | Build a PDF from images. No scanning | Build a PDF from images. Scan a page with a nearby iPhone or iPad (**File › Import from iPhone**) |
+| **Merge** | Select documents, drag them into order, merge | Select documents, order them with arrows, merge | Select documents, order them with arrows, merge | Choose files, put them in order, merge. The result opens in a new window, ready to save |
+| **Split** | Split a PDF into every page, every few pages, or the page ranges you type. The original is not changed | Same | Same, into a folder you choose | Same as iPhone and iPad, into a folder you choose. Existing files are never replaced |
+| **Tools** | A Tools tab in four sections. Create: Scan Document, Create from Photos, Export as Images. Combine & split: Merge PDFs, Extract Pages, Split PDF. Protect & optimize: Password-protect, Compress, Redact. Enhance: Make Searchable, Page Numbers, Watermark | Same | A Tools page in the sidebar with the same sections and tools, except scanning: Create from Images instead of Scan Document and Create from Photos | The start window and the Tools menu have the same sections and tools. Create from Images and Import from iPhone take the place of the phone's Scan Document and Create from Photos |
+| **Reader** | A bar with three labelled groups: Markup, Fill & Sign and Pages, plus Undo and Redo. Contents jumps through the PDF's table of contents. Document Info shows file details and edits title, author, subject and keywords. Page Numbers, Watermark and Make Searchable are also in the More menu | Same | Same | A toolbar with Markup, Fill & Sign and Pages, plus Undo, Redo, Find, Share and Document Info. A sidebar with the pages, the Contents and search results. Every tool is also in the Tools menu |
+| **Markup** | Select text, then highlight (four colours), underline or strike through. Shapes: rectangle, ellipse, line and arrow. Comments as sticky notes | Same | Same | Same as iPhone and iPad |
+| **Marks** | Every mark is a real PDF annotation, so other PDF apps show it. Tap a mark later, even after reopening the file, to move, resize or delete it. Highlights, underlines and strikethroughs can be deleted but not moved | Same | Same, with a click | Same as iPhone and iPad, with a click. The Delete key removes the selected mark and the arrow keys move it |
+| **Redact** | Draw boxes or select text, then tap **Apply**. Each redacted page becomes an image, so the hidden text is really gone from the file | Same | Same | Same as iPhone and iPad. Older versions of the file are deleted when you apply it, so the hidden text can't be recovered from them |
+| **Export and compress** | Export pages as PNG or JPEG images, at screen or print quality. Compress makes a smaller copy; the text stays selectable | Same | Same | Same as iPhone and iPad. Images go to a folder you choose; the smaller copy opens in a new window |
+| **Enhance** | Make Searchable recognises the text of scanned pages (English and Arabic, fully offline) so it can be searched and selected. Add page numbers or a text watermark | Same | Same | Same as iPhone and iPad |
+| **Text and drawing** | Type anywhere. Draw with a finger or Apple Pencil | Type anywhere (Arabic shapes correctly). Draw with a finger or stylus, or with a highlighter pen | Type anywhere (Arabic shapes correctly). Draw with the mouse or a pen, or with a highlighter pen | Type anywhere. Draw with the mouse or trackpad |
+| **Fill & Sign** | Signature, Initials, Text, Date, ✓ and ✗. Draw a signature or initials, or choose a picture of them (the paper is removed automatically), reuse them, drag and resize before placing | Same (✓ and ✗ share one Mark button on narrow phones) | Same | Same as iPhone and iPad. Draw a signature with the mouse or trackpad, or choose a picture of it |
+| **Forms** | Fill in a PDF's own form fields: text, check boxes, radio buttons, lists, and signature fields. Values stay real form fields, so other apps can still read and change them | Same | Same | Same as iPhone and iPad. Tab moves to the next field |
+| **Pages** | Reorder by dragging. Rotate, duplicate, extract, delete, add blank pages, crop | Reorder with arrows. Rotate, duplicate, extract, delete, add blank pages, crop | Reorder by dragging or with arrows. Rotate, duplicate, extract, delete, add blank pages, crop | Reorder by dragging, in the sidebar or in Organize Pages. Rotate, duplicate, extract, delete, add blank pages, crop |
+| **Undo** | Undo and redo recent edits. Revert to Original puts the file back as it was when you opened it | Undo and redo the last ten changes while the document is open. Revert to original puts the file back as it was when you opened it | Undo and redo the last ten changes; nothing is written until you save | Undo and redo while the window is open. **File › Revert To** brings back the file as you opened it, or any older version |
+| **Safe saving** | Before every save PDFoundry checks whether another app or device changed the file. If so, nothing is written and you choose: Save a Copy, Reload or Replace. A save that was interrupted can be undone at the next launch | Same check. A save that was cut short is finished only when the file is certainly the half-written one, never over a newer version | Same check. Saves are flushed to disk before the file is swapped in, and unsaved changes are kept for recovery if the app closes unexpectedly (not for password-protected files) | macOS saves for you and notices when another app changes the file. Older versions are kept, so you can go back to one later (**File › Revert To › Browse All Versions**) |
+| **Manage** | Rename, duplicate, share, print, delete, pin to the top. A file opened where it is can be removed from the list or copied into the app; the file itself is not touched. A file opened twice is listed once | Same | Save, Save As, print. A list of recent files, with pins at the top | Rename, move, duplicate or lock a file from its title or the File menu. Print and share. Recent files with pins at the top, and Open Recent |
+| **Storage** | Files you open stay where you keep them, and changes are saved to the same file. Scans, new PDFs and received files go in the app's folder in Files | Files you open stay where you keep them, and changes are saved to the same file. Scans, new PDFs and received files are kept inside the app | Files stay where you keep them. Changes are written when you choose Save | Files stay where you keep them, and changes are saved to the same file automatically. A new PDF opens in a new window until you save it |
+| **Passwords** | Protect a PDF with a password (Tools or the reader's More menu), or remove it. A protected PDF can be edited once you enter its password, and every save keeps it | Same | Same | Same as iPhone and iPad. Protecting a file also deletes its older versions, so an unprotected copy can't be recovered from them |
+| **Accessibility** | Works with VoiceOver, larger text sizes, Dark Mode, Increase Contrast and Reduce Motion (checked on iPhone and iPad) | Not checked yet | Not checked yet | Not checked by hand yet |
+| **Permissions** | Camera, asked only when you tap Scan Document. Adding to your photo library, asked only when you tap Save Image in the share sheet after Export as Images. If camera access is off, Scan Document says so and offers Open Settings | None | None. Goes online only to check for its own updates, which you can switch off in Settings | None. Goes online only to check for its own updates, which you can switch off in Settings |
 
 On every platform, marks and signatures are saved in the PDF itself as standard annotations, so they look the same in every other PDF reader. Passwords are used only while a document is open: they are never stored, and a protected file keeps its password after every edit. A file whose owner restricts changes, with a separate owner password you don't have, opens read-only.
 
 ## Everyday use
 
-| To | iPhone and iPad | Android | macOS, Windows and Linux |
-|---|---|---|---|
-| Add a document | **+** in the library: Open from Files, Scan Document, or Create from Photos | **+** in the library: Open PDF, Scan document, or Create from photos | **Open**, or drop a PDF on the window. Create from images is in the **…** menu |
-| Merge | **Tools > Merge PDFs**, or **Select** in the library, choose documents, tap the merge button | **Tools > Merge PDFs**, or press and hold to select, choose documents, tap the merge button | **Tools > Merge PDFs**, or **Select**, choose files, **Merge**, then say where to save |
-| Extract pages | **Tools > Extract Pages**, pick a document, tick pages, **Extract**. The original is not changed | Same | Same, then say where to save |
-| Split | **Tools > Split PDF**, pick a document, choose every page, every N pages or custom ranges, **Split**. The parts are named "(part 1)", "(part 2)" and so on | Same | Same, then choose a folder |
-| Protect with a password | **Tools > Password-protect**, or **…** then **Protect with Password** in the reader. Type the password twice. It can't be recovered if you forget it | **Tools > Password-protect**, or **⋮** then **Protect with Password** | **Tools > Password-protect**, or **…** then **Protect with Password** |
-| Remove a password | Open the document with its password, then **…** then **Remove Password** | **⋮** then **Remove Password** | **…** then **Remove Password** |
-| Highlight, underline, strike through | **Markup**, then the tool, then select the words | **Markup**, then the tool, then drag across the words | **Markup**, then the tool, then select the words |
-| Add text | **Markup** or **Fill & Sign**, then **Text**, type, drag the text into place, tap **Place** | Same | Same |
-| Draw | **Markup**, then **Draw**, draw, tap **Done** | Same | Same |
-| Add a shape or comment | **Markup**, then the shape (rectangle, ellipse, line or arrow) or **Comment**, then drag or tap on the page | Same | Same |
-| Move, resize or delete a mark | Tap the mark, then drag it, drag its handles, or **Delete**. Highlights, underlines and strikethroughs can only be deleted | Same | Click the mark, then the same |
-| Redact | **Markup**, then **Redact**, draw boxes or select text, then **Apply**. Also **Tools > Redact** | Same | Same |
-| Export as images | **Tools > Export as Images**, pick a document, choose PNG or JPEG and screen or print quality | Same | Same, then say where to save |
-| Compress | **Tools > Compress**, pick a document. A smaller copy is made; the original is not changed | Same | Same, then say where to save |
-| Make searchable, page numbers, watermark | **Tools**, or **…** in the reader, then **Make Searchable**, **Page Numbers** or **Watermark** | **Tools**, or **⋮** in the reader | **Tools**, or **…** in the reader |
-| Fill in a form | Tap a field and type, or tap a box to tick it | Same | Click a field and type, then **Save** |
-| Sign | **Fill & Sign**, then **Signature** (or **Initials**), draw one, choose an image, or pick a saved one, position it, tap **Place**. Tapping a signature field signs it directly. The bar stays in Fill & Sign for the next one | Same | Same |
-| Date, tick or cross | **Fill & Sign**, then **Date**, **✓** or **✗**, position it, tap **Place** | Same | Same |
-| Edit pages | **Pages** in the reader's bar | **Pages** in the reader's bar | **Pages** in the bar, the grid button in the toolbar, or **View > Organize Pages** |
-| Remove an edit | Tap a mark, then **Delete**, or tap **Undo** | Same | Click a mark, then **Delete**, or **Undo** |
-| Undo everything since opening | **…** then **Revert to Original** | **⋮** then **Revert to original** | Close without saving |
-| Save | Saved automatically, to the same file | Saved automatically, to the same file | **Save** (Ctrl+S or ⌘S), or **Save As** for a new file |
+| To | iPhone and iPad | Android | Windows and Linux | Mac |
+|---|---|---|---|---|
+| Add a document | **+** in the library: Open from Files, Scan Document, or Create from Photos | **+** in the library: Open PDF, Scan document, or Create from photos | **Open**, or drop a PDF on the window. Create from images is in the **…** menu | **Open** (⌘O), Open Recent, or drop a PDF on the app. **File > New from Images** builds one from pictures, and **File > Import from iPhone** scans with a nearby iPhone or iPad |
+| Merge | **Tools > Merge PDFs**, or **Select** in the library, choose documents, tap the merge button | **Tools > Merge PDFs**, or press and hold to select, choose documents, tap the merge button | **Tools > Merge PDFs**, or **Select**, choose files, **Merge**, then say where to save | **Tools > Merge PDFs**, choose files, put them in order, **Merge**. The result opens in a new window; save it with ⌘S |
+| Extract pages | **Tools > Extract Pages**, pick a document, tick pages, **Extract**. The original is not changed | Same | Same, then say where to save | **Tools > Extract Pages**. The pages open in a new window; the original is not changed |
+| Split | **Tools > Split PDF**, pick a document, choose every page, every N pages or custom ranges, **Split**. The parts are named "(part 1)", "(part 2)" and so on | Same | Same, then choose a folder | **Tools > Split PDF**, then choose a folder |
+| Protect with a password | **Tools > Password-protect**, or **…** then **Protect with Password** in the reader. Type the password twice. It can't be recovered if you forget it | **Tools > Password-protect**, or **⋮** then **Protect with Password** | **Tools > Password-protect**, or **…** then **Protect with Password** | **Tools > Password-protect** |
+| Remove a password | Open the document with its password, then **…** then **Remove Password** | **⋮** then **Remove Password** | **…** then **Remove Password** | **Tools > Remove Password** |
+| Highlight, underline, strike through | **Markup**, then the tool, then select the words | **Markup**, then the tool, then drag across the words | **Markup**, then the tool, then select the words | **Markup** in the toolbar, then the tool, then select the words |
+| Add text | **Markup** or **Fill & Sign**, then **Text**, type, drag the text into place, tap **Place** | Same | Same | Same as iPhone and iPad, with a click |
+| Draw | **Markup**, then **Draw**, draw, tap **Done** | Same | Same | Same as iPhone and iPad, with the mouse or trackpad |
+| Add a shape or comment | **Markup**, then the shape (rectangle, ellipse, line or arrow) or **Comment**, then drag or tap on the page | Same | Same | Same as iPhone and iPad, with a click or a drag |
+| Move, resize or delete a mark | Tap the mark, then drag it, drag its handles, or **Delete**. Highlights, underlines and strikethroughs can only be deleted | Same | Click the mark, then the same | Click the mark, then drag it or its handles, or press Delete |
+| Redact | **Markup**, then **Redact**, draw boxes or select text, then **Apply**. Also **Tools > Redact** | Same | Same | Same as iPhone and iPad. Also **Tools > Redact** |
+| Export as images | **Tools > Export as Images**, pick a document, choose PNG or JPEG and screen or print quality | Same | Same, then say where to save | **Tools > Export as Images**, then choose a folder |
+| Compress | **Tools > Compress**, pick a document. A smaller copy is made; the original is not changed | Same | Same, then say where to save | **Tools > Compress**. The smaller copy opens in a new window; the original is not changed |
+| Make searchable, page numbers, watermark | **Tools**, or **…** in the reader, then **Make Searchable**, **Page Numbers** or **Watermark** | **Tools**, or **⋮** in the reader | **Tools**, or **…** in the reader | The **Tools** menu, or Tools in the start window |
+| Fill in a form | Tap a field and type, or tap a box to tick it | Same | Click a field and type, then **Save** | Click a field and type, or click a box to tick it. Tab moves to the next field |
+| Sign | **Fill & Sign**, then **Signature** (or **Initials**), draw one, choose an image, or pick a saved one, position it, tap **Place**. Tapping a signature field signs it directly. The bar stays in Fill & Sign for the next one | Same | Same | Same as iPhone and iPad, with a click |
+| Date, tick or cross | **Fill & Sign**, then **Date**, **✓** or **✗**, position it, tap **Place** | Same | Same | Same as iPhone and iPad |
+| Edit pages | **Pages** in the reader's bar | **Pages** in the reader's bar | **Pages** in the bar, the grid button in the toolbar, or **View > Organize Pages** | **Pages** in the toolbar, or **View > Organize Pages** (⇧⌘P) |
+| Remove an edit | Tap a mark, then **Delete**, or tap **Undo** | Same | Click a mark, then **Delete**, or **Undo** | Click a mark, then press Delete, or **Undo** (⌘Z) |
+| Undo everything since opening | **…** then **Revert to Original** | **⋮** then **Revert to original** | Close without saving | **File > Revert To > Last Opened** |
+| Save | Saved automatically, to the same file | Saved automatically, to the same file | **Save** (Ctrl+S or ⌘S), or **Save As** for a new file | Saved automatically, to the same file. ⌘S saves a version now; **Duplicate** (⇧⌘S) makes a copy |
 
 ## Updating
 
-- **Desktop:** the app checks for a new version once a day, downloads it in the background and offers **Restart to update**. It never restarts by itself. Switch **Automatic updates** off in Settings to check only when you choose **Check for updates**. Updates are signed and checked before they are installed.
+- **Mac:** the app checks for a new version once a day and downloads it in the background. It is installed when you quit PDFoundry, or at once if you choose to; the app never restarts by itself. Switch **Automatic updates** off in **Settings › Updates** to check only when you choose **Check Now** there or **PDFoundry › Check for Updates…**. Updates are signed and checked before they are installed.
+- **Windows and Linux:** the app checks for a new version once a day, downloads it in the background and offers **Restart to update**. It never restarts by itself. Switch **Automatic updates** off in Settings to check only when you choose **Check for updates**. Updates are signed and checked before they are installed.
 - **iPhone, iPad and Android:** updates come through the App Store and Google Play.
 
-Each app shows the notes for the installed version under **Settings › About PDFoundry › What's new**. All releases are listed in [CHANGELOG.md](CHANGELOG.md).
+Each app shows the notes for the installed version under **Settings › About PDFoundry › What's new** (on the Mac, **PDFoundry › About PDFoundry › What's new**). All releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Backup and restore
 
 PDFoundry has no account and no cloud copy, so your documents are only as safe as the place you keep them.
 
 - **Files you open** stay where they are (Files, Google Drive, a folder on your computer). Back them up as you back up that place.
+- **Mac:** the older versions under **File › Revert To** are kept by macOS on the same disk as the file. They are not a backup: use Time Machine or another backup for that.
 - **iPhone and iPad:** scans, new PDFs and received files are in the PDFoundry folder of the Files app, which is part of the device backup.
 - **Android:** scans, new PDFs and received files are kept inside the app. Use **Share** to copy a document elsewhere. Android's own device backup may include them if it is turned on.
 - **Saved signatures and initials** are kept inside each app and are not synced between devices. On a new device that was not restored from a backup, draw them again or choose a picture of them.
 
 ## Configuration
 
-The apps need no API keys, servers or environment variables. Their settings (appearance, the desktop's automatic updates, saved signatures) are in each app's Settings tab.
+The apps need no API keys, servers or environment variables. Their settings (appearance, the computer apps' automatic updates, saved signatures) are in each app's Settings tab.
 
 ## Tech stack
 
-| | iPhone and iPad | Android | macOS, Windows and Linux |
-|---|---|---|---|
-| Language | Swift 6, strict concurrency, main-actor default isolation | Kotlin | TypeScript |
-| UI | SwiftUI with Liquid Glass | Jetpack Compose, Material 3 | Electron, plain HTML and CSS, no framework |
-| PDF engine | PDFKit | [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) for editing, the platform `PdfRenderer` for display | [pdf-lib](https://github.com/cantoo-scribe/pdf-lib) for editing, [PDF.js](https://mozilla.github.io/pdf.js/) for display |
-| Drawing | PencilKit | Compose canvas | Canvas |
-| Scanning | VisionKit document camera | ML Kit document scanner | None |
-| Text recognition (OCR) | Apple Vision | [Tesseract](https://github.com/tesseract-ocr/tesseract) | [Tesseract](https://github.com/tesseract-ocr/tesseract) (tesseract.js) |
-| Minimum OS | iOS 26.0 | Android 8.0 (API 26) | A current macOS, Windows 10 or later, a current Linux desktop |
-| Project | [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`project.yml`) | Gradle (Kotlin DSL) | npm, esbuild, electron-builder |
-| Tests | Swift Testing | Instrumented JUnit tests | Node test runner, plus a self-test in a real window |
+| | iPhone and iPad | Android | Windows and Linux | Mac |
+|---|---|---|---|---|
+| Language | Swift 6, strict concurrency, main-actor default isolation | Kotlin | TypeScript | Swift 6, strict concurrency, main-actor default isolation |
+| UI | SwiftUI with Liquid Glass | Jetpack Compose, Material 3 | Electron, plain HTML and CSS, no framework | SwiftUI and AppKit, built from the iPhone and iPad code |
+| PDF engine | PDFKit | [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) for editing, the platform `PdfRenderer` for display | [pdf-lib](https://github.com/cantoo-scribe/pdf-lib) for editing, [PDF.js](https://mozilla.github.io/pdf.js/) for display | PDFKit |
+| Drawing | PencilKit | Compose canvas | Canvas | An AppKit drawing view for the mouse and trackpad |
+| Scanning | VisionKit document camera | ML Kit document scanner | None | Continuity Camera (a nearby iPhone or iPad) |
+| Text recognition (OCR) | Apple Vision | [Tesseract](https://github.com/tesseract-ocr/tesseract) | [Tesseract](https://github.com/tesseract-ocr/tesseract) (tesseract.js) | Apple Vision |
+| Minimum OS | iOS 26.0 | Android 8.0 (API 26) | Windows 10 or later, a current Linux desktop | macOS 26.0 |
+| Project | [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`project.yml`) | Gradle (Kotlin DSL) | npm, esbuild, electron-builder | XcodeGen (`project.yml`, the same project as the iOS app) |
+| Tests | Swift Testing | Instrumented JUnit tests | Node test runner, plus a self-test in a real window | Swift Testing (the shared iOS tests plus Mac tests) |
 
-The iOS app has no third-party dependencies. The desktop app bundles everything it needs, so its window never uses the network.
+The iOS app has no third-party dependencies. The Mac app's only one is [Sparkle](https://sparkle-project.org), for its updates. The Windows and Linux app bundles everything it needs, so its window never uses the network.
 
 ## Project structure
 
 ```
 PDFoundry/
-├── project.yml                 # XcodeGen project definition (iOS)
-├── PDFoundry/                  # iOS app
+├── project.yml                 # XcodeGen project definition (iOS and Mac)
+├── PDFoundry/                  # iOS app; Core/ and the reader model are shared with the Mac
 │   ├── App/                    # Entry point and tab layout
 │   ├── Core/                   # Library store, PDF operations, signature store, brand
 │   ├── Features/
@@ -219,20 +236,31 @@ PDFoundry/
 │   │   ├── Sign/               # Signature pad and saved signatures
 │   │   └── Settings/           # Settings and About
 │   └── Resources/              # Asset catalog, privacy manifest, What's new notes
-├── PDFoundryTests/             # iOS unit tests
+├── PDFoundryTests/             # iOS unit tests (most also run on the Mac)
+├── PDFoundryMac/               # Mac app (Swift, SwiftUI and AppKit)
+│   ├── App/                    # Entry point, menu bar, updates (Sparkle)
+│   ├── Document/               # The document class: opening, saving, passwords, versions
+│   ├── Reader/                 # Document window, toolbar, sidebar, PDF view
+│   ├── Pages/                  # Page organizer and crop
+│   ├── Sign/                   # Signature pad and saved signatures
+│   ├── Start/                  # Start window: recent and pinned files, Tools
+│   ├── Tools/                  # Tool sheets
+│   ├── Settings/               # Settings and About
+│   └── Resources/              # Icon, privacy manifest, What's new notes
+├── PDFoundryMacTests/          # Mac unit tests
 ├── android/                    # Android app
 │   ├── app/src/main/           # Kotlin sources: data/ (PDF engine, library), ui/ (screens)
 │   ├── app/src/androidTest/    # PDF engine tests
 │   ├── play/                   # Google Play listing text and store images
 │   └── whatsnew/               # Release notes (Google Play and About › What's new)
-├── desktop/                    # Desktop app (Electron)
+├── desktop/                    # Windows and Linux app (Electron)
 │   ├── src/core/               # PDF engine, shared by the window and the tests
 │   ├── src/main/               # Main process: file access, updates, window
 │   ├── src/ui/                 # The window: recent files, reader, organizer, settings
 │   └── test/                   # Unit tests
 ├── AppStore/                   # App Store listing text, store images, release notes
 ├── Tools/                      # Scripts that render the icons and store images
-├── scripts/                    # CI helpers: TestFlight, desktop release and update signing
+├── scripts/                    # CI helpers: TestFlight, Mac packaging, desktop release and update signing
 ├── Website/                    # Project website (GitHub Pages)
 ├── CHANGELOG.md                # Every release, newest first
 ├── SECURITY.md                 # How to report a vulnerability
@@ -269,7 +297,18 @@ cd android
 
 The debug build installs next to a Play Store copy, under the ID `io.pdfoundry.app.debug`. See [android/README.md](android/README.md) for release signing.
 
-### macOS, Windows and Linux
+### Mac
+
+Requires Xcode 27 or later and XcodeGen (`brew install xcodegen`).
+
+```bash
+xcodegen generate
+open PDFoundry.xcodeproj
+```
+
+Select the **PDFoundryMac** scheme and run. The debug build has its own ID, `io.pdfoundry.desktop.debug`, so it runs next to an installed copy without touching its settings. `scripts/mac-package.sh` makes the `.dmg` and `.zip` of a release in `dist-mac/`.
+
+### Windows and Linux
 
 Requires Node.js 24 or later.
 
@@ -279,7 +318,7 @@ npm install
 npm start
 ```
 
-`npm run dist:mac`, `dist:win` or `dist:linux` builds the installers into `desktop/dist/`. See [desktop/README.md](desktop/README.md).
+`npm run dist:win` or `dist:linux` builds the installers into `desktop/dist/`. See [desktop/README.md](desktop/README.md).
 
 ### Tests
 
@@ -288,14 +327,17 @@ npm start
 xcodebuild test -project PDFoundry.xcodeproj -scheme PDFoundry \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
 
+# Mac: unit tests
+xcodebuild test -project PDFoundry.xcodeproj -scheme PDFoundryMac -destination 'platform=macOS'
+
 # Android: PDF engine and document list tests on a running emulator or device
 cd android && ./gradlew :app:connectedDebugAndroidTest
 
-# Desktop: unit tests, then the self-test in a real window
+# Windows and Linux (Electron): unit tests, then the self-test in a real window
 cd desktop && npm test && npm run selftest
 ```
 
-All three suites run in GitHub Actions on every push. The desktop self-test runs on macOS, Windows and Linux.
+All four suites run in GitHub Actions. The Electron self-test runs on Windows and Linux; the Mac tests run on macOS with Xcode 27.
 
 ### Releases
 
@@ -303,22 +345,23 @@ All three suites run in GitHub Actions on every push. The desktop self-test runs
 |---|---|---|
 | iOS | Push a tag `ios-X.Y.Z`, or run the **iOS** workflow with "upload" ticked | Signed archive uploaded to TestFlight for internal testers (external testers are added by hand in App Store Connect) |
 | Android | Push a tag `android-X.Y.Z`, or run the **Android** workflow with "upload" ticked | Signed bundle uploaded to Google Play production, released to everyone once Google's review passes |
-| Desktop | Push a tag `desktop-X.Y.Z` | Installers for all three systems on the GitHub release, the Mac app signed and notarized. Installed apps update themselves from it |
+| Desktop | Push a tag `desktop-X.Y.Z` | The Mac app signed and notarized by Apple, as a `.dmg` and a `.zip` with its update feed, plus the Windows and Linux installers, on one GitHub release. Installed apps update themselves from it |
 
-Release notes come from `AppStore/whatsnew/en-US.txt` and `android/whatsnew/whatsnew-en-US`; every release also gets an entry in [CHANGELOG.md](CHANGELOG.md). Each app shows its own notes under About › What's new (`PDFoundry/Resources/WhatsNew.txt`, `android/whatsnew/whatsnew-en-US`, `desktop/whatsnew.txt`): edit them before a release. Promotion to the App Store is done by hand. Desktop release notes are the commits that touched `desktop/`.
+Release notes come from `AppStore/whatsnew/en-US.txt` and `android/whatsnew/whatsnew-en-US`; every release also gets an entry in [CHANGELOG.md](CHANGELOG.md). Each app shows its own notes under About › What's new (`PDFoundry/Resources/WhatsNew.txt`, `PDFoundryMac/Resources/WhatsNew.txt`, `android/whatsnew/whatsnew-en-US`, `desktop/whatsnew.txt`): edit them before a release. Promotion to the App Store is done by hand. Desktop release notes are the commits that touched `desktop/` or `PDFoundryMac/`.
 
 ## Known limitations
 
-- **Little real-device testing.** The apps are tested by automated suites on simulators, emulators and CI machines. The iPhone and iPad app has been checked on a real device for accessibility; the Android and desktop apps have not had an accessibility pass.
+- **Little real-device testing.** The apps are tested by automated suites on simulators, emulators and CI machines. The iPhone and iPad app has been checked on a real device for accessibility. The Android, Mac, Windows and Linux apps have not been checked by hand with a screen reader.
 - **Cloud files are not tested.** Opening, editing and saving files that live in iCloud Drive or Google Drive has not been tested by hand.
 - **Undo and Revert work only while a document is open.** After it is closed, remove a mark by selecting it and choosing **Delete**.
-- **iPhone and iPad:** password protection uses AES-128 (the other apps use AES-256). Removing a password keeps the pages but loses internal links and page labels. Saving drops custom document metadata (XMP and unknown Info keys).
-- **Desktop:** no document scanning. The Windows installer is not code-signed.
+- **iPhone, iPad and Mac:** password protection uses AES-128 (the other apps use AES-256). Removing a password keeps the pages but loses internal links and page labels. Saving drops custom document metadata (XMP and unknown Info keys).
+- **Mac:** scanning needs a nearby iPhone or iPad (Continuity Camera).
+- **Windows and Linux:** no document scanning. The Windows installer is not code-signed.
 - **Redaction** turns each redacted page into an image at 300 dpi, so text elsewhere on that page can no longer be selected until you run Make Searchable.
 
 ## Privacy
 
-PDFoundry collects nothing. Documents and signatures stay on the device, text recognition runs offline, and the apps contain no analytics or advertising. The Android build removes the network permission altogether, so it cannot reach the internet. The desktop app's window is blocked from the network too; the only connection it makes is to GitHub, to check for and download its own updates. Read the [privacy policy](https://fahed-alhammadi.github.io/PDFoundry/privacy.html).
+PDFoundry collects nothing. Documents and signatures stay on the device, text recognition runs offline, and the apps contain no analytics or advertising. The Android build removes the network permission altogether, so it cannot reach the internet. The Mac app goes online only to check GitHub for its own updates and download them, and with **Automatic updates** off only when you ask it to. The Windows and Linux app's window is blocked from the network too; the only connection it makes is to GitHub, to check for and download its own updates. Read the [privacy policy](https://fahed-alhammadi.github.io/PDFoundry/privacy.html).
 
 ## Security
 
@@ -327,7 +370,7 @@ Found a vulnerability? Please report it privately, as described in the [security
 ## Support
 
 - **Help:** this README and the [website](https://fahed-alhammadi.github.io/PDFoundry/).
-- **Problems and ideas:** [open an issue](https://github.com/Fahed-Alhammadi/PDFoundry/issues). Say which app and version you use (**Settings › About PDFoundry**; tap the version to copy it).
+- **Problems and ideas:** [open an issue](https://github.com/Fahed-Alhammadi/PDFoundry/issues). Say which app and version you use (**Settings › About PDFoundry**, or **PDFoundry › About PDFoundry** on the Mac; tap or click the version to copy it).
 
 ## Contributing
 
@@ -341,6 +384,6 @@ Issues and pull requests are welcome.
 
 PDFoundry is released under the [MIT License](LICENSE).
 
-The iOS app has no third-party code. The Android app includes AndroidX and Jetpack Compose, Kotlin, PdfBox-Android and Tesseract4Android (Apache License 2.0), the Noto Naskh Arabic font (SIL Open Font License 1.1) and Google's ML Kit document scanner (ML Kit terms). The desktop app includes Electron (MIT), PDF.js and tesseract.js (Apache License 2.0), pdf-lib (MIT) and their dependencies. Each app lists them with their full license texts under **Settings › About PDFoundry › Third-party licenses**.
+The iOS app has no third-party code. The Android app includes AndroidX and Jetpack Compose, Kotlin, PdfBox-Android and Tesseract4Android (Apache License 2.0), the Noto Naskh Arabic font (SIL Open Font License 1.1) and Google's ML Kit document scanner (ML Kit terms). The Mac app includes Sparkle (MIT). The Windows and Linux app includes Electron (MIT), PDF.js and tesseract.js (Apache License 2.0), pdf-lib (MIT) and their dependencies. Each app lists them with their full license texts under **Settings › About PDFoundry › Third-party licenses** (on the Mac, **PDFoundry › About PDFoundry**).
 
 © 2026 Fahed Alhammadi. All rights reserved.

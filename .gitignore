@@ -62,3 +62,6 @@ android/.kotlin/
 desktop/node_modules/
 desktop/out/
 desktop/dist/
+
+# Native Mac app packages (scripts/mac-package.sh)
+dist-mac/

@@ -3,8 +3,9 @@
 # (needs GH_TOKEN, GITHUB_REPOSITORY; ASSETS=<dir> with the packages):
 #   scripts/github-release.sh desktop-X.Y.Z
 # The release is on that tag, titled vX.Y.Z and marked Latest. It carries every package and the latest*.yml files
-# installed apps update from (desktop/src/main/updater.ts). The notes list the commits that touched desktop/ since the
-# previous desktop tag. A re-run replaces the files of the release it already made.
+# installed apps update from (desktop/src/main/updater.ts), and the Mac app's dmg, zip and appcast.xml (its Sparkle feed,
+# scripts/mac-package.sh). The notes list the commits that touched desktop/ or PDFoundryMac/ since the previous
+# desktop tag. A re-run replaces the files of the release it already made.
 # Only the desktop app has GitHub releases: the phone apps ship through their stores.
 set -e
 tag=$1
@@ -25,7 +26,7 @@ prev=$(git tag -l 'desktop-*' | sed 's/^desktop-//' | grep -E '^[0-9]+\.[0-9]+\.
 [ "$prev" = "$version" ] && prev=
 {
   echo "## What's changed"
-  git log --no-merges --format='- %s (%h)' ${prev:+"desktop-$prev"..}"$tag" -- desktop
+  git log --no-merges --format='- %s (%h)' ${prev:+"desktop-$prev"..}"$tag" -- desktop PDFoundryMac
   [ -n "$prev" ] && echo && echo "Since v$prev."
 } > release-notes.md
 gh release create "$tag" "$ASSETS"/* --verify-tag --title "v$version" --notes-file release-notes.md --latest

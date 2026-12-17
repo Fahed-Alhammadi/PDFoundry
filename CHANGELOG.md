@@ -4,7 +4,15 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 ## Unreleased
 
-Nothing yet.
+**A native Mac app.** Planned for desktop 2.0.0; nothing below is released yet.
+
+- PDFoundry for Mac is now a native app, written in Swift with SwiftUI and AppKit and built from the iPhone and iPad code. It replaces the Electron app on the Mac. It needs macOS 26 or later and runs on Apple silicon and Intel.
+- Same tools as before: Markup, Fill & Sign (with signatures from an image), Pages and every tool in the Tools menu.
+- Saving works like Apple's own apps: files open where they are and are saved automatically. **File › Revert To** goes back to the file as you opened it or to an older version, and **Duplicate** makes a copy. Apply Redaction and Password-protect first warn that older versions of the file will be deleted, so the hidden content can't be recovered from them.
+- **File › Import from iPhone** scans a page or takes a photo with a nearby iPhone or iPad and opens it as a new PDF.
+- Window tabs, full screen, the menu bar with keyboard shortcuts, the system Share menu and printing.
+- Updates come through Sparkle, from the same GitHub releases. The app checks once a day, downloads in the background and installs when you quit or choose to; it never restarts by itself. **Settings › Updates** has the Automatic updates switch. The Mac app goes online for nothing else.
+- **Before you update:** an installed Electron PDFoundry on a Mac does not update itself to 2.0.0. Download `PDFoundry-2.0.0.dmg` from the releases page and replace the app in Applications. Recent files and saved signatures from the Electron app are not carried over.
 
 ## Desktop 1.7.1 (2026-12-16)
 

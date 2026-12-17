@@ -1,6 +1,8 @@
-# PDFoundry for macOS, Windows and Linux
+# PDFoundry for Windows and Linux
 
-The desktop app: read, merge, edit and sign PDFs. [Download the latest release](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). Built with Electron and TypeScript, without a UI framework.
+The desktop app for Windows and Linux: read, merge, edit and sign PDFs. [Download the latest release](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). Built with Electron and TypeScript, without a UI framework.
+
+> **Not released for macOS any more.** From desktop 2.0.0 the Mac app is a native app, written in Swift from the iPhone and iPad code (`PDFoundryMac/` at the root of this repository). This Electron app still builds and runs on a Mac for development (`npm start`, `npm run dist:mac`), but no Mac package of it is published.
 
 ## Build and run
 
