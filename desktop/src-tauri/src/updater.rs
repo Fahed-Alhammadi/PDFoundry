@@ -8,6 +8,10 @@
 // the packages). The signature also names the version (`requireSignedVersion`), so an older package can't be passed
 // off as a newer one. Nothing that fails the check is kept or installed.
 //
+// While a downloaded update waits for "Restart to update", the daily check still looks: a newer release published
+// meanwhile is downloaded and checked quietly and then takes the waiting one's place. Until then, and whenever that
+// fails, the waiting update stays as it is.
+//
 // Only builds that can replace themselves download: the Windows installer (NSIS) and the Linux AppImage. The .deb and
 // development runs report `available` with a link to the release page.
 use std::io::Write;
@@ -147,6 +151,8 @@ pub struct Updates {
     /// Where a downloaded package waits (a folder of its own in the app's cache folder).
     folder: PathBuf,
     max_download: u64,
+    /// How long the last answer is reused (REUSE; tests shorten it).
+    reuse: Duration,
 }
 
 impl Updates {
@@ -158,12 +164,19 @@ impl Updates {
             installable,
             folder,
             max_download: MAX_DOWNLOAD,
+            reuse: REUSE,
         }
     }
 
     #[cfg(test)]
     pub fn with_max_download(mut self, max: u64) -> Self {
         self.max_download = max;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_reuse(mut self, reuse: Duration) -> Self {
+        self.reuse = reuse;
         self
     }
 
@@ -192,16 +205,23 @@ impl Updates {
 
     /// One check, and the download when this build can install it. Blocking: run it on its own thread. `updater`
     /// makes Tauri's updater (told whether this build installs), `notify` gets every new state. Does nothing while
-    /// another check runs or an update is ready.
+    /// another check runs. While an update is ready the check is quiet: only a newer one replacing it is shown.
     pub fn check(&self, updater: impl FnOnce(bool) -> Result<Updater, Error>, notify: impl Fn(&UpdateState)) {
-        {
+        let waiting = {
             let mut inner = self.lock();
-            if inner.busy || inner.ready.is_some() {
+            if inner.busy {
                 return;
             }
             inner.busy = true;
-        }
+            inner.ready.as_ref().map(|r| r.update.version.clone())
+        };
         let _busy = Busy(self);
+        if let Some(waiting) = waiting {
+            if let Err(e) = self.look_past(&waiting, updater, &notify) {
+                eprintln!("pdfoundry: looking for an update newer than {waiting}: {e}");
+            }
+            return;
+        }
         self.set(UpdateState::Checking, &notify);
         let started = Instant::now();
         let result = self.run(updater, &notify, started);
@@ -216,25 +236,72 @@ impl Updates {
         self.set(state, &notify);
     }
 
+    /// The newest release if it is newer than this version: the last answer when it is recent, else GitHub's.
+    fn newest(&self, updater: impl FnOnce(bool) -> Result<Updater, Error>) -> Result<Option<Update>, String> {
+        let reused = match &self.lock().last {
+            Some((at, found)) if at.elapsed() < self.reuse => Some(found.clone()),
+            _ => None,
+        };
+        if let Some(found) = reused {
+            return Ok(found);
+        }
+        let updater = updater(self.installable).map_err(|e| message(&e))?;
+        let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| message(&e))?;
+        self.lock().last = Some((Instant::now(), found.clone()));
+        Ok(found)
+    }
+
+    /// An update is ready (`waiting`): if a newer release is out, download and check it, then let it take the
+    /// waiting one's place. Any failure leaves the waiting update as it is.
+    fn look_past(
+        &self,
+        waiting: &str,
+        updater: impl FnOnce(bool) -> Result<Updater, Error>,
+        notify: &impl Fn(&UpdateState),
+    ) -> Result<(), String> {
+        let Some(update) = self.newest(updater)? else {
+            return Ok(());
+        };
+        if !newer(&update.version, waiting) {
+            return Ok(());
+        }
+        let file = self.download(&update, |_, _| {})?;
+        let version = update.version.clone();
+        let mut inner = self.lock();
+        let replaced = match &mut inner.ready {
+            Some(ready) if ready.update.version == waiting => Some(
+                std::mem::replace(
+                    ready,
+                    Ready {
+                        update,
+                        file: file.clone(),
+                    },
+                )
+                .file,
+            ),
+            // Installed (or being installed) meanwhile: the new download is not needed.
+            _ => None,
+        };
+        let Some(old) = replaced else {
+            drop(inner);
+            let _ = std::fs::remove_file(&file);
+            return Ok(());
+        };
+        let state = UpdateState::Ready { version };
+        inner.state = Some(state.clone());
+        drop(inner);
+        let _ = std::fs::remove_file(old);
+        notify(&state);
+        Ok(())
+    }
+
     fn run(
         &self,
         updater: impl FnOnce(bool) -> Result<Updater, Error>,
         notify: &impl Fn(&UpdateState),
         started: Instant,
     ) -> Result<UpdateState, String> {
-        let reused = match &self.lock().last {
-            Some((at, found)) if at.elapsed() < REUSE => Some(found.clone()),
-            _ => None,
-        };
-        let found = match reused {
-            Some(found) => found,
-            None => {
-                let updater = updater(self.installable).map_err(|e| message(&e))?;
-                let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| message(&e))?;
-                self.lock().last = Some((Instant::now(), found.clone()));
-                found
-            }
-        };
+        let found = self.newest(updater)?;
         std::thread::sleep(VISIBLE.saturating_sub(started.elapsed()));
         let Some(update) = found else {
             return Ok(UpdateState::None { checked_at: now_ms() });
@@ -263,12 +330,12 @@ impl Updates {
         Ok(UpdateState::Ready { version })
     }
 
-    /// Downloads the package into the updates folder (replacing whatever was there), at most `max_download` bytes,
-    /// and checks its signature. Nothing is left behind when it fails.
+    /// Downloads the package into the updates folder, at most `max_download` bytes, and checks its signature. A
+    /// ready update already there is left alone; nothing of this download is left behind when it fails.
     fn download(&self, update: &Update, progress: impl FnMut(u64, Option<u64>)) -> Result<PathBuf, String> {
-        clear(&self.folder);
         std::fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
-        let part = self.folder.join("download.part");
+        let part = self.folder.join(PART);
+        let _ = std::fs::remove_file(&part);
         let result = self.fetch(update, &part, progress).and_then(|()| {
             let bytes = std::fs::read(&part).map_err(|e| e.to_string())?;
             update.verify(&bytes).map_err(|e| message(&e))?;
@@ -277,7 +344,7 @@ impl Updates {
             Ok(file)
         });
         if result.is_err() {
-            clear(&self.folder);
+            let _ = std::fs::remove_file(&part);
         }
         result
     }
@@ -370,6 +437,17 @@ impl Updates {
     }
 }
 
+/// Is `version` newer than `than`? (A version that is not semver is never newer.)
+fn newer(version: &str, than: &str) -> bool {
+    match (semver::Version::parse(version), semver::Version::parse(than)) {
+        (Ok(version), Ok(than)) => version > than,
+        _ => false,
+    }
+}
+
+/// The download in progress, in the updates folder.
+const PART: &str = "download.part";
+
 /// Removes the files a download leaves in the updates folder (only those: never anything else that may be there).
 fn clear(folder: &Path) {
     let Ok(entries) = std::fs::read_dir(folder) else {
@@ -377,7 +455,7 @@ fn clear(folder: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == "download.part" || (name.starts_with("PDFoundry-") && name.ends_with(".update")) {
+        if name == PART || (name.starts_with("PDFoundry-") && name.ends_with(".update")) {
             let _ = std::fs::remove_file(entry.path());
         }
     }

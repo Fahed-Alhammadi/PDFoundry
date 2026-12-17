@@ -20,7 +20,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tauri::ipc::Invoke;
 use tauri::{
-    AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry,
+    webview::NewWindowResponse, AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Window, WindowEvent, Wry,
 };
 use tauri_plugin_opener::OpenerExt;
 
@@ -65,26 +66,43 @@ fn arrive(app: &AppHandle, files: Vec<String>) {
 
 /// Closing the window with unsaved changes asks first, like any document app: about waiting redactions first, then
 /// about saving. Cancel keeps everything.
+///
+/// The answer is decided on the store's queue, after everything the window sent before (window::close_requested):
+/// a `setDocument` saying editing began may still wait there behind a long save, and the close must not miss it.
+/// The question itself is shown with the dialog plugin's callback, so the queue never waits for the user.
 fn close_requested(window: &Window, api: &tauri::CloseRequestApi) {
     let app = window.app_handle().clone();
     let state = app.state::<AppState>();
-    let question = window::close_question(&state.document(), state.closing());
-    let Some(question) = question else {
+    let decider = app.clone();
+    let failed = app.clone();
+    let decide = Job::new(
+        move || decide_close(&decider),
+        // A bug while deciding must not leave the window impossible to close: the next close asks again.
+        move || failed.state::<AppState>().asking.store(false, Ordering::SeqCst),
+    );
+    if window::close_requested(&state, &app.state::<Queue>(), decide) {
         install_update(&app, api);
         return;
-    };
-    api.prevent_close();
-    if state.asking.swap(true, Ordering::SeqCst) {
-        return; // the question is on screen already
     }
-    let asker = app.clone();
-    dialogs::ask_message(&asker, question.message(), question.labels(), move |choice| {
+    api.prevent_close();
+}
+
+/// On the queue: nothing to ask closes the window again (that close goes through); otherwise the question.
+fn decide_close(app: &AppHandle) {
+    let Some(question) = window::decide_close(&app.state::<AppState>()) else {
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            let _ = window.close();
+        }
+        return;
+    };
+    let answered = app.clone();
+    dialogs::ask_message(app, question.message(), question.labels(), move |choice| {
+        let app = answered;
         let state = app.state::<AppState>();
         state.asking.store(false, Ordering::SeqCst);
         match window::close_action(question, choice) {
             window::CloseAction::Send(event, data) => send(&app, event, data),
             window::CloseAction::CloseNow => {
-                let app = app.clone();
                 app.state::<Queue>().push(Job::task({
                     let app = app.clone();
                     move || {
@@ -332,7 +350,10 @@ fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(1100.0, 760.0)
         .min_inner_size(760.0, 520.0)
         .theme(theme(appearance))
-        .visible(false);
+        .visible(false)
+        // Only the app's own pages, and never a second window (Electron's will-navigate and window-open guards).
+        .on_navigation(|url| window::may_navigate(url, cfg!(windows)))
+        .on_new_window(|_, _| NewWindowResponse::Deny);
     // Test runs: a fixed size, and the web view's own data in the run's data folder.
     #[cfg(debug_assertions)]
     let builder = dev::window(builder);

@@ -1,10 +1,11 @@
 // The window's life (main.ts's window handling): its title, the question before it closes, PDFs the system hands
 // over ("Open with", a second launch, a drop on the window) and the welcome guide on the first start.
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use serde_json::{json, Value};
 
-use crate::commands::{AppState, OpenDocument};
+use crate::commands::{AppState, Fifo, Job, OpenDocument};
 use crate::store::{resolve, Store};
 
 /// The title bar: the open document's name (with "(edited)" where the system shows no edited mark), then the app.
@@ -105,6 +106,31 @@ pub fn close_question(document: &OpenDocument, closing: bool) -> Option<CloseQue
     }
 }
 
+/// A close request (on the main thread): true when the window may close now. Otherwise the request is held and
+/// `decide` is pushed on the store's queue, unless a question is on its way or on screen already. The window's own
+/// reports (`setDocument`, sent when editing begins) wait on that queue behind saves and opens, so only a job queued
+/// after them sees the document as the window last described it (the queue is first in, first out: a barrier).
+pub fn close_requested(state: &AppState, queue: &Fifo, decide: Job) -> bool {
+    if state.closing() || state.take_close_pass() {
+        return true;
+    }
+    if !state.asking.swap(true, Ordering::SeqCst) {
+        queue.push(decide);
+    }
+    false
+}
+
+/// On the queue, after everything the window sent before the close request: the question to ask. None: nothing to
+/// ask, so the next close request goes through (the caller closes the window again).
+pub fn decide_close(state: &AppState) -> Option<CloseQuestion> {
+    let question = close_question(&state.document(), state.closing());
+    if question.is_none() {
+        state.pass_close();
+        state.asking.store(false, Ordering::SeqCst);
+    }
+    question
+}
+
 /// What an answer to the close question does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloseAction {
@@ -142,6 +168,18 @@ pub fn close_now(state: &AppState) {
         document.redactions = 0;
     }
     state.set_closing();
+}
+
+/// Where the window may go: only its own pages, served by the app (Electron's `will-navigate` guard). The app's
+/// address is `tauri://localhost` on Linux and macOS and `http://tauri.localhost` on Windows (WebView2 cannot serve a
+/// custom scheme; `https` when a build asks for it). A link or script that tries to load anything else is stopped.
+pub fn may_navigate(url: &tauri::Url, windows: bool) -> bool {
+    let own_host = |host: &str| url.host_str() == Some(host) && url.port().is_none() && url.username().is_empty();
+    match url.scheme() {
+        "http" | "https" => windows && own_host("tauri.localhost"),
+        "tauri" => !windows && own_host("localhost"),
+        _ => false,
+    }
 }
 
 pub const WELCOME_NAME: &str = "Welcome to PDFoundry.pdf";

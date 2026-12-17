@@ -1,5 +1,5 @@
 use super::*;
-use crate::commands::{set_document, AppState};
+use crate::commands::{set_document, AppState, Fifo, Job};
 use crate::store::Store;
 
 fn document(edited: bool, redactions: u32) -> OpenDocument {
@@ -166,4 +166,145 @@ fn the_welcome_guide_is_built_into_the_app() {
     let context = crate::context();
     let guide = context.assets().get(&"welcome.pdf".into()).expect("out/ui/welcome.pdf");
     assert!(guide.starts_with(b"%PDF-"));
+}
+
+/// A state with one listed PDF, shared with the queue's thread as the app shares its managed state.
+fn shared_state(dir: &Path) -> (std::sync::Arc<AppState>, String) {
+    let file = dir.join("A.pdf");
+    std::fs::write(&file, b"%PDF-1.7 a").unwrap();
+    let file = file.to_string_lossy().into_owned();
+    let state = std::sync::Arc::new(AppState::new(Store::new(&dir.join("data")).unwrap()));
+    state.store().remember(&file).unwrap();
+    (state, file)
+}
+
+/// The close request as lib.rs makes it: `decide_close` on the queue, its answer sent back here.
+fn request_close(
+    state: &std::sync::Arc<AppState>,
+    queue: &Fifo,
+) -> (bool, std::sync::mpsc::Receiver<Option<CloseQuestion>>) {
+    let (sender, answer) = std::sync::mpsc::channel();
+    let on_queue = state.clone();
+    let close = close_requested(
+        state,
+        queue,
+        Job::task(move || {
+            let _ = sender.send(decide_close(&on_queue));
+        }),
+    );
+    (close, answer)
+}
+
+#[test]
+fn a_close_while_the_queue_is_busy_still_sees_the_edit_the_window_reported_before_it() {
+    // The window began editing (setDocument edited=true) while a long save was running; the report waits behind
+    // the save. A close request now must not read the document before that report has been handled.
+    let dir = tempfile::tempdir().unwrap();
+    let (state, file) = shared_state(dir.path());
+    set_document(&state, &json!(file), &json!(false), &json!(0));
+    let queue = Fifo::start("test-close");
+    let (go, release) = std::sync::mpsc::channel::<()>();
+    queue.push(Job::task(move || {
+        let _ = release.recv_timeout(std::time::Duration::from_secs(10)); // a slow save
+    }));
+    let reported = state.clone();
+    let edited = file.clone();
+    queue.push(Job::task(move || {
+        set_document(&reported, &json!(edited), &json!(true), &json!(0));
+    }));
+    assert!(!state.document().edited, "the report is still waiting on the queue");
+
+    let (close, answer) = request_close(&state, &queue);
+    assert!(!close, "held: the question is decided on the queue");
+    let (again, second) = request_close(&state, &queue);
+    assert!(!again, "a second close while deciding is held too");
+    go.send(()).unwrap();
+    assert_eq!(
+        answer.recv_timeout(std::time::Duration::from_secs(10)).unwrap(),
+        Some(CloseQuestion::Save),
+        "asked about the unsaved changes"
+    );
+    assert!(
+        second.recv_timeout(std::time::Duration::from_millis(200)).is_err(),
+        "and asked once"
+    );
+    assert!(state.asking.load(Ordering::SeqCst), "the question is on screen");
+    assert!(!state.take_close_pass(), "nothing lets a close through");
+}
+
+#[test]
+fn with_nothing_to_ask_the_queue_lets_exactly_the_next_close_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, file) = shared_state(dir.path());
+    set_document(&state, &json!(file), &json!(false), &json!(0));
+    let queue = Fifo::start("test-close");
+    let (close, answer) = request_close(&state, &queue);
+    assert!(!close);
+    assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(10)).unwrap(), None);
+    assert!(!state.asking.load(Ordering::SeqCst));
+    assert!(
+        request_close(&state, &queue).0,
+        "the close the queue makes goes through"
+    );
+    let (close, answer) = request_close(&state, &queue);
+    assert!(!close, "the pass is used once: a later close is decided again");
+    assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(10)).unwrap(), None);
+}
+
+#[test]
+fn after_close_now_the_window_closes_without_waiting_for_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, file) = shared_state(dir.path());
+    set_document(&state, &json!(file), &json!(true), &json!(0));
+    close_now(&state);
+    let queue = Fifo::start("test-close");
+    let (close, answer) = request_close(&state, &queue);
+    assert!(close);
+    assert!(
+        answer.recv_timeout(std::time::Duration::from_millis(200)).is_err(),
+        "nothing queued"
+    );
+}
+
+#[test]
+fn the_window_may_load_only_the_apps_own_pages() {
+    let url = |u: &str| tauri::Url::parse(u).unwrap();
+    for windows in [false, true] {
+        let own = if windows {
+            "http://tauri.localhost/index.html"
+        } else {
+            "tauri://localhost/index.html"
+        };
+        assert!(may_navigate(&url(own), windows), "{own}");
+        assert!(
+            may_navigate(&url(&format!("{own}#reader")), windows),
+            "{own}: a fragment"
+        );
+        for other in [
+            "https://example.com/",
+            "http://localhost/index.html",
+            "http://tauri.localhost.example.com/",
+            "http://tauri.localhost:8080/",
+            "http://evil@tauri.localhost/",
+            "tauri://localhost.example.com/",
+            "tauri://localhost:1/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "blob:tauri://localhost/1",
+            "about:blank",
+            "ipc://localhost/call",
+        ] {
+            assert!(!may_navigate(&url(other), windows), "{other} (windows {windows})");
+        }
+    }
+    assert!(
+        may_navigate(&url("https://tauri.localhost/"), true),
+        "Windows with https"
+    );
+    assert!(!may_navigate(&url("tauri://localhost/"), true), "not Windows' address");
+    assert!(
+        !may_navigate(&url("http://tauri.localhost/"), false),
+        "not Linux's address"
+    );
 }

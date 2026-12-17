@@ -379,7 +379,7 @@ fn a_signed_update_is_downloaded_in_the_background_and_waits_for_restart() {
     assert_eq!(std::fs::read(&file).unwrap(), p.bytes);
     assert_eq!(names(&p.updates_folder()), ["PDFoundry-2.0.1.update"]);
 
-    // Ready: further checks do nothing, and nothing is installed until the user asks.
+    // Ready: a further check of the same release changes nothing, and nothing is installed until the user asks.
     assert!(!updates.install_requested());
     assert!(check(&updates, &app, &server.url).is_empty());
     assert!(updates.request_install());
@@ -598,4 +598,94 @@ fn restart_to_update_is_dropped_when_the_window_stays_after_its_close_question()
         "the download stays for the next Restart to update"
     );
     assert!(updates.request_install(), "and can be asked for again");
+}
+
+/// A package for `version`, its own bytes, signed with `key`.
+fn package_for(dir: &Path, version: &str, key: &Key) -> (Vec<u8>, String) {
+    let bytes = format!("MZ the {version} installer").repeat(5000).into_bytes();
+    let file = dir.join(format!("PDFoundry-{version}-windows-x64.exe"));
+    std::fs::write(&file, &bytes).unwrap();
+    let signature = sign(&file, version, key);
+    (bytes, signature)
+}
+
+#[test]
+fn a_newer_release_published_while_an_update_waits_replaces_it_once_it_is_checked() {
+    let p = signed_package("2.0.1");
+    let app = app(&p.key.pubkey);
+    let updates = Updates::new(true, p.updates_folder()).with_reuse(Duration::ZERO);
+    let first = served(|base| feed("2.0.1", &p.bytes, &p.signature, base));
+    check(&updates, &app, &first.url);
+    assert_eq!(
+        updates.state(),
+        UpdateState::Ready {
+            version: "2.0.1".into()
+        }
+    );
+
+    // The same release again: nothing is downloaded and "Restart to update" stays as it was.
+    let shown = check(&updates, &app, &first.url);
+    assert!(shown.is_empty(), "{shown:?}");
+    assert_eq!(
+        *first.hits.lock().unwrap(),
+        ["/latest.json", "/package", "/latest.json"]
+    );
+    assert_eq!(names(&p.updates_folder()), ["PDFoundry-2.0.1.update"]);
+
+    // 2.0.2 is published but its package was changed: the waiting 2.0.1 stays, untouched.
+    let (bytes, signature) = package_for(p.dir.path(), "2.0.2", &p.key);
+    let mut changed = bytes.clone();
+    changed[3] ^= 1;
+    let broken = served(|base| feed("2.0.2", &changed, &signature, base));
+    let shown = check(&updates, &app, &broken.url);
+    assert!(shown.is_empty(), "the waiting update is still shown: {shown:?}");
+    assert_eq!(
+        updates.state(),
+        UpdateState::Ready {
+            version: "2.0.1".into()
+        }
+    );
+    assert_eq!(names(&p.updates_folder()), ["PDFoundry-2.0.1.update"]);
+    assert_eq!(std::fs::read(updates.ready_file().unwrap()).unwrap(), p.bytes);
+
+    // A signed 2.0.2: it is downloaded, checked and takes the place of 2.0.1.
+    let newer = served(|base| feed("2.0.2", &bytes, &signature, base));
+    let shown = check(&updates, &app, &newer.url);
+    assert_eq!(
+        shown,
+        [UpdateState::Ready {
+            version: "2.0.2".into()
+        }]
+    );
+    assert_eq!(names(&p.updates_folder()), ["PDFoundry-2.0.2.update"]);
+    assert_eq!(std::fs::read(updates.ready_file().unwrap()).unwrap(), bytes);
+    assert!(updates.request_install(), "Restart to update installs 2.0.2");
+}
+
+#[test]
+fn a_failed_look_for_a_newer_release_keeps_the_waiting_update() {
+    let p = signed_package("2.0.1");
+    let app = app(&p.key.pubkey);
+    let updates = Updates::new(true, p.updates_folder()).with_reuse(Duration::ZERO);
+    let first = served(|base| feed("2.0.1", &p.bytes, &p.signature, base));
+    check(&updates, &app, &first.url);
+    let gone = served(|_| HashMap::new());
+    assert!(check(&updates, &app, &gone.url).is_empty());
+    assert_eq!(
+        updates.state(),
+        UpdateState::Ready {
+            version: "2.0.1".into()
+        }
+    );
+    assert_eq!(names(&p.updates_folder()), ["PDFoundry-2.0.1.update"]);
+    // A newer package whose download fails (not there): still 2.0.1.
+    let (_, signature) = package_for(p.dir.path(), "2.0.2", &p.key);
+    let missing = served(|base| {
+        let mut files = feed("2.0.2", b"", &signature, base);
+        files.remove("/package");
+        files
+    });
+    assert!(check(&updates, &app, &missing.url).is_empty());
+    assert_eq!(names(&p.updates_folder()), ["PDFoundry-2.0.1.update"]);
+    assert!(updates.request_install());
 }

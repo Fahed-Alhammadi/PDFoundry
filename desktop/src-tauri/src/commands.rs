@@ -1,10 +1,10 @@
 // The window's calls (src/ui/bridge.ts). Calls without bytes arrive as JSON through `call(name, args)`; the calls that
 // carry bytes have their own commands with a raw binary body or answer, never JSON number arrays: `read_bytes`,
-// `open_document` (raw answers), `save_bytes` (raw body; file and flag in headers), `save_as_bytes`,
-// `write_recovery_bytes`, `add_signature_bytes`, `save_parts_bytes` (raw body; other arguments as JSON in a header),
-// `recover_bytes`, `signatures_bytes` (packed answers, see `pack`). The calls that show a system dialog (`pick`,
-// `save_as_bytes`) are taken apart by `route` (dialogs.rs). Every other name answers "Not available yet: <name>", so
-// the window still starts while the rest of the Electron main process is ported.
+// `open_document` (raw answers), `save_bytes` (raw body; file and flag in headers), `write_recovery_bytes`,
+// `add_signature_bytes`, `save_parts_bytes` (raw body; other arguments as JSON in a header), `recover_bytes`,
+// `signatures_bytes` (packed answers, see `pack`). The calls that show a system dialog (`pick`, `save_as_bytes`) are
+// taken apart by `route` (dialogs.rs) before they reach a command. A name the app does not know is refused with
+// "Not available yet: <name>" (for example `devAnswer` in a release build).
 //
 // The window may read or write only files on the recent list (the store's allow-list) and new files in a folder the
 // user picked. It cannot add a file to that list by naming it: files join it only from a dialog, a drop on the window,
@@ -74,6 +74,9 @@ pub struct AppState {
     pub document: Mutex<OpenDocument>,
     closing: AtomicBool,
     pub asking: AtomicBool,
+    /// Set on the queue when a close request needs no question (window::decide_close): the close it then makes goes
+    /// through once.
+    close_pass: AtomicBool,
     /// Debug builds: the self-test's answers to the next save, pick, folder or image dialog (`devAnswer`).
     dev_answers: Mutex<HashMap<String, String>>,
 }
@@ -90,6 +93,7 @@ impl AppState {
             document: Mutex::new(OpenDocument::default()),
             closing: AtomicBool::new(false),
             asking: AtomicBool::new(false),
+            close_pass: AtomicBool::new(false),
             dev_answers: Mutex::new(HashMap::new()),
         }
     }
@@ -115,6 +119,16 @@ impl AppState {
     /// The window stays after all (an update could not be installed): the next close asks again.
     pub fn clear_closing(&self) {
         self.closing.store(false, Ordering::SeqCst);
+    }
+
+    /// The queue found nothing to ask: the next close request goes through (once).
+    pub fn pass_close(&self) {
+        self.close_pass.store(true, Ordering::SeqCst);
+    }
+
+    /// Takes the pass `pass_close` left, if any.
+    pub fn take_close_pass(&self) -> bool {
+        self.close_pass.swap(false, Ordering::SeqCst)
     }
 
     /// A folder the user picked (it must be resolved): the window may look into it and write new files there.
