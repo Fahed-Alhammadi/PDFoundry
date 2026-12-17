@@ -5,10 +5,11 @@
 // The window never uses the network: it is served from the app, its content security policy (tauri.conf.json) allows
 // nothing else, and its capability (capabilities/default.json) grants only the app's own commands and events.
 mod commands;
+mod store;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use commands::{background, is_dark, send, AppState, MAIN_WINDOW};
+use commands::{background, is_dark, send, theme, AppState, MAIN_WINDOW};
 
 /// The app's configuration and assets (tauri.conf.json, out/ui), built in at compile time. One place, because a
 /// second `generate_context!` in the crate (the tests) would embed the macOS Info.plist twice.
@@ -20,21 +21,33 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             commands::call,
             commands::read_bytes,
             commands::open_document,
-            commands::save_bytes
+            commands::save_bytes,
+            commands::save_as_bytes,
+            commands::write_recovery_bytes,
+            commands::add_signature_bytes,
+            commands::save_parts_bytes,
+            commands::recover_bytes,
+            commands::signatures_bytes
         ])
         .setup(|app| {
+            let folder = store::data_folder(
+                app.path().app_data_dir()?,
+                std::env::var_os("PDFOUNDRY_DATA"),
+                cfg!(debug_assertions),
+            );
+            let store = store::Store::new(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            app.manage(AppState::new(store));
             let appearance = app.state::<AppState>().settings().appearance;
             // Hidden until its background matches the theme, so it never flashes white in dark mode.
             let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
                 .title("PDFoundry")
                 .inner_size(1100.0, 760.0)
                 .min_inner_size(760.0, 520.0)
-                .theme(appearance.theme())
+                .theme(theme(appearance))
                 .visible(false)
                 .build()?;
             window.set_background_color(Some(background(is_dark(&window))))?;

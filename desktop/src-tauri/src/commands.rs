@@ -1,17 +1,24 @@
 // The window's calls (src/ui/bridge.ts). Calls without bytes arrive as JSON through `call(name, args)`; the calls that
-// carry PDF bytes have their own commands with a raw binary body or answer (`read_bytes`, `open_document`,
-// `save_bytes`), the file and flags in headers. Every other name answers "Not available yet: <name>", so the window
-// still starts while the rest of the Electron main process (src/main) is being ported.
-use std::path::PathBuf;
-use std::sync::Mutex;
+// carry bytes have their own commands with a raw binary body or answer, never JSON number arrays: `read_bytes`,
+// `open_document` (raw answers), `save_bytes` (raw body; file and flag in headers), `save_as_bytes`,
+// `write_recovery_bytes`, `add_signature_bytes`, `save_parts_bytes` (raw body; other arguments as JSON in a header),
+// `recover_bytes`, `signatures_bytes` (packed answers, see `pack`). Every other name answers
+// "Not available yet: <name>", so the window still starts while the rest of the Electron main process is ported.
+//
+// The window may read or write only files on the recent list (the store's allow-list) and new files in a folder the
+// user picked.
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use percent_encoding::percent_decode_str;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Emitter, Manager, Runtime, Theme, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, Theme, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
+
+use crate::store::{resolve, Appearance, InkKind, Part, Settings, Store};
 
 pub const MAIN_WINDOW: &str = "main";
 const EVENT: &str = "pdfoundry:event";
@@ -32,58 +39,61 @@ pub fn link(name: &str) -> Option<String> {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Appearance {
-    System,
-    Light,
-    Dark,
-}
-
-impl Appearance {
-    pub fn parse(value: &Value) -> Result<Self, String> {
-        serde_json::from_value(value.clone()).map_err(|_| "Unknown appearance.".to_string())
-    }
-
-    /// The window theme it asks for: none follows the system.
-    pub fn theme(self) -> Option<Theme> {
-        match self {
-            Appearance::System => None,
-            Appearance::Light => Some(Theme::Light),
-            Appearance::Dark => Some(Theme::Dark),
-        }
+/// The window theme an appearance asks for: none follows the system.
+pub fn theme(appearance: Appearance) -> Option<Theme> {
+    match appearance {
+        Appearance::System => None,
+        Appearance::Light => Some(Theme::Light),
+        Appearance::Dark => Some(Theme::Dark),
     }
 }
 
-/// `autoUpdate`: look for a new version once a day and download it (off: only when the user asks).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Settings {
-    pub appearance: Appearance,
-    pub welcomed: bool,
-    pub auto_update: bool,
+/// The document open in the window, as it reports it (`setDocument`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenDocument {
+    pub file: Option<String>,
+    pub edited: bool,
+    pub redactions: u32,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            appearance: Appearance::System,
-            welcomed: false,
-            auto_update: true,
-        }
-    }
-}
-
-/// What the app keeps while it runs. Settings are kept in memory only until the store (recent files, settings on
-/// disk) is ported.
-#[derive(Default)]
+/// What the app keeps while it runs: the store (recent files, settings, signatures, recovery on disk), the folders
+/// the user picked for Split's parts (the only folders the window may look into or write new files in), and the
+/// document the window has open.
 pub struct AppState {
-    pub settings: Mutex<Settings>,
+    pub store: Mutex<Store>,
+    pub picked_folders: Mutex<HashSet<PathBuf>>,
+    pub document: Mutex<OpenDocument>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl AppState {
+    pub fn new(store: Store) -> Self {
+        AppState {
+            store: Mutex::new(store),
+            picked_folders: Mutex::new(HashSet::new()),
+            document: Mutex::new(OpenDocument::default()),
+        }
+    }
+
+    pub fn store(&self) -> MutexGuard<'_, Store> {
+        lock(&self.store)
+    }
+
     pub fn settings(&self) -> Settings {
-        self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.store().settings()
+    }
+
+    /// A folder the user picked in the folder dialog (Split, Export as Images); anything else is refused.
+    pub fn picked_folder(&self, folder: &Value) -> Result<PathBuf, String> {
+        let folder = folder.as_str().map(resolve).ok_or("Choose a folder first.")?;
+        if lock(&self.picked_folders).contains(&folder) {
+            Ok(folder)
+        } else {
+            Err("Choose a folder first.".into())
+        }
     }
 }
 
@@ -141,7 +151,7 @@ pub fn is_dark<R: Runtime>(window: &WebviewWindow<R>) -> bool {
 
 /// Applies an appearance to the window and tells the window which theme it now shows.
 pub fn apply_appearance<R: Runtime>(window: &WebviewWindow<R>, appearance: Appearance) {
-    let _ = window.set_theme(appearance.theme());
+    let _ = window.set_theme(theme(appearance));
     let dark = is_dark(window);
     let _ = window.set_background_color(Some(background(dark)));
     send(window.app_handle(), "theme", Value::Bool(dark));
@@ -150,6 +160,9 @@ pub fn apply_appearance<R: Runtime>(window: &WebviewWindow<R>, appearance: Appea
 #[tauri::command]
 pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<Value, String> {
     let state = app.state::<AppState>();
+    if let Some(answer) = store_call(&state, &name, &args) {
+        return answer;
+    }
     let window = app.get_webview_window(MAIN_WINDOW);
     match name.as_str() {
         "info" => {
@@ -178,11 +191,7 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
         }
         "setAppearance" => {
             let appearance = Appearance::parse(arg(&args, 0))?;
-            let settings = {
-                let mut settings = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-                settings.appearance = appearance;
-                settings.clone()
-            };
+            let settings = state.store().update(|s| s.appearance = appearance)?;
             if let Some(window) = window {
                 apply_appearance(&window, appearance);
             }
@@ -190,10 +199,121 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
         }
         // The window can take events now. Files the system asked to open are handed over here once they are ported.
         "ready" => Ok(Value::Null),
-        // Until the store is ported: no recent files and no kept changes, so the start screen shows.
-        "recent" | "recoveries" => Ok(json!([])),
         _ => Err(not_yet(&name)),
     }
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+fn file_arg(args: &Value, index: usize) -> Result<&str, String> {
+    arg(args, index)
+        .as_str()
+        .ok_or_else(|| "That file could not be found.".to_string())
+}
+
+/// Lists PDFs as recent files (which lets the window read them) and returns the ones that were accepted.
+pub fn open_paths(state: &AppState, paths: &Value) -> Value {
+    let mut opened: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for source in paths.as_array().into_iter().flatten() {
+        let accepted = match source.as_str().filter(|p| Path::new(p).is_absolute()) {
+            Some(path) => state.store().remember(path),
+            None => Err("That file could not be found.".into()),
+        };
+        match accepted {
+            Ok(file) if !opened.contains(&file) => opened.push(file),
+            Ok(_) => {}
+            Err(e) => errors.push(e),
+        }
+    }
+    json!({ "opened": opened, "errors": errors })
+}
+
+/// The calls that only need the store, as JSON (main.ts's handlers of the same names). None: not a store call.
+pub fn store_call(state: &AppState, name: &str, args: &Value) -> Option<Result<Value, String>> {
+    let done = |r: Result<(), String>| r.map(|()| Value::Null);
+    Some(match name {
+        "recent" => Ok(json!(state.store().recent())),
+        "openPaths" => Ok(open_paths(state, arg(args, 0))),
+        "forget" => file_arg(args, 0).and_then(|f| done(state.store().forget(f))),
+        "pin" => file_arg(args, 0).and_then(|f| done(state.store().pin(f))),
+        "unpin" => file_arg(args, 0).and_then(|f| done(state.store().unpin(f))),
+        "clearRecent" => done(state.store().clear_recent()),
+        "recoveries" => Ok(json!(state.store().recoveries())),
+        // This run's kept changes of the file are no longer needed. A record of an earlier run is never removed here.
+        "dropRecovery" => {
+            if let Some(file) = arg(args, 0).as_str() {
+                let mut store = state.store();
+                if store.knows(file) {
+                    store.drop_recovery(file);
+                }
+            }
+            Ok(Value::Null)
+        }
+        "discardRecovery" => {
+            if let Some(id) = arg(args, 0).as_str() {
+                state.store().discard_recovery(id);
+            }
+            Ok(Value::Null)
+        }
+        "removeSignature" => arg(args, 0)
+            .as_str()
+            .ok_or_else(|| "That signature does not exist.".to_string())
+            .and_then(|id| done(state.store().remove_signature(id, InkKind::parse(arg(args, 1))))),
+        "setAutoUpdate" => {
+            let on = arg(args, 0) == &Value::Bool(true);
+            state.store().update(|s| s.auto_update = on).map(|s| json!(s))
+        }
+        // Which of Split's part names are taken in the picked folder.
+        "partsExisting" => (|| {
+            let folder = state.picked_folder(arg(args, 0))?;
+            let extension = extension_arg(arg(args, 2))?;
+            let taken = state.store().existing(&folder, &strings(arg(args, 1)), extension)?;
+            Ok(json!(taken))
+        })(),
+        // The open document, as the window reports it: kept on the recent list (so it can always be saved), and the
+        // only one whose unsaved bytes are kept for a crash. (The title bar and the close question use it too.)
+        "setDocument" => {
+            set_document(state, arg(args, 0), arg(args, 1), arg(args, 2));
+            Ok(Value::Null)
+        }
+        _ => return None,
+    })
+}
+
+pub fn set_document(state: &AppState, file: &Value, edited: &Value, marked: &Value) {
+    let file = file.as_str().map(str::to_string);
+    let document = OpenDocument {
+        edited: file.is_some() && edited == &Value::Bool(true),
+        redactions: if file.is_some() {
+            marked.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
+        } else {
+            0
+        },
+        file,
+    };
+    state.store().set_current(document.file.as_deref());
+    *lock(&state.document) = document;
+}
+
+/// A part's extension as the window sends it: "pdf" when it sends none.
+fn extension_arg(value: &Value) -> Result<&str, String> {
+    match value {
+        Value::Null => Ok("pdf"),
+        Value::String(ext) => Ok(ext),
+        _ => Err("Files of that kind can’t be saved.".into()),
+    }
+}
+
+/// Decodes a percent-encoded header value. Anything that is not valid UTF-8 (or not ASCII on the wire) is refused.
+fn header_text(headers: &tauri::http::HeaderMap, name: &str) -> Option<String> {
+    let raw = headers.get(name)?.to_str().ok()?;
+    percent_decode_str(raw).decode_utf8().ok().map(|t| t.into_owned())
 }
 
 /// A save as the window sends it: the bytes as the raw body, the file (percent-encoded) and `replace` in headers.
@@ -204,14 +324,13 @@ pub struct SaveRequest<'a> {
     pub bytes: &'a [u8],
 }
 
+/// A PDF is never empty: an empty or missing body is refused, never written over a file.
 pub fn save_request<'a>(headers: &tauri::http::HeaderMap, body: &'a InvokeBody) -> Result<SaveRequest<'a>, String> {
-    let InvokeBody::Raw(bytes) = body else {
-        return Err("There is nothing to save.".into());
+    let bytes = match body {
+        InvokeBody::Raw(bytes) if !bytes.is_empty() => bytes,
+        _ => return Err("There is nothing to save.".into()),
     };
-    let path = headers
-        .get("x-pdfoundry-path")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| percent_decode_str(v).decode_utf8_lossy().into_owned())
+    let path = header_text(headers, "x-pdfoundry-path")
         .filter(|p| !p.is_empty())
         .ok_or("That file could not be found.")?;
     let replace = headers.get("x-pdfoundry-replace").is_some_and(|v| v == "1");
@@ -222,25 +341,194 @@ pub fn save_request<'a>(headers: &tauri::http::HeaderMap, body: &'a InvokeBody) 
     })
 }
 
-/// Reads a file the window may read, as raw bytes.
+/// The other calls that send bytes: the bytes as the raw body, everything else as percent-encoded JSON in the
+/// `x-pdfoundry-args` header.
+pub fn upload<'a>(headers: &tauri::http::HeaderMap, body: &'a InvokeBody) -> Result<(Value, &'a [u8]), String> {
+    let InvokeBody::Raw(bytes) = body else {
+        return Err("There is nothing to save.".into());
+    };
+    let args = header_text(headers, "x-pdfoundry-args")
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(Value::is_object)
+        .ok_or("That request could not be read.")?;
+    Ok((args, bytes))
+}
+
+/// An answer that carries bytes, in one binary body: a 4-byte little-endian length, that many bytes of JSON
+/// `{ value, sizes }`, then the byte fields one after another. In `value` each byte field is `{ "$bytes": index }`;
+/// bridge.ts puts the bytes back in their place.
+pub fn pack(value: Value, blobs: &[Vec<u8>]) -> Vec<u8> {
+    let sizes: Vec<usize> = blobs.iter().map(Vec::len).collect();
+    let header = json!({ "value": value, "sizes": sizes }).to_string();
+    let mut out = Vec::with_capacity(4 + header.len() + sizes.iter().sum::<usize>());
+    out.extend_from_slice(&(header.len() as u32).to_le_bytes());
+    out.extend_from_slice(header.as_bytes());
+    for blob in blobs {
+        out.extend_from_slice(blob);
+    }
+    out
+}
+
+fn bytes_field(index: usize) -> Value {
+    json!({ "$bytes": index })
+}
+
+/// Save As, once the user chose where (`target`; None: cancelled): writes the file and lists it as recent.
+/// `keep`: files the new one must not replace (its sources, the document open in the reader).
+pub fn finish_save_as(state: &AppState, target: Option<String>, bytes: &[u8], keep: &Value) -> Result<Value, String> {
+    let Some(target) = target else {
+        return Ok(Value::Null);
+    };
+    if bytes.is_empty() {
+        return Err("There is nothing to save.".into());
+    }
+    Ok(json!(state.store().save_new(&target, bytes, &strings(keep))?))
+}
+
+/// Asks where to save a new file. The save dialog comes with the window's dialogs; until then Save As says so.
+fn choose_save_path(_suggested: &Value, _beside: &Value) -> Result<Option<String>, String> {
+    Err(not_yet("saveAs"))
+}
+
+/// Keeps the open document's unsaved bytes for a crash: only while the window reports that document as edited.
+pub fn keep_recovery(state: &AppState, file: &Value, bytes: &[u8]) -> Result<Value, String> {
+    let document = lock(&state.document).clone();
+    let Some(file) = file.as_str() else {
+        return Ok(Value::Null);
+    };
+    if bytes.is_empty() || !document.edited || document.file.as_deref() != Some(file) {
+        return Ok(Value::Null);
+    }
+    state.store().write_recovery(file, bytes, true)?;
+    Ok(Value::Null)
+}
+
+/// Split's parts as the window sends them: one body, the names and sizes in `parts`.
+pub fn split_parts<'a>(parts: &Value, body: &'a [u8]) -> Result<Vec<Part<'a>>, String> {
+    let nothing = || "There is nothing to save.".to_string();
+    let list = parts.as_array().ok_or_else(nothing)?;
+    let mut at = 0usize;
+    let mut out = Vec::with_capacity(list.len());
+    for part in list {
+        let name = part.get("name").and_then(Value::as_str).ok_or_else(nothing)?;
+        let size = part.get("size").and_then(Value::as_u64).ok_or_else(nothing)? as usize;
+        let end = at
+            .checked_add(size)
+            .filter(|end| *end <= body.len())
+            .ok_or_else(nothing)?;
+        out.push(Part {
+            name: name.to_string(),
+            bytes: &body[at..end],
+        });
+        at = end;
+    }
+    if at != body.len() {
+        return Err(nothing());
+    }
+    Ok(out)
+}
+
+/// Writes Split's parts into the picked folder; `keepBoth` numbers names that are taken. The store itself refuses to
+/// write over `keep` (the source), the open document and every recent file. The parts are not listed.
+pub fn save_parts(state: &AppState, args: &Value, body: &[u8]) -> Result<Value, String> {
+    let folder = state.picked_folder(&args["folder"])?;
+    let parts = split_parts(&args["parts"], body)?;
+    let extension = extension_arg(&args["extension"])?;
+    let keep_both = args["keepBoth"] == Value::Bool(true);
+    let written = state
+        .store()
+        .save_parts(&folder, &parts, keep_both, &strings(&args["keep"]), extension)?;
+    Ok(json!(written))
+}
+
+/// Recover: the kept bytes and their file, which goes back on the recent list so it can be saved (the file itself is
+/// not touched). `missing`: the file is gone, so the bytes can only be saved as a new file.
+pub fn recover(state: &AppState, id: &str) -> Result<Vec<u8>, String> {
+    let mut store = state.store();
+    let (path, bytes) = store.take_recovery(id)?;
+    let value = if Path::new(&path).exists() {
+        json!({ "path": store.remember(&path)?, "bytes": bytes_field(0), "missing": false })
+    } else {
+        json!({ "path": path, "bytes": bytes_field(0), "missing": true })
+    };
+    Ok(pack(value, &[bytes]))
+}
+
+/// Saved signatures or initials, newest first, as `[{ id, png }]`.
+pub fn signatures(state: &AppState, kind: &Value) -> Result<Vec<u8>, String> {
+    let found = state.store().list_signatures(InkKind::parse(kind))?;
+    let value: Vec<Value> = found
+        .iter()
+        .enumerate()
+        .map(|(i, s)| json!({ "id": s.id, "png": bytes_field(i) }))
+        .collect();
+    let blobs: Vec<Vec<u8>> = found.into_iter().map(|s| s.png).collect();
+    Ok(pack(Value::Array(value), &blobs))
+}
+
+// The commands that move bytes are async: Tauri runs those off the main thread, so reading or writing a large PDF
+// never stalls the window.
+
+/// Reads a file the window may read (thumbnails, merge), as raw bytes.
 #[tauri::command]
-pub fn read_bytes(path: String) -> Result<Response, String> {
-    let _ = path;
-    Err(not_yet("read"))
+pub async fn read_bytes(state: State<'_, AppState>, path: String) -> Result<Response, String> {
+    Ok(Response::new(state.store().read(&path)?))
 }
 
 /// Reads a file to edit it, keeping its baseline so a later Save can tell whether another app changed it.
 #[tauri::command]
-pub fn open_document(path: String) -> Result<Response, String> {
-    let _ = path;
-    Err(not_yet("openDocument"))
+pub async fn open_document(state: State<'_, AppState>, path: String) -> Result<Response, String> {
+    Ok(Response::new(state.store().open(&path)?))
 }
 
 /// Saves over the open file unless it changed since it was read (then the answer says why).
 #[tauri::command]
-pub fn save_bytes(request: Request<'_>) -> Result<Value, String> {
-    let _save = save_request(request.headers(), request.body())?;
-    Err(not_yet("save"))
+pub async fn save_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+    let save = save_request(request.headers(), request.body())?;
+    let file = save.path.to_string_lossy();
+    Ok(state.store().save(&file, save.bytes, save.replace)?.to_json())
+}
+
+/// Save As: asks where, writes the file there and returns its path (null when cancelled).
+#[tauri::command]
+pub async fn save_as_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+    let (args, bytes) = upload(request.headers(), request.body())?;
+    let target = choose_save_path(&args["suggested"], &args["beside"])?;
+    finish_save_as(&state, target, bytes, &args["keep"])
+}
+
+/// Recovery: the open document's unsaved bytes, kept a couple of seconds after each edit so a crash loses nothing.
+#[tauri::command]
+pub async fn write_recovery_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+    let (args, bytes) = upload(request.headers(), request.body())?;
+    keep_recovery(&state, &args["path"], bytes)
+}
+
+/// Saves a signature or initials (a PNG); answers its id.
+#[tauri::command]
+pub async fn add_signature_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+    let (args, png) = upload(request.headers(), request.body())?;
+    Ok(json!(state
+        .store()
+        .add_signature(png, InkKind::parse(&args["kind"]))?))
+}
+
+/// Writes Split's parts (or Export as Images' pages) into the picked folder.
+#[tauri::command]
+pub async fn save_parts_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+    let (args, body) = upload(request.headers(), request.body())?;
+    save_parts(&state, &args, body)
+}
+
+#[tauri::command]
+pub async fn recover_bytes(state: State<'_, AppState>, id: String) -> Result<Response, String> {
+    Ok(Response::new(recover(&state, &id)?))
+}
+
+#[tauri::command]
+pub async fn signatures_bytes(state: State<'_, AppState>, kind: Option<String>) -> Result<Response, String> {
+    let kind = kind.map(Value::String).unwrap_or(Value::Null);
+    Ok(Response::new(signatures(&state, &kind)?))
 }
 
 #[cfg(test)]
@@ -317,11 +605,8 @@ mod tests {
     #[test]
     fn appearance_is_one_of_three() {
         assert_eq!(Appearance::parse(&json!("dark")), Ok(Appearance::Dark));
-        assert_eq!(Appearance::parse(&json!("system")).map(Appearance::theme), Ok(None));
-        assert_eq!(
-            Appearance::parse(&json!("light")).map(Appearance::theme),
-            Ok(Some(Theme::Light))
-        );
+        assert_eq!(Appearance::parse(&json!("system")).map(theme), Ok(None));
+        assert_eq!(Appearance::parse(&json!("light")).map(theme), Ok(Some(Theme::Light)));
         assert_eq!(
             Appearance::parse(&json!("blue")),
             Err("Unknown appearance.".to_string())
@@ -357,6 +642,305 @@ mod tests {
         assert_eq!(
             save_request(&HeaderMap::new(), &body),
             Err("That file could not be found.".to_string())
+        );
+    }
+
+    #[test]
+    fn save_refuses_an_empty_body() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-pdfoundry-path", HeaderValue::from_static("%2Fa.pdf"));
+        assert_eq!(
+            save_request(&headers, &InvokeBody::Raw(Vec::new())),
+            Err("There is nothing to save.".to_string())
+        );
+    }
+
+    #[test]
+    fn a_path_that_is_not_valid_utf8_is_refused_not_guessed() {
+        let mut headers = HeaderMap::new();
+        let body = InvokeBody::Raw(vec![1]);
+        headers.insert("x-pdfoundry-path", HeaderValue::from_static("%2Fa%FF.pdf"));
+        assert_eq!(
+            save_request(&headers, &body),
+            Err("That file could not be found.".to_string())
+        );
+        headers.insert(
+            "x-pdfoundry-path",
+            HeaderValue::from_bytes(b"/caf\xc3\xa9.pdf").unwrap(),
+        );
+        assert_eq!(
+            save_request(&headers, &body),
+            Err("That file could not be found.".to_string()),
+            "a path not percent-encoded by the window"
+        );
+    }
+
+    fn args_header(value: &Value) -> HeaderMap {
+        let json = value.to_string();
+        let encoded = percent_encoding::utf8_percent_encode(&json, percent_encoding::NON_ALPHANUMERIC);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-pdfoundry-args", HeaderValue::from_str(&encoded.to_string()).unwrap());
+        headers
+    }
+
+    #[test]
+    fn uploads_carry_their_arguments_as_json_in_a_header() {
+        let body = InvokeBody::Raw(vec![9, 8]);
+        let (args, bytes) = upload(&args_header(&json!({ "path": "/Docs/é.pdf", "keep": ["/a"] })), &body).unwrap();
+        assert_eq!(args, json!({ "path": "/Docs/é.pdf", "keep": ["/a"] }));
+        assert_eq!(bytes, &[9, 8]);
+        let unreadable = "That request could not be read.".to_string();
+        assert_eq!(upload(&HeaderMap::new(), &body).map(|_| ()), Err(unreadable.clone()));
+        let mut bad = HeaderMap::new();
+        bad.insert("x-pdfoundry-args", HeaderValue::from_static("%7B%FF%7D"));
+        assert_eq!(upload(&bad, &body).map(|_| ()), Err(unreadable.clone()));
+        assert_eq!(upload(&args_header(&json!([1])), &body).map(|_| ()), Err(unreadable));
+        assert_eq!(
+            upload(&args_header(&json!({})), &InvokeBody::Json(json!([1]))).map(|_| ()),
+            Err("There is nothing to save.".to_string())
+        );
+    }
+
+    #[test]
+    fn answers_with_bytes_are_packed_into_one_binary_body() {
+        let packed = pack(
+            json!({ "id": "a", "png": bytes_field(1), "x": [bytes_field(0)] }),
+            &[vec![1, 2], vec![3]],
+        );
+        let length = u32::from_le_bytes(packed[..4].try_into().unwrap()) as usize;
+        let header: Value = serde_json::from_slice(&packed[4..4 + length]).unwrap();
+        assert_eq!(header["sizes"], json!([2, 1]));
+        assert_eq!(header["value"]["png"], json!({ "$bytes": 1 }));
+        assert_eq!(&packed[4 + length..], &[1, 2, 3]);
+    }
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        desk: PathBuf,
+        state: AppState,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = dir.path().join("Desk");
+        std::fs::create_dir(&desk).unwrap();
+        let store = Store::new(&dir.path().join("data")).unwrap();
+        Fixture {
+            desk,
+            state: AppState::new(store),
+            _dir: dir,
+        }
+    }
+
+    impl Fixture {
+        fn pdf(&self, name: &str) -> String {
+            let path = self.desk.join(name);
+            std::fs::write(&path, format!("%PDF-1.7\n{name}")).unwrap();
+            path.to_string_lossy().into_owned()
+        }
+        fn call(&self, name: &str, args: Value) -> Result<Value, String> {
+            store_call(&self.state, name, &args).expect("a store call")
+        }
+    }
+
+    #[test]
+    fn open_paths_lists_pdfs_and_reports_what_it_refused() {
+        let t = fixture();
+        let a = t.pdf("A.pdf");
+        let text = t.desk.join("notes.pdf");
+        std::fs::write(&text, "plain").unwrap();
+        let answer = t
+            .call(
+                "openPaths",
+                json!([[a, a, "relative.pdf", 5, text.to_str(), t.desk.join("gone.pdf").to_str()]]),
+            )
+            .unwrap();
+        assert_eq!(answer["opened"], json!([a]));
+        assert_eq!(
+            answer["errors"],
+            json!([
+                "That file could not be found.",
+                "That file could not be found.",
+                "notes.pdf is not a PDF.",
+                "gone.pdf could not be found."
+            ])
+        );
+        let recent = t.call("recent", json!([])).unwrap();
+        assert_eq!(recent[0]["name"], "A.pdf");
+        assert_eq!(recent[0]["pin"], -1);
+        t.call("pin", json!([a])).unwrap();
+        assert_eq!(t.call("recent", json!([])).unwrap()[0]["pin"], 0);
+        t.call("forget", json!([a])).unwrap();
+        assert_eq!(t.call("recent", json!([])).unwrap(), json!([]));
+        assert_eq!(
+            t.call("openPaths", json!([])).unwrap(),
+            json!({ "opened": [], "errors": [] })
+        );
+        assert!(store_call(&t.state, "info", &json!([])).is_none(), "not a store call");
+    }
+
+    #[test]
+    fn settings_calls_are_kept_on_disk() {
+        let t = fixture();
+        assert_eq!(t.call("setAutoUpdate", json!([false])).unwrap()["autoUpdate"], false);
+        assert_eq!(t.call("setAutoUpdate", json!(["yes"])).unwrap()["autoUpdate"], false);
+        assert_eq!(t.call("setAutoUpdate", json!([true])).unwrap()["autoUpdate"], true);
+        assert!(t.state.settings().auto_update);
+    }
+
+    #[test]
+    fn the_window_looks_into_and_writes_only_folders_the_user_picked() {
+        let t = fixture();
+        let folder = t.desk.to_string_lossy().into_owned();
+        assert_eq!(
+            t.call("partsExisting", json!([folder, ["A"]])),
+            Err("Choose a folder first.".to_string())
+        );
+        let body = b"one";
+        let args = json!({ "folder": folder, "parts": [{ "name": "A", "size": 3 }] });
+        assert_eq!(
+            save_parts(&t.state, &args, body),
+            Err("Choose a folder first.".to_string())
+        );
+        assert!(!t.desk.join("A.pdf").exists());
+
+        t.state.picked_folders.lock().unwrap().insert(resolve(&folder));
+        assert_eq!(t.call("partsExisting", json!([folder, ["A"]])).unwrap(), json!([]));
+        let written = save_parts(&t.state, &args, body).unwrap();
+        assert_eq!(written, json!([t.desk.join("A.pdf").to_string_lossy()]));
+        assert_eq!(
+            t.call("partsExisting", json!([folder, ["A", "B"], "pdf"])).unwrap(),
+            json!(["A"])
+        );
+        assert_eq!(
+            t.call("partsExisting", json!([folder, ["A"], 7])),
+            Err("Files of that kind can’t be saved.".to_string())
+        );
+    }
+
+    #[test]
+    fn parts_are_cut_from_one_body_by_their_sizes() {
+        let parts = split_parts(&json!([{ "name": "a", "size": 2 }, { "name": "b", "size": 1 }]), b"xyz").unwrap();
+        assert_eq!((parts[0].name.as_str(), parts[0].bytes), ("a", &b"xy"[..]));
+        assert_eq!((parts[1].name.as_str(), parts[1].bytes), ("b", &b"z"[..]));
+        let nothing = Err("There is nothing to save.".to_string());
+        assert_eq!(
+            split_parts(&json!([{ "name": "a", "size": 4 }]), b"xyz").map(|_| ()),
+            nothing
+        );
+        assert_eq!(
+            split_parts(&json!([{ "name": "a", "size": 2 }]), b"xyz").map(|_| ()),
+            nothing
+        );
+        assert_eq!(split_parts(&json!([{ "size": 3 }]), b"xyz").map(|_| ()), nothing);
+        assert_eq!(split_parts(&json!("a"), b"xyz").map(|_| ()), nothing);
+    }
+
+    #[test]
+    fn save_as_writes_where_the_user_chose_or_nothing_when_cancelled() {
+        let t = fixture();
+        let source = t.pdf("Source.pdf");
+        assert_eq!(
+            finish_save_as(&t.state, None, b"%PDF-1.7 x", &json!([])),
+            Ok(Value::Null)
+        );
+        let target = t.desk.join("Copy").to_string_lossy().into_owned();
+        let saved = finish_save_as(&t.state, Some(target.clone()), b"%PDF-1.7 x", &json!([source])).unwrap();
+        assert_eq!(saved, json!(format!("{target}.pdf")));
+        assert!(t.state.store().knows(&format!("{target}.pdf")));
+        assert!(
+            finish_save_as(&t.state, Some(source.clone()), b"%PDF-1.7 x", &json!([source]))
+                .unwrap_err()
+                .contains("Choose another name")
+        );
+        assert_eq!(
+            finish_save_as(&t.state, Some(target), b"", &json!([])),
+            Err("There is nothing to save.".to_string())
+        );
+    }
+
+    #[test]
+    fn recovery_is_kept_only_for_the_edited_document_the_window_reports() {
+        let t = fixture();
+        let a = t.pdf("A.pdf");
+        t.call("openPaths", json!([[a]])).unwrap();
+        t.call("setDocument", json!([a, false])).unwrap();
+        keep_recovery(&t.state, &json!(a), b"%PDF-1.7 edits").unwrap();
+        assert!(t.state.store().recoveries().is_empty(), "not reported as edited");
+        t.call("setDocument", json!([a, true, 2])).unwrap();
+        assert_eq!(
+            *t.state.document.lock().unwrap(),
+            OpenDocument {
+                file: Some(a.clone()),
+                edited: true,
+                redactions: 2
+            }
+        );
+        keep_recovery(&t.state, &json!(a), b"").unwrap();
+        assert!(t.state.store().recoveries().is_empty(), "no bytes");
+        keep_recovery(&t.state, &json!(a), b"%PDF-1.7 edits").unwrap();
+        let records = t.call("recoveries", json!([])).unwrap();
+        assert_eq!(records[0]["name"], "A.pdf");
+        let id = records[0]["id"].as_str().unwrap().to_string();
+
+        // Recover: the file goes back on the list; the bytes come packed.
+        t.call("forget", json!([a])).unwrap();
+        let packed = recover(&t.state, &id).unwrap();
+        let length = u32::from_le_bytes(packed[..4].try_into().unwrap()) as usize;
+        let header: Value = serde_json::from_slice(&packed[4..4 + length]).unwrap();
+        assert_eq!(
+            header["value"],
+            json!({ "path": a, "bytes": { "$bytes": 0 }, "missing": false })
+        );
+        assert_eq!(&packed[4 + length..], b"%PDF-1.7 edits");
+        assert!(t.state.store().knows(&a));
+
+        t.call("dropRecovery", json!([a])).unwrap();
+        assert_eq!(t.call("recoveries", json!([])).unwrap(), json!([]));
+        t.call("setDocument", json!([null, true, 3])).unwrap();
+        assert_eq!(*t.state.document.lock().unwrap(), OpenDocument::default());
+        assert_eq!(
+            recover(&t.state, &id),
+            Err("Those changes could not be found.".to_string())
+        );
+    }
+
+    #[test]
+    fn a_recovered_file_that_is_gone_can_only_be_saved_as_a_new_file() {
+        let t = fixture();
+        let a = t.pdf("A.pdf");
+        t.call("openPaths", json!([[a]])).unwrap();
+        t.state.store().set_current(Some(&a));
+        t.state.store().write_recovery(&a, b"%PDF-1.7 edits", false).unwrap();
+        std::fs::remove_file(&a).unwrap();
+        let id = t.call("recoveries", json!([])).unwrap()[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let packed = recover(&t.state, &id).unwrap();
+        let length = u32::from_le_bytes(packed[..4].try_into().unwrap()) as usize;
+        let header: Value = serde_json::from_slice(&packed[4..4 + length]).unwrap();
+        assert_eq!(header["value"]["missing"], true);
+        t.call("discardRecovery", json!([id])).unwrap();
+        assert_eq!(t.call("recoveries", json!([])).unwrap(), json!([]));
+    }
+
+    #[test]
+    fn signatures_come_packed_and_kinds_stay_apart() {
+        let t = fixture();
+        let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 7];
+        let id = t.state.store().add_signature(&png, InkKind::Initials).unwrap();
+        let packed = signatures(&t.state, &json!("initials")).unwrap();
+        let length = u32::from_le_bytes(packed[..4].try_into().unwrap()) as usize;
+        let header: Value = serde_json::from_slice(&packed[4..4 + length]).unwrap();
+        assert_eq!(header["value"], json!([{ "id": id, "png": { "$bytes": 0 } }]));
+        assert_eq!(&packed[4 + length..], &png);
+        let none = signatures(&t.state, &Value::Null).unwrap();
+        assert_eq!(&none[4..], br#"{"sizes":[],"value":[]}"#);
+        t.call("removeSignature", json!([id, "initials"])).unwrap();
+        assert_eq!(
+            t.call("removeSignature", json!([5])),
+            Err("That signature does not exist.".to_string())
         );
     }
 

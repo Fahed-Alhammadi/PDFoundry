@@ -9,6 +9,12 @@
     "allow-call",
     "allow-read-bytes",
     "allow-open-document",
-    "allow-save-bytes"
+    "allow-save-bytes",
+    "allow-save-as-bytes",
+    "allow-write-recovery-bytes",
+    "allow-add-signature-bytes",
+    "allow-save-parts-bytes",
+    "allow-recover-bytes",
+    "allow-signatures-bytes"
   ]
 }

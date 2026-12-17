@@ -61,9 +61,74 @@ test('save sends the bytes as a raw body, the path and flag in headers', async (
 test('bytes are never sent as JSON: a call carrying bytes without a binary route is refused', async () => {
   const { tauri, invoked } = fake();
   const bridge = createBridge(tauri, '');
-  await assert.rejects(bridge.call('writeRecovery', '/x.pdf', new Uint8Array(4)), { message: 'Not available yet: writeRecovery' });
-  await assert.rejects(bridge.call('saveParts', '/f', [{ name: 'a', bytes: new Uint8Array(1) }]), { message: 'Not available yet: saveParts' });
+  await assert.rejects(bridge.call('devCreate', 'x', new Uint8Array(4)), { message: 'Not available yet: devCreate' });
+  await assert.rejects(bridge.call('ocrPage', new Uint8Array(30)), { message: 'Not available yet: ocrPage' });
   assert.equal(invoked.length, 0);
+});
+
+test('save refuses anything but bytes instead of sending an empty body', async () => {
+  const { tauri, invoked } = fake(() => ({ saved: true }));
+  const bridge = createBridge(tauri, '');
+  await assert.rejects(bridge.call('save', '/x.pdf', [1, 2, 3]), { message: 'There is nothing to save.' });
+  await assert.rejects(bridge.call('save', '/x.pdf', undefined), { message: 'There is nothing to save.' });
+  await assert.rejects(bridge.call('save', '/x.pdf', new Uint8Array(0)), { message: 'There is nothing to save.' });
+  await assert.rejects(bridge.call('saveAs', 'Copy', 'not bytes'), { message: 'There is nothing to save.' });
+  assert.equal(invoked.length, 0);
+});
+
+/** The JSON arguments an upload sent in its header. */
+const sentArgs = (i: Invoked) => JSON.parse(decodeURIComponent((i.options as { headers: Record<string, string> }).headers['x-pdfoundry-args']));
+
+test('uploads send their bytes as the raw body and the other arguments as JSON in a header', async () => {
+  const { tauri, invoked } = fake(() => null);
+  const bridge = createBridge(tauri, '');
+  const pdf = new Uint8Array([37, 80, 68, 70]);
+  await bridge.call('saveAs', 'Lease é', pdf, '/Docs/Lease é.pdf', ['/Docs/Lease é.pdf']);
+  await bridge.call('writeRecovery', '/Docs/Lease é.pdf', pdf);
+  await bridge.call('addSignature', pdf, 'initials');
+  assert.deepEqual(invoked.map((i) => i.command), ['save_as_bytes', 'write_recovery_bytes', 'add_signature_bytes']);
+  for (const i of invoked) assert.equal(i.payload, pdf);
+  assert.deepEqual(sentArgs(invoked[0]), { suggested: 'Lease é', beside: '/Docs/Lease é.pdf', keep: ['/Docs/Lease é.pdf'] });
+  assert.deepEqual(sentArgs(invoked[1]), { path: '/Docs/Lease é.pdf' });
+  assert.deepEqual(sentArgs(invoked[2]), { kind: 'initials' });
+  for (const i of invoked) assert.match((i.options as { headers: Record<string, string> }).headers['x-pdfoundry-args'], /^[\x21-\x7e]+$/, 'header values stay ASCII');
+});
+
+test('parts travel as one body, cut by the sizes sent with their names', async () => {
+  const { tauri, invoked } = fake(() => ['/f/a.pdf', '/f/b.pdf']);
+  const bridge = createBridge(tauri, '');
+  const parts = [{ name: 'a', bytes: new Uint8Array([1, 2]) }, { name: 'b', bytes: new Uint8Array([3]) }];
+  assert.deepEqual(await bridge.call('saveParts', '/f', parts, true, ['/src.pdf'], 'png'), ['/f/a.pdf', '/f/b.pdf']);
+  assert.equal(invoked[0].command, 'save_parts_bytes');
+  assert.deepEqual([...(invoked[0].payload as Uint8Array)], [1, 2, 3]);
+  assert.deepEqual(sentArgs(invoked[0]), { folder: '/f', parts: [{ name: 'a', size: 2 }, { name: 'b', size: 1 }], keepBoth: true, keep: ['/src.pdf'], extension: 'png' });
+  await assert.rejects(bridge.call('saveParts', '/f', [{ name: 'a', bytes: [1] }], false), { message: 'There is nothing to save.' });
+  assert.equal(invoked.length, 1);
+});
+
+/** An answer as Rust packs it (commands.rs `pack`). */
+function packed(value: unknown, blobs: number[][]): ArrayBuffer {
+  const header = new TextEncoder().encode(JSON.stringify({ value, sizes: blobs.map((b) => b.length) }));
+  const out = new Uint8Array(4 + header.length + blobs.flat().length);
+  new DataView(out.buffer).setUint32(0, header.length, true);
+  out.set(header, 4);
+  out.set(blobs.flat(), 4 + header.length);
+  return out.buffer;
+}
+
+test('answers that carry bytes are unpacked into Uint8Arrays', async () => {
+  const { tauri, invoked } = fake((command) =>
+    command === 'signatures_bytes'
+      ? packed([{ id: 'a', png: { $bytes: 0 } }, { id: 'b', png: { $bytes: 1 } }], [[1, 2], [3]])
+      : packed({ path: '/x.pdf', bytes: { $bytes: 0 }, missing: false }, [[9, 9, 9]]),
+  );
+  const bridge = createBridge(tauri, '');
+  const signatures = await bridge.call('signatures', 'initials');
+  assert.deepEqual(signatures.map((s: { id: string; png: Uint8Array }) => [s.id, [...s.png]]), [['a', [1, 2]], ['b', [3]]]);
+  assert.ok(signatures[0].png instanceof Uint8Array);
+  const recovered = await bridge.call('recover', 'f00d');
+  assert.deepEqual({ ...recovered, bytes: [...recovered.bytes] }, { path: '/x.pdf', bytes: [9, 9, 9], missing: false });
+  assert.deepEqual(invoked.map((i) => [i.command, i.payload]), [['signatures_bytes', { kind: 'initials' }], ['recover_bytes', { id: 'f00d' }]]);
 });
 
 test('errors from Rust become Error objects with the plain message', async () => {

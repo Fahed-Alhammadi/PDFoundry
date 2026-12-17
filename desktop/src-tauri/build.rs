@@ -6,6 +6,12 @@ fn main() {
             "read_bytes",
             "open_document",
             "save_bytes",
+            "save_as_bytes",
+            "write_recovery_bytes",
+            "add_signature_bytes",
+            "save_parts_bytes",
+            "recover_bytes",
+            "signatures_bytes",
         ])),
     )
     .expect("failed to run tauri-build");

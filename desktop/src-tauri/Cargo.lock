@@ -2411,12 +2411,16 @@ name = "pdfoundry"
 version = "2.0.0"
 dependencies = [
  "percent-encoding",
+ "same-file",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-opener",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]
