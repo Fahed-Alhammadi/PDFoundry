@@ -9,18 +9,12 @@ import { app, net } from 'electron';
 import type { AppUpdater } from 'electron-updater';
 import { versionFromLatestYml } from './latestVersion.ts';
 import { verifyUpdate } from './updateSignature.ts';
+import type { UpdateState } from '../ui/types.ts';
+
+export type { UpdateState };
 
 export const REPO = 'Fahed-Alhammadi/PDFoundry';
 const DAY = 24 * 3600 * 1000;
-
-export type UpdateState =
-  | { state: 'idle' | 'checking' }
-  /** up to date; `checkedAt` changes on every check so a manual check is visibly acknowledged */
-  | { state: 'none'; checkedAt: number }
-  | { state: 'downloading' | 'ready'; version: string; percent?: number }
-  /** newer version, but this build can't install it (development run, .tar.gz): link to the release page */
-  | { state: 'available'; version: string; url: string }
-  | { state: 'error'; message: string };
 
 function newer(a: string, b: string): boolean {
   const pa = a.split('.').map(Number);

@@ -1,7 +1,6 @@
-// The window's typed view of the main process (handlers in src/main/main.ts).
-import type { InkKind, PartExtension, RecentFile, RecoveryRecord, SaveResult, Settings } from '../main/store.ts';
-import type { UpdateState } from '../main/updater.ts';
-import type { OcrWord } from '../main/ocr.ts';
+// The window's typed view of the app side (commands in src-tauri/src/commands.rs), over bridge.ts.
+import { bridge } from './bridge.ts';
+import type { InkKind, OcrWord, PartExtension, RecentFile, RecoveryRecord, SaveResult, Settings, UpdateState } from './types.ts';
 
 export type { InkKind, RecentFile, RecoveryRecord, Settings, UpdateState };
 
@@ -31,15 +30,6 @@ export type Opened = { opened: string[]; errors: string[] };
 export type PickedPdf = { path: string; name: string; bytes: Uint8Array };
 export type PickedImage = { name: string; type: 'png' | 'jpeg'; bytes: Uint8Array };
 export type LinkName = 'website' | 'privacy' | 'help' | 'feedback' | 'releases' | 'license' | 'source';
-
-type Bridge = {
-  call(name: string, ...args: unknown[]): Promise<any>;
-  on(fn: (event: string, data: unknown) => void): void;
-  ready(): void;
-  pathOf(file: File): string;
-  platform: string;
-};
-const bridge = (window as unknown as { pdfoundry: Bridge }).pdfoundry;
 
 export const api = {
   info: (): Promise<AppInfo> => bridge.call('info'),

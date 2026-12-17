@@ -4,10 +4,9 @@
 // fractions of the page as displayed, and the window writes them into the document (core/ocrtext.ts).
 import path from 'node:path';
 import type { Worker } from 'tesseract.js';
-import type { PageRect } from '../core/geometry.ts';
+import type { OcrWord } from '../ui/types.ts';
 
-/** A recognised word: its text (in reading order) and where it is on the page. `rtl`: Arabic, or another right-to-left script. */
-export type OcrWord = { text: string; box: PageRect; rtl: boolean };
+export type { OcrWord };
 export type OcrPage = { index: number; png: Uint8Array };
 export type OcrResult = { index: number; words: OcrWord[] };
 

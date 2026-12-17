@@ -5,28 +5,17 @@ import {
   closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import path from 'node:path';
+import type { InkKind, PartExtension, RecentFile, RecoveryRecord, SaveResult, Settings } from '../ui/types.ts';
 
-/** `pin`: its place among the pinned files (0 = pinned first), or -1 when it is not pinned. */
-export type RecentFile = { path: string; name: string; folder: string; size: number; modified: number; opened: number; pin: number };
-/** What Save did: written, or not written because the file changed since it was read (or can't be reached now). */
-export type SaveResult = { saved: true } | { conflict: 'changed' | 'missing' };
-/** Unsaved changes kept from an earlier run (userData/Recovery). */
-export type RecoveryRecord = { id: string; path: string; name: string; time: number };
+export type { InkKind, PartExtension, RecentFile, RecoveryRecord, SaveResult, Settings };
 
 /** A file as it was when it was read or last written: its stamp (date + size) and a SHA-256 of its bytes. */
 type Baseline = { modified: number; size: number; hash: string };
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-/** `autoUpdate`: look for a new version once a day and download it (off: only when the user asks). */
-export type Settings = { appearance: 'system' | 'light' | 'dark'; welcomed: boolean; autoUpdate: boolean };
-/** Saved signatures and saved initials are kept apart, the same way. */
-export type InkKind = 'signature' | 'initials';
 
 const DEFAULTS: Settings = { appearance: 'system', welcomed: false, autoUpdate: true };
 const MAX_RECENT = 60;
-
-/** What Split and Export as Images may write into a picked folder. */
-export type PartExtension = 'pdf' | 'png' | 'jpg';
 
 function checkedExtension(extension: unknown): PartExtension {
   if (extension === 'pdf' || extension === 'png' || extension === 'jpg') return extension;
