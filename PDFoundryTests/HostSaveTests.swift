@@ -119,4 +119,42 @@ struct HostSaveTests {
         await model.saved()
         #expect(try hash(url) == before)
     }
+
+    @Test func redoCallsOnEditToo() async throws {
+        let url = try MarkupFixture.write(MarkupFixture.textPDF(["Quarterly report"]), named: "Report.pdf", in: folder)
+        let edits = EditCounter()
+        let model = ReaderModel(url: url, target: .host(onEdit: { edits.count += 1 }))
+        await model.load()
+        let view = show(model)
+
+        try highlight("Quarterly", in: model, view: view)
+        model.undo()
+        #expect(edits.count == 2)
+        model.redo()
+
+        #expect(edits.count == 3)
+        #expect(model.canUndo)
+        #expect(!model.canRedo)
+        #expect(try highlights(in: model.documentData()) == 1)
+    }
+
+    /// The host may hand over a document it has not unlocked yet: the init unlocks it with the password.
+    @Test func lockedDocumentIsUnlockedWithTheOwnerPassword() throws {
+        let password = "open-me"
+        let plain = try #require(PDFDocument(data: MarkupFixture.textPDF(["Quarterly report"])))
+        let encrypted = try #require(plain.dataRepresentation(options: PDFOperations.writeOptions(password: password)))
+        let url = try MarkupFixture.write(encrypted, named: "Secret.pdf", in: folder)
+        let document = try #require(PDFDocument(data: encrypted))
+        #expect(document.isLocked)
+
+        let model = ReaderModel(document: document, url: url, password: password, target: .host(onEdit: {}))
+
+        #expect(!model.isLocked)
+        #expect(model.isProtected)
+        #expect(model.canEdit)
+        let saved = try #require(model.documentData())
+        let reread = try #require(PDFDocument(data: saved))
+        #expect(reread.isLocked)
+        #expect(reread.unlock(withPassword: password))
+    }
 }

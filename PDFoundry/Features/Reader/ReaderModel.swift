@@ -187,9 +187,11 @@ final class ReaderModel {
         self.target = target
     }
 
-    /// A document its host has already read and, if it is protected, unlocked (the Mac's NSDocument): it is shown
-    /// at once, with no `load()`. `password`: the one it was unlocked with; with full access every save keeps it.
+    /// A document its host has already read (the Mac's NSDocument): it is shown at once, with no `load()`.
+    /// `password`: the one it was (or is to be) unlocked with; with full access every save keeps it.
+    /// Host-only: `target` must be `.host`. A model that saves the file itself reads it with `load()`.
     init(document: PDFDocument, url: URL, password: String?, target: SaveTarget) {
+        guard case .host = target else { preconditionFailure("init(document:) is for a host that saves") }
         self.url = url
         self.savesInBackground = true
         self.target = target
@@ -199,12 +201,6 @@ final class ReaderModel {
         if let password, document.isEncrypted, !document.isLocked, document.permissionsStatus == .owner {
             setPassword(password)
             openedPassword = password
-        }
-        if case .file = target {
-            // As `load` does: the file as it is now is the original for Revert and the baseline for conflict checks.
-            let data = try? Data(contentsOf: url)
-            original = data
-            channel.setBaseline(data.map { FileBaseline(data: $0, stamp: FileStamp.read(url)) })
         }
         isLoading = false
     }

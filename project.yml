@@ -92,6 +92,7 @@ targets:
           - CFBundleTypeName: PDF Document
             CFBundleTypeRole: Editor
             LSHandlerRank: Alternate
+            NSDocumentClass: $(PRODUCT_MODULE_NAME).PDFoundryDocument
             LSItemContentTypes:
               - com.adobe.pdf
     entitlements:
