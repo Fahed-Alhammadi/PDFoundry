@@ -128,8 +128,9 @@ final class ReaderCanvasView: NSView {
         }
         guard window != nil else { return }
         if scrollObserver == nil { watchScrolling() }
-        // Clicks the overlay lets through still reach the model, after the PDFView has had them: a click away
-        // from the selected mark deselects it, and a click on a signature field asks for a signature.
+        // Clicks the overlay lets through also reach the model. A local monitor sees each click before the window
+        // hands it to the PDFView: a click away from the selected mark deselects it, a click on a signature field
+        // asks for a signature, and a field change is looked for a moment later (once the PDFView has applied it).
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             self?.clickedThrough(event)
             return event
@@ -137,9 +138,17 @@ final class ReaderCanvasView: NSView {
     }
 
     private func clickedThrough(_ event: NSEvent) {
-        guard event.window === window, !isHidden, ink.isHidden else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        guard bounds.contains(point), overlay.hitTest(convert(point, to: superview)) == nil else { return }
+        guard event.window === window else { return }
+        clickedThrough(atWindowPoint: event.locationInWindow)
+    }
+
+    /// A click in this view's window at `windowPoint`: if it is on this canvas and the overlay doesn't take it,
+    /// the model hears about it.
+    func clickedThrough(atWindowPoint windowPoint: NSPoint) {
+        guard !isHidden, ink.isHidden else { return }
+        let point = convert(windowPoint, from: nil)
+        // The overlay is this view's subview: its hitTest takes a point in this view's space.
+        guard bounds.contains(point), overlay.hitTest(point) == nil else { return }
         model.handleTap(at: pdfView.convert(point, from: self))
     }
 
@@ -399,12 +408,15 @@ final class MarkupOverlayView: NSView {
         if !(selectionBox?.contains(point) ?? false) { model.select(at: toPDF(point)) }
         guard let selected = model.selectedAnnotation else { return nil }
         let menu = NSMenu()
+        // Weak: a menu can outlive the window (AppKit keeps the last one), and must not keep the document alive.
         if selected.isComment {
-            menu.addItem(MenuAction("Open Comment") { [model] in
-                model.commentDraft = ReaderModel.CommentDraft(comment: selected.annotation)
-            }.item)
+            let comment = selected.annotation
+            menu.addItem(MenuAction.item("Open Comment") { [weak model, weak comment] in
+                guard let model, let comment else { return }
+                model.commentDraft = ReaderModel.CommentDraft(comment: comment)
+            })
         }
-        menu.addItem(MenuAction("Delete \(selected.title)") { [model] in model.deleteSelectedAnnotation() }.item)
+        menu.addItem(MenuAction.item("Delete \(selected.title)") { [weak model] in model?.deleteSelectedAnnotation() })
         return menu
     }
 
@@ -573,19 +585,22 @@ final class MarkupOverlayView: NSView {
     }
 }
 
-/// A menu item that runs a closure.
+/// Runs a closure for a menu item. The item keeps its runner alive (`representedObject`; `target` is weak); the
+/// runner holds nothing but the closure, so there is no cycle.
 final class MenuAction: NSObject {
-    let item: NSMenuItem
     private let action: () -> Void
 
-    init(_ title: String, action: @escaping () -> Void) {
+    private init(_ action: @escaping () -> Void) {
         self.action = action
-        item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        super.init()
-        item.target = self
-        item.action = #selector(run)
-        // The item keeps its runner alive.
-        item.representedObject = self
+    }
+
+    /// A menu item titled `title` that runs `action`. Capture what the action needs weakly.
+    static func item(_ title: String, action: @escaping () -> Void) -> NSMenuItem {
+        let runner = MenuAction(action)
+        let item = NSMenuItem(title: title, action: #selector(run), keyEquivalent: "")
+        item.target = runner
+        item.representedObject = runner
+        return item
     }
 
     @objc private func run() { action() }
@@ -624,14 +639,24 @@ extension ReaderModel {
         let insertAt = destination - source.filter { $0 < destination }.count
         order.removeAll { page in moving.contains { $0 === page } }
         order.insert(contentsOf: moving, at: max(0, min(insertAt, order.count)))
-        var changed = false
+        guard order.enumerated().contains(where: { document.index(for: $1) != $0 }) else { return }
+        // Out of the page view while pages move (as the model does when it swaps pages): PDFView can crash in its
+        // layout when pages change under it after a search. Search highlights point at the old order; they go.
+        let shownPage = pdfView?.currentPage
+        let view = pdfView
+        view?.highlightedSelections = nil
+        view?.clearSelection()
+        view?.document = nil
         for (index, page) in order.enumerated() {
             let current = document.index(for: page)
             guard current != index, current != NSNotFound else { continue }
             document.removePage(at: current)
             document.insert(page, at: index)
-            changed = true
         }
-        if changed { pagesDidChange() }
+        if let view {
+            view.document = document
+            if let shownPage, document.index(for: shownPage) != NSNotFound { view.go(to: shownPage) }
+        }
+        pagesDidChange()
     }
 }

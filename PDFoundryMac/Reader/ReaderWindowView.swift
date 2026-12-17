@@ -68,18 +68,11 @@ private struct ReaderContent: View {
         } message: {
             Text(MarkupRow.redactionWarning)
         }
-        .alert("Apply the redactions?", isPresented: Binding(get: { model.leaveRequest != nil }, set: { if !$0 { model.leaveRequest = nil } })) {
-            Button("Apply") {
-                let request = model.leaveRequest
-                model.applyRedactions()
-                finish(request, applied: true)
-            }
-            Button("Discard", role: .destructive) {
-                let request = model.leaveRequest
-                model.discardRedactions()
-                finish(request, applied: false)
-            }
-            Button("Cancel", role: .cancel) {}
+        // Every button answers (Esc is Cancel); the answer clears the question, so closing the alert itself does nothing.
+        .alert("Apply the redactions?", isPresented: Binding(get: { model.leaveRequest != nil }, set: { _ in })) {
+            Button("Apply") { state.answerLeave(.apply) }
+            Button("Discard", role: .destructive) { state.answerLeave(.discard) }
+            Button("Cancel", role: .cancel) { state.answerLeave(.cancel) }
         } message: {
             Text(MarkupRow.redactionWarning)
         }
@@ -87,17 +80,6 @@ private struct ReaderContent: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.errorMessage ?? "")
-        }
-    }
-
-    /// Carries on with what was asked for once the waiting redaction boxes are applied or discarded.
-    private func finish(_ request: ReaderModel.LeaveRequest?, applied: Bool) {
-        switch request {
-        case .closeRedact: model.toolMode = .none
-        // Undo right after Apply would only take the redactions back again.
-        case .undo: if !applied { model.undo() }
-        case .redo: if !applied { model.redo() }
-        default: break
         }
     }
 }

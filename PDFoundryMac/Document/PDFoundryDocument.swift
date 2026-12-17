@@ -122,6 +122,77 @@ final class PDFoundryDocument: NSDocument {
         return try super.duplicate()
     }
 
+    // MARK: Waiting redaction boxes
+
+    /// Redaction boxes are held in the model until applied; closing the window or reverting would lose them. As on
+    /// iOS, the reader first asks Apply / Discard / Cancel (the window shows the model's `leaveRequest`), and the
+    /// close or revert goes on only after Apply or Discard. Set while that question waits.
+    private var leaveContinuation: ((Bool) -> Void)?
+
+    /// The answer to the question: go on with the close or revert, or not.
+    func resolveLeave(proceed: Bool) {
+        let continuation = leaveContinuation
+        leaveContinuation = nil
+        continuation?(proceed)
+    }
+
+    /// Runs `then` at once, or, with redaction boxes waiting and a window to ask in, after the question. `request`
+    /// is what the window asks about; `cancelled` runs if the user keeps the boxes.
+    private func ask(before request: ReaderModel.LeaveRequest, cancelled: @escaping () -> Void = {}, then: @escaping () -> Void) {
+        guard let model, !windowControllers.isEmpty else { return then() }
+        let asks = request == .leaveDocument ? model.shouldAskBeforeLeaving() : model.askAboutRedactions(before: request)
+        guard asks else { return then() }
+        // A question already waiting is answered "no" first.
+        resolveLeave(proceed: false)
+        leaveContinuation = { proceed in proceed ? then() : cancelled() }
+    }
+
+    override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
+                           contextInfo: UnsafeMutableRawPointer?) {
+        let target = delegate as AnyObject
+        ask(before: .leaveDocument, cancelled: { [weak self] in
+            guard let self, let shouldCloseSelector else { return }
+            Self.reply(to: target, selector: shouldCloseSelector, document: self, shouldClose: false, contextInfo: contextInfo)
+        }, then: { [weak self] in
+            self?.superCanClose(withDelegate: target, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+        })
+    }
+
+    private func superCanClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+    }
+
+    /// Calls `-document:shouldClose:contextInfo:` style callbacks, which take a BOOL (perform(_:with:) can't pass one).
+    private static func reply(to target: AnyObject, selector: Selector, document: NSDocument, shouldClose: Bool,
+                              contextInfo: UnsafeMutableRawPointer?) {
+        typealias Callback = @convention(c) (AnyObject, Selector, NSDocument, ObjCBool, UnsafeMutableRawPointer?) -> Void
+        guard target.responds(to: selector), let method = target.method(for: selector) else { return }
+        unsafeBitCast(method, to: Callback.self)(target, selector, document, ObjCBool(shouldClose), contextInfo)
+    }
+
+    /// What Revert To does once the redaction question is answered; NSDocument's own revert unless a test sets it.
+    var revertAfterQuestion: ((_ browse: Bool, _ sender: Any?) -> Void)?
+
+    /// File › Revert To › Last Saved / Last Opened.
+    override func revertToSaved(_ sender: Any?) {
+        ask(before: .revert) { [weak self] in self?.goOnReverting(browse: false, sender: sender) }
+    }
+
+    /// File › Revert To › Browse All Versions.
+    override func browseVersions(_ sender: Any?) {
+        ask(before: .revert) { [weak self] in self?.goOnReverting(browse: true, sender: sender) }
+    }
+
+    private func goOnReverting(browse: Bool, sender: Any?) {
+        if let revertAfterQuestion {
+            revertAfterQuestion(browse, sender)
+        } else if browse {
+            super.browseVersions(sender)
+        } else {
+            super.revertToSaved(sender)
+        }
+    }
+
     // MARK: Windows
 
     override func makeWindowControllers() {

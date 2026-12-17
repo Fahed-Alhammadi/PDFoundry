@@ -89,9 +89,60 @@ final class ReaderWindowState {
         model.syncPage()
     }
 
-    /// Drag reorder in the sidebar.
+    /// Drag reorder in the sidebar. With redaction boxes waiting, the reader asks first and the reorder is done
+    /// once the boxes are applied or discarded.
     func movePages(from source: IndexSet, to destination: Int) {
-        model?.movePages(from: source, to: destination)
+        guard let model else { return }
+        model.movePages(from: source, to: destination)
+        if model.leaveRequest == .organizePages {
+            pendingReorder = (source, destination)
+            return
+        }
+        pendingReorder = nil
+        contentTick &+= 1
+        // The results' selections were made for the old order.
+        if !searchQuery.isEmpty { search(searchQuery) }
+    }
+
+    /// A sidebar reorder waiting for the answer about redaction boxes.
+    @ObservationIgnored private var pendingReorder: (source: IndexSet, destination: Int)?
+
+    // MARK: Waiting redaction boxes
+
+    enum LeaveAnswer { case apply, discard, cancel }
+
+    /// Tells the document whether a close or a revert that waited for the redaction question may go on.
+    @ObservationIgnored var resolveLeave: (Bool) -> Void = { _ in }
+
+    /// The answer to "Apply the redactions?", asked before something that would lose or change the waiting boxes
+    /// (as on iOS): Apply blacks them out, Discard drops them, and either way what was asked for then happens;
+    /// Cancel keeps the boxes and stops it.
+    func answerLeave(_ answer: LeaveAnswer) {
+        guard let model, let request = model.leaveRequest else { return }
+        model.leaveRequest = nil
+        switch answer {
+        case .apply: model.applyRedactions()
+        case .discard: model.discardRedactions()
+        case .cancel: break
+        }
+        let goOn = answer != .cancel
+        switch request {
+        case .closeRedact:
+            if goOn { model.toolMode = .none }
+        // Undo or Redo right after Apply would only take the redactions back again.
+        case .undo:
+            if answer == .discard { model.undo() }
+        case .redo:
+            if answer == .discard { model.redo() }
+        case .organizePages:
+            let reorder = pendingReorder
+            pendingReorder = nil
+            if goOn, let reorder { movePages(from: reorder.source, to: reorder.destination) }
+        case .leaveDocument, .revert:
+            resolveLeave(goOn)
+        case .removePassword:
+            break
+        }
         contentTick &+= 1
     }
 }

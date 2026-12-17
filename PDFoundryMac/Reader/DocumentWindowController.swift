@@ -5,8 +5,8 @@ import SwiftUI
 /// One document window: a sidebar (pages, contents, search results) beside the page, under a toolbar.
 ///
 /// The title, the "Edited" mark and the title menu (Rename, Move To, Revert To) come from NSDocument, which uses the
-/// document's `displayName` (it follows the file when it is renamed or moved). Windows open as tabs when the user
-/// prefers tabs; each document's window size and place are remembered.
+/// document's `displayName` (it follows the file when it is renamed or moved). Windows open as tabs when the
+/// system setting "Prefer tabs when opening documents" says so; each document's window size and place are remembered.
 final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     let state = ReaderWindowState()
     private weak var pdfDocument: PDFoundryDocument?
@@ -24,7 +24,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         )
         super.init(window: window)
         window.isReleasedWhenClosed = false
-        window.tabbingMode = .preferred
+        window.tabbingMode = .automatic
         window.tabbingIdentifier = "PDFoundry document"
         window.toolbarStyle = .unified
         window.minSize = NSSize(width: 560, height: 400)
@@ -32,6 +32,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
         state.model = document.model
         state.showSidebar = { [weak self] in self?.setSidebar(visible: true) }
+        state.resolveLeave = { [weak document] proceed in document?.resolveLeave(proceed: proceed) }
 
         let sidebar = NSHostingController(rootView: ReaderSidebar(state: state))
         sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)

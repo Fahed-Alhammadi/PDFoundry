@@ -95,7 +95,7 @@ struct ReaderWindowTests {
         let window = try #require(controller.window)
         #expect(window.title == document.displayName)
         #expect(window.title.hasPrefix("Lease Agreement"))
-        #expect(window.tabbingMode == .preferred)
+        #expect(window.tabbingMode == .automatic, "follows the system setting")
         #expect(controller.windowFrameAutosaveName.isEmpty == false, "the frame is kept per document")
         document.close()
     }
@@ -349,5 +349,206 @@ struct ReaderWindowTests {
         #expect(answers.asked.count == 1, "the copy is opened with the same password")
         #expect(copy.model?.canEdit == true)
         #expect(copy.model?.isProtected == true, "the copy stays protected")
+    }
+    // MARK: Review fixes
+
+    /// A flipped view, as SwiftUI's hosting views are.
+    private final class FlippedView: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    /// Records the answers NSDocument's close question gets.
+    private final class CloseRecorder: NSObject {
+        var answers: [Bool] = []
+        @objc func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
+            answers.append(shouldClose)
+        }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<150 where !condition() {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    @Test func clickThroughWorksInAFlippedOffsetHost() throws {
+        let document = try open(try file())
+        defer { document.close() }
+        let model = try #require(document.model)
+        let canvas = ReaderCanvasView(model: model)
+        let host = FlippedView(frame: CGRect(x: 0, y: 0, width: 700, height: 1000))
+        canvas.frame = CGRect(x: 40, y: 150, width: 600, height: 800)
+        host.addSubview(canvas)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        canvas.layoutSubtreeIfNeeded()
+        canvas.pdfView.layoutDocumentView()
+
+        let page = try #require(model.document?.page(at: 0))
+        let mark = square(CGRect(x: 100, y: 600, width: 120, height: 60), on: page)
+        model.selectedAnnotation = AnnotationSelection(annotation: mark, page: page)
+        let markPoint = centre(of: mark, on: page, in: canvas)
+        // An empty spot whose point in the host's (flipped, offset) space is the mark's point in the canvas:
+        // reading the point in the wrong space would land on the mark.
+        let empty = canvas.convert(markPoint, from: host)
+        try #require(canvas.bounds.contains(empty))
+        try #require(canvas.overlay.hitTest(empty) == nil, "nothing of the overlay's at the empty spot")
+
+        canvas.clickedThrough(atWindowPoint: canvas.convert(empty, to: nil))
+        #expect(model.selectedAnnotation == nil, "a click away from the mark deselects it")
+
+        // A click the overlay takes (on the mark) is not also handed to the model as a tap.
+        model.selectedAnnotation = nil
+        model.mode = .commenting
+        canvas.clickedThrough(atWindowPoint: canvas.convert(markPoint, to: nil))
+        #expect(model.commentDraft == nil, "the overlay's click is not handled twice")
+        model.cancelMode()
+    }
+
+    @Test func contextMenuDoesNotKeepTheModel() async throws {
+        weak var weakModel: ReaderModel?
+        try autoreleasepool {
+            let pdf = try #require(PDFDocument(data: MarkupFixture.textPDF(["Menu"])))
+            let model = ReaderModel(document: pdf, url: folder.appending(path: "Menu.pdf"), password: nil, target: .host(onEdit: {}))
+            weakModel = model
+            let canvas = ReaderCanvasView(model: model)
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 800), styleMask: [.titled],
+                                  backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = canvas
+            canvas.layoutSubtreeIfNeeded()
+            canvas.pdfView.layoutDocumentView()
+            let page = try #require(pdf.page(at: 0))
+            let mark = square(CGRect(x: 100, y: 500, width: 120, height: 60), on: page)
+            let menu = canvas.overlay.menu(for: mouse(.rightMouseDown, at: centre(of: mark, on: page, in: canvas), in: canvas))
+            #expect(menu?.items.map(\.title) == ["Delete Rectangle"])
+            window.contentView = nil
+            window.close()
+        }
+        await waitUntil { weakModel == nil }
+        #expect(weakModel == nil, "the menu and its actions don't keep the document's model alive")
+    }
+
+    @Test func reorderAfterSearchKeepsTheViewWorking() throws {
+        let document = try open(try file(pages: ["Alpha page", "Bravo page", "Charlie page"]))
+        let (canvas, model, window) = try canvas(for: document)
+        defer { window.close(); document.close() }
+        let state = ReaderWindowState()
+        state.model = model
+        state.search("page")
+        #expect(state.searchResults.count == 3)
+        #expect(canvas.pdfView.highlightedSelections?.count == 3)
+
+        state.movePages(from: IndexSet(integer: 2), to: 0)
+        canvas.layoutSubtreeIfNeeded()
+        canvas.pdfView.layoutDocumentView()
+        let texts = (0..<3).compactMap { model.document?.page(at: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        #expect(texts == ["Charlie page", "Alpha page", "Bravo page"])
+        #expect(canvas.pdfView.document === model.document, "the page view shows the document again")
+        #expect(state.searchResults.count == 3, "the search is run again for the new order")
+        let first = try #require(state.searchResults.first?.pages.first)
+        #expect(model.document?.index(for: first) == 0)
+    }
+
+    @Test(arguments: [ReaderWindowState.LeaveAnswer.apply, .discard, .cancel])
+    func sidebarReorderWaitsForTheRedactionQuestion(_ answer: ReaderWindowState.LeaveAnswer) throws {
+        let document = try open(try file(pages: ["Alpha", "Bravo", "Charlie"]))
+        let (_, model, window) = try canvas(for: document)
+        defer { window.close(); document.close() }
+        let state = ReaderWindowState()
+        state.model = model
+        func texts() -> [String] {
+            (0..<3).compactMap { model.document?.page(at: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        }
+        model.addRedaction(CGRect(x: 80, y: 650, width: 100, height: 30), page: 1)
+        state.movePages(from: IndexSet(integer: 2), to: 0)
+        #expect(model.leaveRequest == .organizePages)
+        #expect(texts() == ["Alpha", "Bravo", "Charlie"], "nothing moves before the answer")
+
+        state.answerLeave(answer)
+        #expect(model.leaveRequest == nil)
+        if answer == .cancel {
+            #expect(texts() == ["Alpha", "Bravo", "Charlie"])
+            #expect(model.pendingRedactionCount == 1)
+        } else {
+            #expect(model.pendingRedactionCount == 0)
+            // An applied page becomes an image without text, so only the order of the others is checked there.
+            let order = texts()
+            #expect(order.first == "Charlie", "the reorder carries on")
+            if answer == .discard { #expect(order == ["Charlie", "Alpha", "Bravo"]) }
+        }
+    }
+
+    @Test(arguments: [ReaderWindowState.LeaveAnswer.apply, .discard, .cancel])
+    func closingWithRedactionBoxesAsksFirst(_ answer: ReaderWindowState.LeaveAnswer) async throws {
+        let document = try open(try file())
+        let controller = DocumentWindowController(document: document)
+        document.addWindowController(controller)
+        defer { document.close() }
+        let model = try #require(document.model)
+        model.addRedaction(CGRect(x: 80, y: 650, width: 100, height: 30), page: 0)
+        let recorder = CloseRecorder()
+
+        document.canClose(withDelegate: recorder, shouldClose: #selector(CloseRecorder.document(_:shouldClose:contextInfo:)),
+                          contextInfo: nil)
+        #expect(model.leaveRequest == .leaveDocument, "the window asks Apply / Discard / Cancel")
+        #expect(recorder.answers.isEmpty, "nothing is decided before the answer")
+
+        controller.state.answerLeave(answer)
+        await waitUntil { !recorder.answers.isEmpty }
+        #expect(recorder.answers == [answer != .cancel])
+        switch answer {
+        case .apply:
+            #expect(model.pendingRedactionCount == 0)
+            #expect(model.canUndo, "the boxes were blacked out")
+        case .discard:
+            #expect(model.pendingRedactionCount == 0)
+            #expect(!model.canUndo)
+        case .cancel:
+            #expect(model.pendingRedactionCount == 1, "the boxes stay")
+        }
+    }
+
+    @Test func closingWithoutRedactionBoxesDoesNotAsk() async throws {
+        let document = try open(try file())
+        let controller = DocumentWindowController(document: document)
+        document.addWindowController(controller)
+        defer { document.close() }
+        let recorder = CloseRecorder()
+        document.canClose(withDelegate: recorder, shouldClose: #selector(CloseRecorder.document(_:shouldClose:contextInfo:)),
+                          contextInfo: nil)
+        await waitUntil { !recorder.answers.isEmpty }
+        #expect(recorder.answers == [true])
+        #expect(document.model?.leaveRequest == nil)
+    }
+
+    @Test(arguments: [ReaderWindowState.LeaveAnswer.apply, .discard, .cancel])
+    func revertWithRedactionBoxesAsksFirst(_ answer: ReaderWindowState.LeaveAnswer) throws {
+        let document = try open(try file())
+        let controller = DocumentWindowController(document: document)
+        document.addWindowController(controller)
+        defer { document.close() }
+        let model = try #require(document.model)
+        var reverts: [Bool] = []
+        document.revertAfterQuestion = { browse, _ in reverts.append(browse) }
+
+        // No boxes: Revert To goes straight on.
+        document.browseVersions(nil)
+        #expect(reverts == [true])
+
+        model.addRedaction(CGRect(x: 80, y: 650, width: 100, height: 30), page: 0)
+        document.revertToSaved(nil)
+        #expect(model.leaveRequest == .revert)
+        #expect(reverts == [true], "not reverted before the answer")
+        controller.state.answerLeave(answer)
+        if answer == .cancel {
+            #expect(reverts == [true])
+            #expect(model.pendingRedactionCount == 1)
+        } else {
+            #expect(reverts == [true, false])
+            #expect(model.pendingRedactionCount == 0)
+        }
     }
 }
