@@ -246,6 +246,7 @@ struct MenuTests {
                             backing: .buffered, defer: true)
         host.isReleasedWhenClosed = false
         host.contentView = canvas
+        defer { TestCanvas.release(host) }
         canvas.layoutSubtreeIfNeeded()
         let pdfView = try #require(model.pdfView)
 

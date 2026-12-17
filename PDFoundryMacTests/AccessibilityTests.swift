@@ -19,15 +19,10 @@ struct AccessibilityTests {
         return try PDFoundryDocument(contentsOf: url, ofType: Self.pdfType)
     }
 
+    /// The page view in a window of its own. Release it with `TestCanvas.release(window)`.
     private func canvas(for document: PDFoundryDocument) throws -> (ReaderCanvasView, ReaderModel, NSWindow) {
         let model = try #require(document.model)
-        let canvas = ReaderCanvasView(model: model)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 800), styleMask: [.titled],
-                              backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = canvas
-        canvas.layoutSubtreeIfNeeded()
-        canvas.pdfView.layoutDocumentView()
+        let (canvas, window) = TestCanvas.make(for: model)
         return (canvas, model, window)
     }
 
@@ -63,7 +58,7 @@ struct AccessibilityTests {
     @Test func overlayIsSilentWithNothingSelected() throws {
         let document = try open()
         let (canvas, model, window) = try canvas(for: document)
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         #expect(MarkupOverlayView.accessibilityText(for: model) == nil)
         #expect(!canvas.overlay.isAccessibilityElement())
     }
@@ -71,7 +66,7 @@ struct AccessibilityTests {
     @Test func selectedMarkAnnouncesItsKind() throws {
         let document = try open()
         let (canvas, model, window) = try canvas(for: document)
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         let page = try #require(model.document?.page(at: 0))
         let square = PDFAnnotation(bounds: CGRect(x: 100, y: 400, width: 80, height: 40), forType: .square, withProperties: nil)
         Annotations.tag(square)
@@ -95,7 +90,7 @@ struct AccessibilityTests {
     func textMarksAnnounceTheirKind(type: String, spoken: String) throws {
         let document = try open()
         let (_, model, window) = try canvas(for: document)
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         let page = try #require(model.document?.page(at: 0))
         let mark = PDFAnnotation(bounds: CGRect(x: 100, y: 400, width: 80, height: 20),
                                  forType: PDFAnnotationSubtype(rawValue: type), withProperties: nil)
@@ -107,7 +102,7 @@ struct AccessibilityTests {
     @Test func itemBeingPlacedIsNamedAndPressPlacesIt() throws {
         let document = try open()
         let (canvas, model, window) = try canvas(for: document)
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         model.beginPlacing(text: "Approved")
         canvas.update()
         let overlay = canvas.overlay

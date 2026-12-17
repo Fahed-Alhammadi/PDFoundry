@@ -400,7 +400,7 @@ struct SignTests {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 800), styleMask: [.titled],
                               backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        defer { window.close() }
+        defer { TestCanvas.release(window) }
         window.contentView = canvas
         canvas.layoutSubtreeIfNeeded()
         canvas.pdfView.layoutDocumentView()
@@ -442,7 +442,7 @@ struct SignTests {
 
         func close() {
             editor.removeFromSuperview()
-            window.close()
+            TestCanvas.release(window)
             document.close()
         }
 

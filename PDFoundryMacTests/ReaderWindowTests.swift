@@ -28,15 +28,10 @@ struct ReaderWindowTests {
     }
 
     /// The canvas the window shows, on its own in a window of its own (not on screen), laid out.
+    /// The page view in a window of its own. Release it with `TestCanvas.release(window)`.
     private func canvas(for document: PDFoundryDocument) throws -> (ReaderCanvasView, ReaderModel, NSWindow) {
         let model = try #require(document.model)
-        let canvas = ReaderCanvasView(model: model)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 800), styleMask: [.titled],
-                              backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = canvas
-        canvas.layoutSubtreeIfNeeded()
-        canvas.pdfView.layoutDocumentView()
+        let (canvas, window) = TestCanvas.make(for: model)
         return (canvas, model, window)
     }
 
@@ -123,7 +118,7 @@ struct ReaderWindowTests {
     @Test func arrowNudgeMovesSelection() throws {
         let document = try open(try file())
         let (canvas, model, window) = try canvas(for: document)
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         let page = try #require(model.document?.page(at: 0))
         let mark = square(CGRect(x: 100, y: 400, width: 80, height: 40), on: page)
         model.selectedAnnotation = AnnotationSelection(annotation: mark, page: page)
@@ -155,7 +150,7 @@ struct ReaderWindowTests {
     @Test func deleteKeyRemovesSelectedMark() throws {
         let document = try open(try file())
         let (canvas, model, window) = try canvas(for: document)
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         let page = try #require(model.document?.page(at: 0))
         let mark = square(CGRect(x: 100, y: 400, width: 80, height: 40), on: page)
 
@@ -180,8 +175,8 @@ struct ReaderWindowTests {
 
     @Test func clickSelectsAMarkAndDragMovesIt() throws {
         let document = try open(try file())
-        let (canvas, model, _) = try canvas(for: document)
-        defer { document.close() }
+        let (canvas, model, window) = try canvas(for: document)
+        defer { TestCanvas.release(window); document.close() }
         let page = try #require(model.document?.page(at: 0))
         let mark = square(CGRect(x: 100, y: 500, width: 120, height: 60), on: page)
         let start = mark.bounds
@@ -207,8 +202,8 @@ struct ReaderWindowTests {
 
     @Test func cornerHandleResizesTheMark() throws {
         let document = try open(try file())
-        let (canvas, model, _) = try canvas(for: document)
-        defer { document.close() }
+        let (canvas, model, window) = try canvas(for: document)
+        defer { TestCanvas.release(window); document.close() }
         let page = try #require(model.document?.page(at: 0))
         let mark = square(CGRect(x: 100, y: 500, width: 120, height: 60), on: page)
         model.selectedAnnotation = AnnotationSelection(annotation: mark, page: page)
@@ -226,8 +221,8 @@ struct ReaderWindowTests {
 
     @Test func shapeDraggedWithTheMouseLandsWhereItWasDrawn() throws {
         let document = try open(try file())
-        let (canvas, model, _) = try canvas(for: document)
-        defer { document.close() }
+        let (canvas, model, window) = try canvas(for: document)
+        defer { TestCanvas.release(window); document.close() }
         let page = try #require(model.document?.page(at: 0))
         model.toolMode = .markup
         model.beginShape(.rectangle, color: Mark.ink)
@@ -249,8 +244,8 @@ struct ReaderWindowTests {
 
     @Test func pdfKitPageAnalysisIsOff() throws {
         let document = try open(try file())
-        let (canvas, _, _) = try canvas(for: document)
-        defer { document.close() }
+        let (canvas, _, window) = try canvas(for: document)
+        defer { TestCanvas.release(window); document.close() }
         try #require(canvas.pdfView.responds(to: NSSelectorFromString("setDocumentAnalysisEnabled:")),
                      "PDFView no longer has the switch: check whether its page analysis can still starve GCD")
         #expect(canvas.pdfView.value(forKey: "documentAnalysisEnabled") as? Bool == false)
@@ -267,7 +262,7 @@ struct ReaderWindowTests {
         }
         defer {
             for (document, window) in open {
-                window.close()
+                TestCanvas.release(window)
                 document.close()
             }
         }
@@ -281,8 +276,8 @@ struct ReaderWindowTests {
 
     @Test func drawnStrokeCommitsToThePageUnderIt() throws {
         let document = try open(try file(pages: ["", ""]))
-        let (canvas, model, _) = try canvas(for: document)
-        defer { document.close() }
+        let (canvas, model, window) = try canvas(for: document)
+        defer { TestCanvas.release(window); document.close() }
         let first = try #require(model.document?.page(at: 0))
         let second = try #require(model.document?.page(at: 1))
         model.toolMode = .markup
@@ -406,7 +401,7 @@ struct ReaderWindowTests {
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        defer { window.close() }
+        defer { TestCanvas.release(window) }
         canvas.layoutSubtreeIfNeeded()
         canvas.pdfView.layoutDocumentView()
 
@@ -448,8 +443,7 @@ struct ReaderWindowTests {
             let mark = square(CGRect(x: 100, y: 500, width: 120, height: 60), on: page)
             let menu = canvas.overlay.menu(for: mouse(.rightMouseDown, at: centre(of: mark, on: page, in: canvas), in: canvas))
             #expect(menu?.items.map(\.title) == ["Delete Rectangle"])
-            window.contentView = nil
-            window.close()
+            TestCanvas.release(window)
         }
         await waitUntil { weakModel == nil }
         #expect(weakModel == nil, "the menu and its actions don't keep the document's model alive")
@@ -458,7 +452,7 @@ struct ReaderWindowTests {
     @Test func reorderAfterSearchKeepsTheViewWorking() throws {
         let document = try open(try file(pages: ["Alpha page", "Bravo page", "Charlie page"]))
         let (canvas, model, window) = try canvas(for: document)
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         let state = ReaderWindowState()
         state.model = model
         state.search("page")
@@ -480,7 +474,7 @@ struct ReaderWindowTests {
     func sidebarReorderWaitsForTheRedactionQuestion(_ answer: ReaderWindowState.LeaveAnswer) throws {
         let document = try open(try file(pages: ["Alpha", "Bravo", "Charlie"]))
         let (_, model, window) = try canvas(for: document)
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         let state = ReaderWindowState()
         state.model = model
         func texts() -> [String] {

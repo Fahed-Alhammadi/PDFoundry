@@ -355,7 +355,7 @@ struct OrganizerTests {
 
     @Test func undoOfAPageStepFindsTheSearchAgain() throws {
         let (document, state, canvas, window) = try searched()
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         let model = try #require(state.model)
         let shown = try #require(canvas.pdfView.currentPage)
         let organizer = OrganizerState(model: model)
@@ -388,7 +388,7 @@ struct OrganizerTests {
 
     @Test func closingTheOrganizerFindsTheSearchOnlyWhenPagesChanged() throws {
         let (document, state, canvas, window) = try searched()
-        defer { window.close(); document.close() }
+        defer { TestCanvas.release(window); document.close() }
         let model = try #require(state.model)
         let shown = try #require(canvas.pdfView.currentPage)
         state.show(1)
