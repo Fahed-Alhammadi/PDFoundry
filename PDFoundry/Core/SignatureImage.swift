@@ -1,5 +1,9 @@
 import ImageIO
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 import UniformTypeIdentifiers
 
 /// Turns a picture of a signature (a photo or a scan) into a transparent PNG like a drawn one.
@@ -133,16 +137,16 @@ nonisolated enum SignatureImage {
                 kCGImageSourceThumbnailMaxPixelSize: min(maxSide, max(width, height)),
             ]
             if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-                return bitmap(from: UIImage(cgImage: image), maxSide: maxSide)
+                return bitmap(from: PlatformImage(cgImage: image, scale: 1), maxSide: maxSide)
             }
         }
-        guard let image = UIImage(data: data) else { return nil }
+        guard let image = PlatformImage(data: data) else { return nil }
         return bitmap(from: image, maxSide: maxSide)
     }
 
     /// `image` drawn upright (its orientation applied) into an RGBA bitmap, at most `maxSide` pixels on its longer
     /// side. Never enlarged.
-    static func bitmap(from image: UIImage, maxSide: Int = maxSide) -> Bitmap? {
+    static func bitmap(from image: PlatformImage, maxSide: Int = maxSide) -> Bitmap? {
         let pixelWidth = image.size.width * image.scale, pixelHeight = image.size.height * image.scale
         guard pixelWidth >= 1, pixelHeight >= 1 else { return nil }
         let factor = min(1, CGFloat(maxSide) / max(pixelWidth, pixelHeight))
@@ -157,9 +161,9 @@ nonisolated enum SignatureImage {
             // UIKit draws top-down and applies the image's orientation.
             context.translateBy(x: 0, y: CGFloat(height))
             context.scaleBy(x: 1, y: -1)
-            UIGraphicsPushContext(context)
-            image.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
-            UIGraphicsPopContext()
+            withGraphicsContext(context) {
+                image.platformDraw(in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
             return true
         }
         guard drawn else { return nil }
@@ -175,14 +179,14 @@ nonisolated enum SignatureImage {
         return Bitmap(width: width, height: height, pixels: premultiplied)
     }
 
-    /// A UIImage of `bitmap` at the scale saved signatures use.
-    static func image(from bitmap: Bitmap, scale: CGFloat = scale) -> UIImage? {
+    /// An image of `bitmap` at the scale saved signatures use.
+    static func image(from bitmap: Bitmap, scale: CGFloat = scale) -> PlatformImage? {
         guard let provider = CGDataProvider(data: Data(bitmap.pixels) as CFData),
               let cgImage = CGImage(width: bitmap.width, height: bitmap.height, bitsPerComponent: 8, bitsPerPixel: 32,
                                     bytesPerRow: bitmap.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                     bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
                                     provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { return nil }
-        return UIImage(cgImage: cgImage, scale: scale, orientation: .up)
+        return PlatformImage(cgImage: cgImage, scale: scale)
     }
 }

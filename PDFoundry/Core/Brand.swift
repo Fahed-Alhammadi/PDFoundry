@@ -9,7 +9,7 @@ enum Brand {
     /// A darker ember, for the Enhance tools.
     static let emberDeep = Color(red: 0.62, green: 0.22, blue: 0.09)
     /// Ember #E2511B, for drawing on pages.
-    static let emberColor = UIColor(red: 0xE2 / 255, green: 0x51 / 255, blue: 0x1B / 255, alpha: 1)
+    static let emberColor = PlatformColor(red: 0xE2 / 255, green: 0x51 / 255, blue: 0x1B / 255, alpha: 1)
 }
 
 enum AppInfo {

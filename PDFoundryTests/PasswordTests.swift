@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Password-protected files: who may edit them, and that every write keeps (or, when asked, removes) the password.
@@ -14,10 +18,10 @@ struct PasswordTests {
     }
 
     private func plainData(pages: Int = 1) -> Data {
-        UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+        TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
             for index in 0..<pages {
                 context.beginPage()
-                ("Page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+                ("Page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: PlatformFont.systemFont(ofSize: 24)])
             }
         }
     }
@@ -41,6 +45,7 @@ struct PasswordTests {
         return url
     }
 
+    #if os(iOS)
     /// A model showing the document in a real PDFView, as the reader does.
     private func open(_ url: URL, password: String? = nil) async throws -> ReaderModel {
         let model = ReaderModel(url: url, savesInBackground: false)
@@ -55,14 +60,15 @@ struct PasswordTests {
     }
 
     private func placeStamp(_ model: ReaderModel, y: CGFloat = 300) {
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
-            UIColor.black.setFill()
+        let image = TestImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
+            PlatformColor.black.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
         }
         model.beginPlacing(signature: image)
         model.placement?.rect = CGRect(x: 100, y: y, width: 150, height: 60)
         model.commitPlacement()
     }
+    #endif
 
     /// Reads the file from disk as another app would: it must ask for the password, and open with it.
     private func reopen(_ url: URL, password: String) throws -> PDFDocument {
@@ -77,6 +83,7 @@ struct PasswordTests {
         document.page(at: 0)?.annotations.filter { $0.type == "Stamp" }.count ?? 0
     }
 
+    #if os(iOS)
     @Test func unlockedWithOwnerPasswordCanEdit() async throws {
         let same = try await open(try makeProtected("pw"))
         #expect(same.isLocked && !same.canEdit)
@@ -203,4 +210,5 @@ struct PasswordTests {
         #expect(store.items.map(\.name) == ["Lease"], "still listed after a later refresh")
         #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path) == ["Lease.pdf"])
     }
+    #endif
 }

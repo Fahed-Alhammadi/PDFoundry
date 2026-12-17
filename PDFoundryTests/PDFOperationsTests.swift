@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 @MainActor
@@ -14,10 +18,10 @@ struct PDFOperationsTests {
 
     private func makePDF(named name: String, pages: Int) throws -> URL {
         let rect = CGRect(x: 0, y: 0, width: 612, height: 792)
-        let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+        let data = TestPDFRenderer(bounds: rect).pdfData { context in
             for index in 0..<pages {
                 context.beginPage()
-                ("\(name) page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+                ("\(name) page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: PlatformFont.systemFont(ofSize: 24)])
             }
         }
         let url = folder.appending(path: "\(name).pdf")
@@ -63,8 +67,8 @@ struct PDFOperationsTests {
         let document = try #require(PDFDocument(url: url))
         let page = try #require(document.page(at: 0))
 
-        let signature = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
-            UIColor.red.setFill()
+        let signature = TestImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
+            PlatformColor.red.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
         }
         // Lower-left quarter of the page, in PDF coordinates (origin bottom-left).
@@ -86,6 +90,7 @@ struct PDFOperationsTests {
         #expect(!AppInfo.version.contains("("))
     }
 
+    #if os(iOS)
     @Test func aboutBundlesTheLicenseAndWhatsNew() throws {
         let license = try #require(BundledText.load("LICENSE"))
         #expect(license.contains("MIT License"))
@@ -128,11 +133,13 @@ struct PDFOperationsTests {
         // No folder counts as a temporary hand-over here, so files in "Elsewhere" are opened in place.
         return (DocumentStore(directory: library, linksFile: folder.appending(path: "opened.json"), copyRoots: []), library, elsewhere)
     }
+    #endif
 
     private func libraryFiles(_ library: URL) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: library.path).sorted()
     }
 
+    #if os(iOS)
     @Test func aFileFromElsewhereIsOpenedInPlaceAndNotCopied() async throws {
         let (store, library, elsewhere) = try makeStore()
         let contract = elsewhere.appending(path: "Contract.pdf")
@@ -293,12 +300,13 @@ struct PDFOperationsTests {
         #expect(store.items.map(\.url.lastPathComponent) == [merged.lastPathComponent])
         #expect(store.items.first?.pageCount == 2)
     }
+    #endif
 }
 
-private extension UIImage {
+private extension PlatformImage {
     /// Reads one pixel; `fraction` is measured from the top-left corner.
     func pixel(atFraction fraction: CGPoint) -> (red: UInt8, green: UInt8, blue: UInt8)? {
-        guard let cgImage else { return nil }
+        guard let cgImage = cgImageValue else { return nil }
         var data = [UInt8](repeating: 0, count: 4)
         guard let context = CGContext(data: &data, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

@@ -1,6 +1,10 @@
 import CoreText
 import PDFKit
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 import Vision
 
 /// Make Searchable: Vision reads the pages that have no text yet (on the device), and each of those pages is
@@ -153,7 +157,7 @@ enum OCR {
         var box = source.media
         guard let consumer = CGDataConsumer(data: data as CFMutableData),
               let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
-        context.beginPDFPage([kCGPDFContextMediaBox as String: NSValue(cgRect: source.media)] as CFDictionary)
+        context.beginPDFPage([kCGPDFContextMediaBox as String: NSValue.platformRect(source.media)] as CFDictionary)
         context.saveGState()
         context.drawPDFPage(source.content)
         context.restoreGState()

@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Make Searchable: Vision reads pages that have no text, and invisible text is laid over the words.
@@ -13,29 +17,29 @@ struct OCRTests {
     }
 
     /// A picture of `text`, as a scanner makes: no text layer.
-    private static func picture(of text: String) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
+    private static func picture(of text: String) -> PlatformImage {
+        let format = TestImageRendererFormat()
         format.scale = 2
-        return UIGraphicsImageRenderer(size: CGSize(width: 612, height: 792), format: format).image { context in
-            UIColor.white.setFill()
+        return TestImageRenderer(size: CGSize(width: 612, height: 792), format: format).image { context in
+            PlatformColor.white.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 612, height: 792))
             let style = NSMutableParagraphStyle()
             style.alignment = .center
             (text as NSString).draw(in: CGRect(x: 40, y: 300, width: 532, height: 120),
-                                    withAttributes: [.font: UIFont.systemFont(ofSize: 56, weight: .semibold), .paragraphStyle: style,
-                                                     .foregroundColor: UIColor.black])
+                                    withAttributes: [.font: PlatformFont.systemFont(ofSize: 56, weight: .semibold), .paragraphStyle: style,
+                                                     .foregroundColor: PlatformColor.black])
         }
     }
 
     /// Page 1: a picture of "Invoice total". Page 2: real text. Page 3: a picture of "فاتورة".
     private func mixedFile(named name: String = "Scan.pdf") throws -> URL {
-        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+        let data = TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
             context.beginPage()
-            Self.picture(of: "Invoice total").draw(in: CGRect(x: 0, y: 0, width: 612, height: 792))
+            Self.picture(of: "Invoice total").platformDraw(in: CGRect(x: 0, y: 0, width: 612, height: 792))
             context.beginPage()
-            ("Typed page with real text" as NSString).draw(at: CGPoint(x: 72, y: 100), withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+            ("Typed page with real text" as NSString).draw(at: CGPoint(x: 72, y: 100), withAttributes: [.font: PlatformFont.systemFont(ofSize: 20)])
             context.beginPage()
-            Self.picture(of: "فاتورة").draw(in: CGRect(x: 0, y: 0, width: 612, height: 792))
+            Self.picture(of: "فاتورة").platformDraw(in: CGRect(x: 0, y: 0, width: 612, height: 792))
         }
         return try MarkupFixture.write(data, named: name, in: folder)
     }
@@ -62,6 +66,7 @@ struct OCRTests {
         #expect(OCR.pagesNeedingText(document) == [0, 2])
     }
 
+    #if os(iOS)
     @Test func englishWordsBecomeFindableAndThePageLooksTheSame() async throws {
         let url = try mixedFile()
         let (model, _) = await MarkupFixture.open(url)
@@ -145,4 +150,5 @@ struct OCRTests {
         #expect(try Data(contentsOf: url) == original)
         #expect(OCR.nothingFoundMessage == "No text was found on these pages.")
     }
+    #endif
 }

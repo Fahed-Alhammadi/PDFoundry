@@ -1,7 +1,11 @@
 import Foundation
 import PDFKit
 import PencilKit
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Helpers shared by the markup and page-tool tests: hand-written PDFs whose text is written as plain strings (so
@@ -38,6 +42,14 @@ enum MarkupFixture {
         return folder
     }
 
+    static var signature: PlatformImage {
+        TestImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
+            PlatformColor.black.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
+        }
+    }
+
+    #if os(iOS)
     /// A model showing the file in a real PDFView, as the reader does.
     /// Saves finish before each edit returns unless `savesInBackground` (the app's way) is asked for.
     static func open(_ url: URL, password: String? = nil, savesInBackground: Bool = false) async -> (ReaderModel, PDFView) {
@@ -53,15 +65,8 @@ enum MarkupFixture {
         return (model, view)
     }
 
-    static var signature: UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
-            UIColor.black.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
-        }
-    }
-
     /// Places `image` through the model, as the user does, at `rect` in the view.
-    static func place(_ image: UIImage, in model: ReaderModel, at rect: CGRect) {
+    static func place(_ image: PlatformImage, in model: ReaderModel, at rect: CGRect) {
         model.beginPlacing(signature: image)
         model.placement?.rect = rect
         model.commitPlacement()
@@ -74,6 +79,7 @@ enum MarkupFixture {
         view.currentSelection = page.selection(for: NSRange(range, in: text))
         model.hasSelection = true
     }
+    #endif
 
     /// The centre of the dark pixels of `image` as a fraction of its size (origin top-left), or nil if none.
     static func darkCentre(_ image: CGImage, threshold: UInt8 = 90) -> CGPoint? {
@@ -121,7 +127,7 @@ enum MarkupFixture {
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
                                           bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-            context.setFillColor(UIColor.white.cgColor)
+            context.setFillColor(PlatformColor.white.cgColor)
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }

@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Split PDF: page ranges, and a split that writes new documents and never touches the source.
@@ -18,15 +22,17 @@ struct SplitTests {
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
     }
 
+    #if os(iOS)
     private func makeStore() -> DocumentStore {
         DocumentStore(directory: library, linksFile: folder.appending(path: "opened.json"), copyRoots: [])
     }
+    #endif
 
     private func makePDF(named name: String, pages: Int, in directory: URL, password: String? = nil) throws -> URL {
-        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+        let data = TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
             for index in 0..<pages {
                 context.beginPage()
-                ("\(name) page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+                ("\(name) page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: PlatformFont.systemFont(ofSize: 24)])
             }
         }
         let url = directory.appending(path: "\(name).pdf")
@@ -70,6 +76,7 @@ struct SplitTests {
 
     // MARK: Split
 
+    #if os(iOS)
     @Test func splitWritesPartsAndLeavesSourceUnchanged() async throws {
         let store = makeStore()
         let source = try makePDF(named: "Report", pages: 4, in: elsewhere)
@@ -120,4 +127,5 @@ struct SplitTests {
         #expect(second.unlock(withPassword: "open-me"))
         #expect(second.pageCount == 2)
     }
+    #endif
 }

@@ -1,5 +1,9 @@
 import PDFKit
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// Redaction: each page with boxes is replaced by a picture of itself (page content, marks and form fields drawn,
 /// at 300 dpi, lossless) with solid black boxes painted on, and no annotations or fields of its own. The page's
@@ -45,7 +49,7 @@ enum Redaction {
         var box = media
         guard let consumer = CGDataConsumer(data: data as CFMutableData),
               let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
-        context.beginPDFPage([kCGPDFContextMediaBox as String: NSValue(cgRect: media)] as CFDictionary)
+        context.beginPDFPage([kCGPDFContextMediaBox as String: NSValue.platformRect(media)] as CFDictionary)
         context.interpolationQuality = .high
         context.draw(image, in: media)
         context.endPDFPage()
@@ -68,7 +72,7 @@ enum Redaction {
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        context.setFillColor(UIColor.white.cgColor)
+        context.setFillColor(PlatformColor.white.cgColor)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.scaleBy(x: scale, y: scale)
 
@@ -81,7 +85,7 @@ enum Redaction {
         page.rotation = rotation
 
         context.translateBy(x: -media.minX, y: -media.minY)
-        context.setFillColor(UIColor.black.cgColor)
+        context.setFillColor(PlatformColor.black.cgColor)
         for box in boxes { context.fill(box) }
         return context.makeImage()
     }

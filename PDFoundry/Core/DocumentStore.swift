@@ -33,28 +33,6 @@ nonisolated struct PDFItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Keeps a file from the Files app readable and writable for as long as this object is alive.
-nonisolated final class FileAccess: Sendable {
-    private let url: URL
-    private let granted: Bool
-
-    init(_ url: URL) {
-        self.url = url
-        granted = url.startAccessingSecurityScopedResource()
-    }
-
-    deinit {
-        if granted { url.stopAccessingSecurityScopedResource() }
-    }
-
-    /// Runs `work` with access to `url`.
-    static func with<T>(_ url: URL, _ work: () throws -> T) rethrows -> T {
-        let access = FileAccess(url)
-        defer { withExtendedLifetime(access) {} }
-        return try work()
-    }
-}
-
 enum LibrarySort: String, CaseIterable, Identifiable {
     case recent, name, size
 
@@ -551,12 +529,7 @@ final class DocumentStore {
     /// if it was picked in Files.
     @concurrent
     nonisolated static func readCoordinated(_ url: URL) async -> Data? {
-        FileAccess.with(url) {
-            var data: Data?
-            var error: NSError?
-            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { data = try? Data(contentsOf: $0) }
-            return data
-        }
+        await FileAccess.readCoordinated(url)
     }
 
     // MARK: Changing

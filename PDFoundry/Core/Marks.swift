@@ -1,4 +1,8 @@
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// The shapes of Markup › Shapes.
 enum ShapeKind: CaseIterable {
@@ -23,7 +27,7 @@ enum ShapeKind: CaseIterable {
     }
 
     /// The stroke colours: graphite ink (the default) and the four highlight colours, solid so a 2 pt line shows.
-    static let colors: [(name: String, color: UIColor)] = [
+    static let colors: [(name: String, color: PlatformColor)] = [
         ("Graphite", Mark.ink),
         ("Yellow", light(.systemYellow)),
         ("Green", light(.systemGreen)),
@@ -32,8 +36,16 @@ enum ShapeKind: CaseIterable {
     ]
 
     /// The colour as it is in Light Mode, so a mark looks the same whatever the device's appearance.
-    private static func light(_ color: UIColor) -> UIColor {
+    private static func light(_ color: PlatformColor) -> PlatformColor {
+        #if os(iOS)
         color.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        #else
+        var resolved = color
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            resolved = color.usingColorSpace(.sRGB) ?? color
+        }
+        return resolved
+        #endif
     }
 
     static let lineWidth: CGFloat = 2
@@ -51,7 +63,7 @@ enum Mark: CaseIterable {
     case check, cross
 
     /// The dark ink of text on the page, the same in Light and Dark Mode (graphite #12141C).
-    static let ink = UIColor(red: 0x12 / 255, green: 0x14 / 255, blue: 0x1C / 255, alpha: 1)
+    static let ink = PlatformColor(red: 0x12 / 255, green: 0x14 / 255, blue: 0x1C / 255, alpha: 1)
 
     var title: String {
         switch self {
@@ -69,18 +81,22 @@ enum Mark: CaseIterable {
 
     /// The mark as a transparent image whose longer side is `side` pixels, drawn from the SF Symbol's vector
     /// outline so it stays sharp when the page is zoomed.
-    func image(side: CGFloat = 512) -> UIImage {
+    func image(side: CGFloat = 512) -> PlatformImage {
+        #if os(iOS)
         let configuration = UIImage.SymbolConfiguration(pointSize: side, weight: .bold)
         guard let symbol = UIImage(systemName: symbol, withConfiguration: configuration)?
             .withTintColor(Self.ink, renderingMode: .alwaysOriginal) else { return UIImage() }
+        #else
+        let configuration = NSImage.SymbolConfiguration(pointSize: side, weight: .bold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [Self.ink]))
+        guard let symbol = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration) else { return NSImage() }
+        #endif
         let size = symbol.size
         let scale = side / max(size.width, size.height, 1)
         let target = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = false
-        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
-            symbol.draw(in: CGRect(origin: .zero, size: target))
+        return ImageRenderer.image(size: target, scale: 1, opaque: false) { _ in
+            symbol.platformDraw(in: CGRect(origin: .zero, size: target))
         }
     }
 }

@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Form fields: filled values are saved as field values (never flattened), can be undone, and read-only fields
@@ -28,6 +32,7 @@ struct FormFieldTests {
         Dictionary(grouping: document?.page(at: 0)?.annotations.filter { $0.type == "Widget" } ?? [], by: { $0.fieldName ?? "" })
     }
 
+    #if os(iOS)
     private func open(_ url: URL, password: String? = nil) async throws -> ReaderModel {
         let model = ReaderModel(url: url, savesInBackground: false)
         await model.load()
@@ -37,6 +42,7 @@ struct FormFieldTests {
         model.pdfView = view
         return model
     }
+    #endif
 
     @Test func fieldValuesSurviveSaveAsFields() throws {
         let url = try formURL()
@@ -89,6 +95,7 @@ struct FormFieldTests {
         }
     }
 
+    #if os(iOS)
     @Test func aRadioButtonTickedInTheReaderSurvivesSaving() async throws {
         // PDFView changes only the button that is tapped, not the rest of its group; the reader saves the group.
         let url = try formURL()
@@ -104,6 +111,7 @@ struct FormFieldTests {
         #expect(FormFields.set(saved[0], value: .on(true)))
         #expect(saved.map { FormFields.value(of: $0) } == [.on(true), .on(false)], "still one group")
     }
+    #endif
 
     private func yesNoForm() throws -> URL {
         let url = folder.appending(path: "YesNo.pdf")
@@ -170,6 +178,7 @@ struct FormFieldTests {
         #expect(try Self.appearanceLength(ofField: "name", in: url) > 0, "the saved field has its own appearance for other viewers")
     }
 
+    #if os(iOS)
     @Test func fieldChangeIsUndoable() async throws {
         let url = try formURL()
         let model = try await open(url)
@@ -196,6 +205,7 @@ struct FormFieldTests {
         #expect(FormFields.value(of: try #require(saved["name"]?.first)) == .text(""))
         #expect(FormFields.value(of: try #require(saved["agree"]?.first)) == .on(false))
     }
+    #endif
 
     @Test func readOnlyFieldIsNotChanged() async throws {
         let url = try formURL()
@@ -205,6 +215,7 @@ struct FormFieldTests {
         #expect(FormFields.value(of: id) == .text("A-100"))
     }
 
+    #if os(iOS)
     @Test func fieldsOfAReadOnlyDocumentCantBeChanged() async throws {
         let url = folder.appending(path: "Restricted.pdf")
         let plain = folder.appending(path: "Plain.pdf")
@@ -227,8 +238,8 @@ struct FormFieldTests {
         let url = try formURL()
         let model = try await open(url)
         let field = try #require(widgets(model.document)["signature"]?.first)
-        let wide = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 50)).image { context in
-            UIColor.black.setFill()
+        let wide = TestImageRenderer(size: CGSize(width: 400, height: 50)).image { context in
+            PlatformColor.black.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 400, height: 50))
         }
 
@@ -263,6 +274,7 @@ struct FormFieldTests {
         model.syncFields()
         #expect(FormFields.value(of: try #require(widgets(PDFDocument(url: url))["name"]?.first)) == .text("Jane Doe"))
     }
+    #endif
 
     /// The length of a field's normal appearance stream as written in the file, read with Core Graphics (not PDFKit,
     /// which draws fields itself).

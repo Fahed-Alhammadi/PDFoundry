@@ -73,6 +73,10 @@ targets:
       - path: PDFoundryMac
         excludes:
           - Resources/Info.plist
+      # The shared Core, made portable by Core/Platform.swift. The iPhone/iPad library stays iOS-only.
+      - path: PDFoundry/Core
+        excludes:
+          - DocumentStore.swift
     info:
       path: PDFoundryMac/Resources/Info.plist
       properties:
@@ -113,6 +117,22 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - PDFoundryMacTests
+      # Shared with the iOS tests: the ones that need only Core run on the Mac too.
+      - PDFoundryTests/PlatformTests.swift
+      - PDFoundryTests/TestDrawing.swift
+      - PDFoundryTests/RawPDF.swift
+      - PDFoundryTests/FormFixture.swift
+      - PDFoundryTests/MarkupFixture.swift
+      - PDFoundryTests/PDFOperationsTests.swift
+      - PDFoundryTests/CompressFixTests.swift
+      - PDFoundryTests/ExtractPagesTests.swift
+      - PDFoundryTests/FormFieldTests.swift
+      - PDFoundryTests/OCRTests.swift
+      - PDFoundryTests/PasswordTests.swift
+      - PDFoundryTests/RedactionTests.swift
+      - PDFoundryTests/SignatureImageTests.swift
+      - PDFoundryTests/SplitTests.swift
+      - PDFoundryTests/PageToolsTests.swift
     dependencies:
       - target: PDFoundryMac
     settings:
