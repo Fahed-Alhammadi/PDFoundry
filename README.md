@@ -27,7 +27,7 @@
 
 <p align="center"><img src="screenshots/desktop/mac-04-sign.png" alt="PDFoundry on a Mac: a lease agreement with a signature and a date placed on its signature lines, next to the page sidebar and the Fill &amp; Sign tools." width="860"></p>
 
-PDFoundry is a small PDF app that does a few jobs well: reading, merging and splitting, marking up and redacting, filling in forms, signing, password protection, and making scanned pages searchable. It works entirely on the device. The iPhone, iPad and Mac apps are native, written in Swift from the same code; the Android app is native Kotlin; the Windows and Linux app is built with Electron.
+PDFoundry is a small PDF app that does a few jobs well: reading, merging and splitting, marking up and redacting, filling in forms, signing, password protection, and making scanned pages searchable. It works entirely on the device. The iPhone, iPad and Mac apps are native, written in Swift from the same code; the Android app is native Kotlin; the Windows and Linux app is built with Tauri, a small Rust app around the system's own web view.
 
 > **Status:** the desktop app and the [Android app](https://play.google.com/store/apps/details?id=io.pdfoundry.app) are released. The iPhone and iPad app is in App Store review; its link will be added here when it is public. Most testing so far has been on simulators and emulators; see [Known limitations](#known-limitations).
 
@@ -107,25 +107,29 @@ Version 1.1.0 is in App Store review. It needs iOS 26 or later; the App Store li
 
 A native Mac app, written in Swift with SwiftUI and AppKit and built from the iPhone and iPad code. It has the same tools, and it works like other Mac apps: a window per document, window tabs, the menu bar with keyboard shortcuts, automatic saving with Versions, Print and Share. Each screenshot also has a dark version in `screenshots/desktop/`.
 
-Download `PDFoundry-X.Y.Z.dmg` from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 2.0.0), open it and drag PDFoundry to Applications. It runs on macOS 26 or later, on Apple silicon and Intel. It is signed and notarized by Apple, so it opens without warnings.
+Download `PDFoundry-X.Y.Z.dmg` from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 2.0.0), open it and drag PDFoundry to Applications. It runs on macOS 26 or later, on Apple silicon and Intel. It is signed and notarized by Apple, so it opens without warnings. If you have the Electron PDFoundry 1.x, choose **Replace** when you drag the new app to Applications; 1.x does not update itself to 2.0.0.
 
 The app checks for updates once a day and downloads them in the background (see [Updating](#updating)).
 
 ### Windows and Linux
 
 <p align="center">
-  <img src="screenshots/desktop/01-library.png" width="49%" alt="Recent files on the desktop">
-  <img src="screenshots/desktop/15-form.png" width="49%" alt="A form being filled in on the desktop">
-  <img src="screenshots/desktop/11-tools.png" width="49%" alt="The Tools page on the desktop">
-  <img src="screenshots/desktop/06-settings.png" width="49%" alt="Settings on the desktop, with the Automatic updates switch">
+  <img src="screenshots/desktop/windows/01-library.png" width="49%" alt="Recent files on Windows: four PDFs shown as page previews, with a search field and the Open button">
+  <img src="screenshots/desktop/windows/02-signed.png" width="49%" alt="A rental agreement on Windows with a highlighted sentence and a signature on the tenant's line, above the Markup, Fill &amp; Sign and Pages bar">
+  <img src="screenshots/desktop/linux/11-tools.png" width="49%" alt="The Tools page on Linux: Create, Combine &amp; split, Protect &amp; optimize and Enhance">
+  <img src="screenshots/desktop/linux/06-settings.png" width="49%" alt="Settings on Linux: appearance, signatures, recent files and the Automatic updates switch">
 </p>
 
-Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 1.7.1):
+The Windows and Linux app is built with [Tauri](https://tauri.app): a small Rust app that shows the interface in the web view the system already has (WebView2 on Windows, WebKitGTK on Linux). More screenshots, including dark mode, are in `screenshots/desktop/windows/` and `screenshots/desktop/linux/`.
 
-- **Windows:** `.exe` (64-bit). The installer is not code-signed, so Windows may say it protected your PC the first time: choose **More info**, then **Run anyway**.
-- **Linux:** `.AppImage` or `.deb`, for x86_64 and arm64.
+Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 2.0.0):
 
-The app checks for updates once a day, downloads them in the background and offers **Restart to update** (see [Updating](#updating)).
+- **Windows 10 or 11:** `PDFoundry-X.Y.Z-windows-x64.exe`, or `-windows-arm64.exe` for an ARM computer. The installer is not code-signed, so Windows SmartScreen may say it protected your PC the first time: choose **More info**, then **Run anyway**. It installs for your user account only and needs no administrator rights.
+- **Linux:** `PDFoundry-X.Y.Z-linux-x64.AppImage` or `.deb`, also for arm64. They need glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 and later). Make the AppImage executable (`chmod +x`) and run it; install the `.deb` with `sudo apt install ./PDFoundry-X.Y.Z-linux-x64.deb`.
+
+The Windows app and the AppImage check for updates once a day, download them in the background and offer **Restart to update** (see [Updating](#updating)). The `.deb` does not update itself; it links to the releases page when a new version is out.
+
+**Coming from 1.x?** The Electron 1.x app does not update itself to 2.0.0 and keeps saying it is up to date. Download 2.0.0 once. On Windows, uninstall PDFoundry 1.x first; on Linux, remove the old package or AppImage. Settings, saved signatures and the recent files list start empty. See the [changelog](CHANGELOG.md) for details.
 
 ## Features
 
@@ -186,7 +190,8 @@ On every platform, marks and signatures are saved in the PDF itself as standard 
 ## Updating
 
 - **Mac:** the app checks for a new version once a day and downloads it in the background. It is installed when you quit PDFoundry, or at once if you choose to; the app never restarts by itself. Switch **Automatic updates** off in **Settings › Updates** to check only when you choose **Check Now** there or **PDFoundry › Check for Updates…**. Updates are signed and checked before they are installed.
-- **Windows and Linux:** the app checks for a new version once a day, downloads it in the background and offers **Restart to update**. It never restarts by itself. Switch **Automatic updates** off in Settings to check only when you choose **Check for updates**. Updates are signed and checked before they are installed.
+- **Windows and Linux:** the app checks for a new version once a day, downloads it in the background and offers **Restart to update**. It never restarts by itself. Switch **Automatic updates** off in Settings to check only when you choose **Check for updates**. Updates are signed and checked before they are installed. The `.deb` package does not install updates itself: it shows that a new version is out and links to the releases page.
+- **From desktop 1.x:** the Electron app does not update itself to 2.0.0. Download 2.0.0 once from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest); see [Coming from 1.x](#windows-and-linux).
 - **iPhone, iPad and Android:** updates come through the App Store and Google Play.
 
 Each app shows the notes for the installed version under **Settings › About PDFoundry › What's new** (on the Mac, **PDFoundry › About PDFoundry › What's new**). All releases are listed in [CHANGELOG.md](CHANGELOG.md).
@@ -209,17 +214,17 @@ The apps need no API keys, servers or environment variables. Their settings (app
 
 | | iPhone and iPad | Android | Windows and Linux | Mac |
 |---|---|---|---|---|
-| Language | Swift 6, strict concurrency, main-actor default isolation | Kotlin | TypeScript | Swift 6, strict concurrency, main-actor default isolation |
-| UI | SwiftUI with Liquid Glass | Jetpack Compose, Material 3 | Electron, plain HTML and CSS, no framework | SwiftUI and AppKit, built from the iPhone and iPad code |
+| Language | Swift 6, strict concurrency, main-actor default isolation | Kotlin | TypeScript for the window, Rust for the app | Swift 6, strict concurrency, main-actor default isolation |
+| UI | SwiftUI with Liquid Glass | Jetpack Compose, Material 3 | [Tauri 2](https://tauri.app) with the system web view (WebView2, WebKitGTK); plain HTML and CSS, no framework | SwiftUI and AppKit, built from the iPhone and iPad code |
 | PDF engine | PDFKit | [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) for editing, the platform `PdfRenderer` for display | [pdf-lib](https://github.com/cantoo-scribe/pdf-lib) for editing, [PDF.js](https://mozilla.github.io/pdf.js/) for display | PDFKit |
 | Drawing | PencilKit | Compose canvas | Canvas | An AppKit drawing view for the mouse and trackpad |
 | Scanning | VisionKit document camera | ML Kit document scanner | None | Continuity Camera (a nearby iPhone or iPad) |
 | Text recognition (OCR) | Apple Vision | [Tesseract](https://github.com/tesseract-ocr/tesseract) | [Tesseract](https://github.com/tesseract-ocr/tesseract) (tesseract.js) | Apple Vision |
-| Minimum OS | iOS 26.0 | Android 8.0 (API 26) | Windows 10 or later, a current Linux desktop | macOS 26.0 |
-| Project | [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`project.yml`) | Gradle (Kotlin DSL) | npm, esbuild, electron-builder | XcodeGen (`project.yml`, the same project as the iOS app) |
-| Tests | Swift Testing | Instrumented JUnit tests | Node test runner, plus a self-test in a real window | Swift Testing (the shared iOS tests plus Mac tests) |
+| Minimum OS | iOS 26.0 | Android 8.0 (API 26) | Windows 10 or later (x64, arm64); Linux with glibc 2.35 or later (x86_64, arm64) | macOS 26.0 |
+| Project | [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`project.yml`) | Gradle (Kotlin DSL) | npm and esbuild for the window, Cargo and the Tauri CLI for the app and its installers | XcodeGen (`project.yml`, the same project as the iOS app) |
+| Tests | Swift Testing | Instrumented JUnit tests | Node test runner and `cargo test`, plus a self-test in a real window | Swift Testing (the shared iOS tests plus Mac tests) |
 
-The iOS app has no third-party dependencies. The Mac app's only one is [Sparkle](https://sparkle-project.org), for its updates. The Windows and Linux app bundles everything it needs, so its window never uses the network.
+The iOS app has no third-party dependencies. The Mac app's only one is [Sparkle](https://sparkle-project.org), for its updates. The Windows and Linux app bundles everything its window needs, so the window never uses the network; its Rust side uses Tauri and its plugins (dialogs, clipboard, opener, single instance, updater).
 
 ## Project structure
 
@@ -253,11 +258,12 @@ PDFoundry/
 │   ├── app/src/androidTest/    # PDF engine tests
 │   ├── play/                   # Google Play listing text and store images
 │   └── whatsnew/               # Release notes (Google Play and About › What's new)
-├── desktop/                    # Windows and Linux app (Electron)
+├── desktop/                    # Windows and Linux app (Tauri)
 │   ├── src/core/               # PDF engine, shared by the window and the tests
-│   ├── src/main/               # Main process: file access, updates, window
 │   ├── src/ui/                 # The window: recent files, reader, organizer, settings
-│   └── test/                   # Unit tests
+│   ├── src-tauri/              # The app in Rust: file access, updates, menus, window
+│   ├── scripts/                # Build, self-test, update feed and license list
+│   └── test/                   # Unit tests of the window and the PDF engine
 ├── AppStore/                   # App Store listing text, store images, release notes
 ├── Tools/                      # Scripts that render the icons and store images
 ├── scripts/                    # CI helpers: TestFlight, Mac packaging, desktop release and update signing
@@ -310,15 +316,16 @@ Select the **PDFoundryMac** scheme and run. The debug build has its own ID, `io.
 
 ### Windows and Linux
 
-Requires Node.js 24 or later.
+Requires Node.js 24 or later and Rust (stable, with `rustup`). On Linux, also the WebKitGTK and GTK development packages (`sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev`). On Windows, the Microsoft C++ Build Tools.
 
 ```bash
 cd desktop
 npm install
-npm start
+npm run tauri:dev       # a debug build of the app
+npm run tauri:build     # the installers, in desktop/src-tauri/target/release/bundle/
 ```
 
-`npm run dist:win` or `dist:linux` builds the installers into `desktop/dist/`. See [desktop/README.md](desktop/README.md).
+To run a debug build next to an installed copy without touching its settings, set `PDFOUNDRY_DATA` to a scratch folder first: debug builds keep their data there. See [desktop/README.md](desktop/README.md).
 
 ### Tests
 
@@ -333,11 +340,11 @@ xcodebuild test -project PDFoundry.xcodeproj -scheme PDFoundryMac -destination '
 # Android: PDF engine and document list tests on a running emulator or device
 cd android && ./gradlew :app:connectedDebugAndroidTest
 
-# Windows and Linux (Electron): unit tests, then the self-test in a real window
-cd desktop && npm test && npm run selftest
+# Windows and Linux: unit tests of the window, the Rust tests, then the self-test in a real window
+cd desktop && npm run build && npm test && (cd src-tauri && cargo test) && npm run selftest
 ```
 
-All four suites run in GitHub Actions. The Electron self-test runs on Windows and Linux; the Mac tests run on macOS with Xcode 27.
+All four suites run in GitHub Actions. The desktop self-test runs on Windows and Linux; the Mac tests run on macOS with Xcode 27.
 
 ### Releases
 
@@ -345,23 +352,24 @@ All four suites run in GitHub Actions. The Electron self-test runs on Windows an
 |---|---|---|
 | iOS | Push a tag `ios-X.Y.Z`, or run the **iOS** workflow with "upload" ticked | Signed archive uploaded to TestFlight for internal testers (external testers are added by hand in App Store Connect) |
 | Android | Push a tag `android-X.Y.Z`, or run the **Android** workflow with "upload" ticked | Signed bundle uploaded to Google Play production, released to everyone once Google's review passes |
-| Desktop | Push a tag `desktop-X.Y.Z` | The Mac app signed and notarized by Apple, as a `.dmg` and a `.zip` with its update feed, plus the Windows and Linux installers, on one GitHub release. Installed apps update themselves from it |
+| Desktop | Push a tag `desktop-X.Y.Z` | The Mac app signed and notarized by Apple, as a `.dmg` and a `.zip` with its update feed (`appcast.xml`), plus the Windows installers, the Linux AppImages and `.deb` packages and their signed update feed (`latest.json`), on one GitHub release. Installed apps update themselves from it |
 
 Release notes come from `AppStore/whatsnew/en-US.txt` and `android/whatsnew/whatsnew-en-US`; every release also gets an entry in [CHANGELOG.md](CHANGELOG.md). Each app shows its own notes under About › What's new (`PDFoundry/Resources/WhatsNew.txt`, `PDFoundryMac/Resources/WhatsNew.txt`, `android/whatsnew/whatsnew-en-US`, `desktop/whatsnew.txt`): edit them before a release. Promotion to the App Store is done by hand. Desktop release notes are the commits that touched `desktop/` or `PDFoundryMac/`.
 
 ## Known limitations
 
 - **Little real-device testing.** The apps are tested by automated suites on simulators, emulators and CI machines. The iPhone and iPad app has been checked on a real device for accessibility. The Android, Mac, Windows and Linux apps have not been checked by hand with a screen reader.
+- **Windows and Linux 2.0.0 are new and not yet used by hand.** The Tauri app passes its unit tests and a self-test that drives a real window on Windows and Linux machines in CI, and its screenshots come from those runs. Nobody has yet installed it on a Windows or Linux computer and used it by hand, and an update from 2.0.0 to a later version has not been seen yet. The Mac app has been run by hand on a Mac.
 - **Cloud files are not tested.** Opening, editing and saving files that live in iCloud Drive or Google Drive has not been tested by hand.
 - **Undo and Revert work only while a document is open.** After it is closed, remove a mark by selecting it and choosing **Delete**.
 - **iPhone, iPad and Mac:** password protection uses AES-128 (the other apps use AES-256). Removing a password keeps the pages but loses internal links and page labels. Saving drops custom document metadata (XMP and unknown Info keys).
 - **Mac:** scanning needs a nearby iPhone or iPad (Continuity Camera).
-- **Windows and Linux:** no document scanning. The Windows installer is not code-signed.
+- **Windows and Linux:** no document scanning. The Windows installer is not code-signed, so SmartScreen warns the first time. The `.deb` package does not update itself. Linux packages need glibc 2.35 or later.
 - **Redaction** turns each redacted page into an image at 300 dpi, so text elsewhere on that page can no longer be selected until you run Make Searchable.
 
 ## Privacy
 
-PDFoundry collects nothing. Documents and signatures stay on the device, text recognition runs offline, and the apps contain no analytics or advertising. The Android build removes the network permission altogether, so it cannot reach the internet. The Mac app goes online only to check GitHub for its own updates and download them, and with **Automatic updates** off only when you ask it to. The Windows and Linux app's window is blocked from the network too; the only connection it makes is to GitHub, to check for and download its own updates. Read the [privacy policy](https://fahed-alhammadi.github.io/PDFoundry/privacy.html).
+PDFoundry collects nothing. Documents and signatures stay on the device, text recognition runs offline, and the apps contain no analytics or advertising. The Android build removes the network permission altogether, so it cannot reach the internet. The computer apps go online only to check GitHub for their own updates and download them, and with **Automatic updates** off only when you ask them to: the Mac app reads `appcast.xml` and the Windows and Linux app reads `latest.json`, both from the latest GitHub release. The Windows and Linux app's window is blocked from the network altogether. Read the [privacy policy](https://fahed-alhammadi.github.io/PDFoundry/privacy.html).
 
 ## Security
 
@@ -384,6 +392,6 @@ Issues and pull requests are welcome.
 
 PDFoundry is released under the [MIT License](LICENSE).
 
-The iOS app has no third-party code. The Android app includes AndroidX and Jetpack Compose, Kotlin, PdfBox-Android and Tesseract4Android (Apache License 2.0), the Noto Naskh Arabic font (SIL Open Font License 1.1) and Google's ML Kit document scanner (ML Kit terms). The Mac app includes Sparkle (MIT). The Windows and Linux app includes Electron (MIT), PDF.js and tesseract.js (Apache License 2.0), pdf-lib (MIT) and their dependencies. Each app lists them with their full license texts under **Settings › About PDFoundry › Third-party licenses** (on the Mac, **PDFoundry › About PDFoundry**).
+The iOS app has no third-party code. The Android app includes AndroidX and Jetpack Compose, Kotlin, PdfBox-Android and Tesseract4Android (Apache License 2.0), the Noto Naskh Arabic font (SIL Open Font License 1.1) and Google's ML Kit document scanner (ML Kit terms). The Mac app includes Sparkle (MIT). The Windows and Linux app includes Tauri and its plugins (MIT or Apache License 2.0), PDF.js and tesseract.js (Apache License 2.0), pdf-lib (MIT), and the Rust crates and npm packages they depend on. Each app lists them with their full license texts under **Settings › About PDFoundry › Third-party licenses** (on the Mac, **PDFoundry › About PDFoundry**).
 
 © 2026 Fahed Alhammadi. All rights reserved.

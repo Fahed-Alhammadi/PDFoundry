@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import path from 'node:path';
 import { build } from 'esbuild';
 import { copyOcrFiles } from './ocrdata.mjs';
+import { rustLicenses } from './crates.mjs';
 import { welcomeGuide } from '../src/core/pdf.ts';
 
 const production = process.env.NODE_ENV !== 'development';
@@ -47,7 +48,7 @@ console.log('Built to out/');
 
 /**
  * The packages bundled into out/ (from esbuild's metafiles), tesseract.js with its dependencies and the OCR data,
- * each with its license text.
+ * each with its license text, then the Rust crates linked into the app (scripts/crates.mjs, from cargo metadata).
  */
 function thirdPartyLicenses() {
   const names = new Set();
@@ -75,5 +76,6 @@ function thirdPartyLicenses() {
   return [
     'PDFoundry for desktop includes the following open-source software. Thank you to everyone who made it.',
     ...parts,
+    rustLicenses().text,
   ].join('\n\n' + '-'.repeat(78) + '\n\n') + '\n';
 }
