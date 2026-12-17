@@ -216,6 +216,70 @@ fn file_arg(args: &Value, index: usize) -> Result<&str, String> {
         .ok_or_else(|| "That file could not be found.".to_string())
 }
 
+/// The calls that only touch the window or the system and never wait for a file. Everything else of the app's own
+/// commands goes through the store's queue.
+const QUICK_CALLS: [&str; 3] = ["open", "copyText", "ready"];
+
+/// The app's commands that touch files or the store.
+const STORE_COMMANDS: [&str; 10] = [
+    "call",
+    "read_bytes",
+    "open_document",
+    "save_bytes",
+    "save_as_bytes",
+    "write_recovery_bytes",
+    "add_signature_bytes",
+    "save_parts_bytes",
+    "recover_bytes",
+    "signatures_bytes",
+];
+
+/// Does this request go through the store's queue? All of the app's commands but the quick calls; plugin and event
+/// requests never do.
+pub fn queued(command: &str, payload: &InvokeBody) -> bool {
+    if !STORE_COMMANDS.contains(&command) {
+        return false;
+    }
+    if command != "call" {
+        return true;
+    }
+    let name = match payload {
+        InvokeBody::Json(json) => json.get("name").and_then(Value::as_str),
+        InvokeBody::Raw(_) => None,
+    };
+    !name.is_some_and(|n| QUICK_CALLS.contains(&n))
+}
+
+/// One worker thread that runs jobs one at a time, in the order they were pushed (Electron's main process handled
+/// the window's calls the same way). Requests reach the app's invoke handler in the order the window sent them; the
+/// handler pushes them here, so two saves of the same file can never land newer-before-older, and the main thread
+/// never waits for the disk.
+pub struct Fifo<T: Send + 'static> {
+    sender: Mutex<std::sync::mpsc::Sender<T>>,
+}
+
+impl<T: Send + 'static> Fifo<T> {
+    pub fn start(name: &str, run: impl Fn(T) + Send + 'static) -> Self {
+        let (sender, jobs) = std::sync::mpsc::channel::<T>();
+        std::thread::Builder::new()
+            .name(name.to_string())
+            .spawn(move || {
+                for job in jobs {
+                    // A job that panics must not take the queue (and every later call) with it.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job)));
+                }
+            })
+            .expect("the store's queue could not start");
+        Fifo {
+            sender: Mutex::new(sender),
+        }
+    }
+
+    pub fn push(&self, job: T) {
+        let _ = lock(&self.sender).send(job);
+    }
+}
+
 /// Lists PDFs as recent files (which lets the window read them) and returns the ones that were accepted.
 pub fn open_paths(state: &AppState, paths: &Value) -> Value {
     let mut opened: Vec<String> = Vec::new();
@@ -297,7 +361,9 @@ pub fn set_document(state: &AppState, file: &Value, edited: &Value, marked: &Val
         },
         file,
     };
-    state.store().set_current(document.file.as_deref());
+    // The store's lock first, then the document's (the same order as `keep_recovery`).
+    let mut store = state.store();
+    store.set_current(document.file.as_deref());
     *lock(&state.document) = document;
 }
 
@@ -392,14 +458,16 @@ fn choose_save_path(_suggested: &Value, _beside: &Value) -> Result<Option<String
 
 /// Keeps the open document's unsaved bytes for a crash: only while the window reports that document as edited.
 pub fn keep_recovery(state: &AppState, file: &Value, bytes: &[u8]) -> Result<Value, String> {
-    let document = lock(&state.document).clone();
     let Some(file) = file.as_str() else {
         return Ok(Value::Null);
     };
+    // The document is read under the store's lock, so a `setDocument` or a save cannot slip in between.
+    let mut store = state.store();
+    let document = lock(&state.document).clone();
     if bytes.is_empty() || !document.edited || document.file.as_deref() != Some(file) {
         return Ok(Value::Null);
     }
-    state.store().write_recovery(file, bytes, true)?;
+    store.write_recovery(file, bytes, true)?;
     Ok(Value::Null)
 }
 
@@ -411,7 +479,12 @@ pub fn split_parts<'a>(parts: &Value, body: &'a [u8]) -> Result<Vec<Part<'a>>, S
     let mut out = Vec::with_capacity(list.len());
     for part in list {
         let name = part.get("name").and_then(Value::as_str).ok_or_else(nothing)?;
-        let size = part.get("size").and_then(Value::as_u64).ok_or_else(nothing)? as usize;
+        // A part is a whole PDF or picture: never empty.
+        let size = part
+            .get("size")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0)
+            .ok_or_else(nothing)? as usize;
         let end = at
             .checked_add(size)
             .filter(|end| *end <= body.len())
@@ -466,24 +539,24 @@ pub fn signatures(state: &AppState, kind: &Value) -> Result<Vec<u8>, String> {
     Ok(pack(Value::Array(value), &blobs))
 }
 
-// The commands that move bytes are async: Tauri runs those off the main thread, so reading or writing a large PDF
-// never stalls the window.
+// These commands, and every `call` that touches the store, run on the store's queue (`queued`, `Fifo`): one at a
+// time in the order the window sent them, off the main thread, so a large PDF never stalls the window.
 
 /// Reads a file the window may read (thumbnails, merge), as raw bytes.
 #[tauri::command]
-pub async fn read_bytes(state: State<'_, AppState>, path: String) -> Result<Response, String> {
+pub fn read_bytes(state: State<'_, AppState>, path: String) -> Result<Response, String> {
     Ok(Response::new(state.store().read(&path)?))
 }
 
 /// Reads a file to edit it, keeping its baseline so a later Save can tell whether another app changed it.
 #[tauri::command]
-pub async fn open_document(state: State<'_, AppState>, path: String) -> Result<Response, String> {
+pub fn open_document(state: State<'_, AppState>, path: String) -> Result<Response, String> {
     Ok(Response::new(state.store().open(&path)?))
 }
 
 /// Saves over the open file unless it changed since it was read (then the answer says why).
 #[tauri::command]
-pub async fn save_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+pub fn save_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
     let save = save_request(request.headers(), request.body())?;
     let file = save.path.to_string_lossy();
     Ok(state.store().save(&file, save.bytes, save.replace)?.to_json())
@@ -491,7 +564,7 @@ pub async fn save_bytes(state: State<'_, AppState>, request: Request<'_>) -> Res
 
 /// Save As: asks where, writes the file there and returns its path (null when cancelled).
 #[tauri::command]
-pub async fn save_as_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+pub fn save_as_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
     let (args, bytes) = upload(request.headers(), request.body())?;
     let target = choose_save_path(&args["suggested"], &args["beside"])?;
     finish_save_as(&state, target, bytes, &args["keep"])
@@ -499,14 +572,14 @@ pub async fn save_as_bytes(state: State<'_, AppState>, request: Request<'_>) -> 
 
 /// Recovery: the open document's unsaved bytes, kept a couple of seconds after each edit so a crash loses nothing.
 #[tauri::command]
-pub async fn write_recovery_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+pub fn write_recovery_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
     let (args, bytes) = upload(request.headers(), request.body())?;
     keep_recovery(&state, &args["path"], bytes)
 }
 
 /// Saves a signature or initials (a PNG); answers its id.
 #[tauri::command]
-pub async fn add_signature_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+pub fn add_signature_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
     let (args, png) = upload(request.headers(), request.body())?;
     Ok(json!(state
         .store()
@@ -515,18 +588,18 @@ pub async fn add_signature_bytes(state: State<'_, AppState>, request: Request<'_
 
 /// Writes Split's parts (or Export as Images' pages) into the picked folder.
 #[tauri::command]
-pub async fn save_parts_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
+pub fn save_parts_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
     let (args, body) = upload(request.headers(), request.body())?;
     save_parts(&state, &args, body)
 }
 
 #[tauri::command]
-pub async fn recover_bytes(state: State<'_, AppState>, id: String) -> Result<Response, String> {
+pub fn recover_bytes(state: State<'_, AppState>, id: String) -> Result<Response, String> {
     Ok(Response::new(recover(&state, &id)?))
 }
 
 #[tauri::command]
-pub async fn signatures_bytes(state: State<'_, AppState>, kind: Option<String>) -> Result<Response, String> {
+pub fn signatures_bytes(state: State<'_, AppState>, kind: Option<String>) -> Result<Response, String> {
     let kind = kind.map(Value::String).unwrap_or(Value::Null);
     Ok(Response::new(signatures(&state, &kind)?))
 }
@@ -834,6 +907,11 @@ mod tests {
         );
         assert_eq!(split_parts(&json!([{ "size": 3 }]), b"xyz").map(|_| ()), nothing);
         assert_eq!(split_parts(&json!("a"), b"xyz").map(|_| ()), nothing);
+        assert_eq!(
+            split_parts(&json!([{ "name": "a", "size": 3 }, { "name": "b", "size": 0 }]), b"xyz").map(|_| ()),
+            nothing,
+            "a part is never empty"
+        );
     }
 
     #[test]
@@ -942,6 +1020,72 @@ mod tests {
             t.call("removeSignature", json!([5])),
             Err("That signature does not exist.".to_string())
         );
+    }
+
+    #[test]
+    fn calls_that_touch_files_or_the_store_go_through_the_queue_quick_ones_do_not() {
+        let call = |name: &str| InvokeBody::Json(json!({ "name": name, "args": [] }));
+        for name in ["recent", "setDocument", "info", "setAppearance", "pin", "anythingElse"] {
+            assert!(queued("call", &call(name)), "{name}");
+        }
+        for name in ["open", "copyText", "ready"] {
+            assert!(!queued("call", &call(name)), "{name}");
+        }
+        for command in [
+            "read_bytes",
+            "open_document",
+            "save_bytes",
+            "save_as_bytes",
+            "write_recovery_bytes",
+            "add_signature_bytes",
+            "save_parts_bytes",
+            "recover_bytes",
+            "signatures_bytes",
+        ] {
+            assert!(queued(command, &InvokeBody::Raw(vec![1])), "{command}");
+        }
+        assert!(!queued("plugin:event|listen", &InvokeBody::Json(json!({}))));
+    }
+
+    #[test]
+    fn the_queue_runs_jobs_one_at_a_time_in_arrival_order_off_the_callers_thread() {
+        let (done, results) = std::sync::mpsc::channel();
+        let caller = std::thread::current().id();
+        let queue = Fifo::start("test-queue", move |(n, slow): (u32, bool)| {
+            if slow {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            done.send((n, std::thread::current().id())).unwrap();
+        });
+        queue.push((1, true));
+        queue.push((2, false));
+        queue.push((3, false));
+        let seen: Vec<(u32, std::thread::ThreadId)> = results.iter().take(3).collect();
+        assert_eq!(
+            seen.iter().map(|s| s.0).collect::<Vec<_>>(),
+            vec![1, 2, 3],
+            "a slow job is never overtaken"
+        );
+        assert!(seen.iter().all(|s| s.1 != caller));
+    }
+
+    #[test]
+    fn two_queued_saves_of_the_same_file_land_in_order() {
+        let t = std::sync::Arc::new(fixture());
+        let a = t.pdf("A.pdf");
+        t.call("openPaths", json!([[a]])).unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        let state = t.clone();
+        let file = a.clone();
+        let queue = Fifo::start("test-saves", move |body: Vec<u8>| {
+            let saved = state.state.store().save(&file, &body, false).unwrap();
+            done.send(saved).unwrap();
+        });
+        let older = format!("%PDF-1.7 older {}", "x".repeat(4_000_000)).into_bytes();
+        queue.push(older);
+        queue.push(b"%PDF-1.7 newer".to_vec());
+        assert_eq!(finished.iter().take(2).count(), 2);
+        assert_eq!(std::fs::read(&a).unwrap(), b"%PDF-1.7 newer");
     }
 
     #[test]

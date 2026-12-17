@@ -220,8 +220,13 @@ fn io_message(path: &Path, e: &io::Error) -> String {
     }
 }
 
+/// White space as JavaScript's `\s` and `trim` know it (Rust's `is_whitespace` also takes U+0085, JS does not).
 fn is_js_space(c: char) -> bool {
-    c.is_whitespace() || c == '\u{feff}'
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+    )
 }
 
 /// A file name without folders or reserved characters, at most 120 characters, without ".pdf".

@@ -7,7 +7,10 @@
 mod commands;
 mod store;
 
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use std::sync::Arc;
+
+use tauri::ipc::Invoke;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
 
 use commands::{background, is_dark, send, theme, AppState, MAIN_WINDOW};
 
@@ -18,21 +21,36 @@ pub fn context() -> tauri::Context<tauri::Wry> {
 }
 
 pub fn run() {
+    // The app's commands: the ones that touch files or the store run on one queue, in the order the window sent them.
+    let handler: Arc<dyn Fn(Invoke<Wry>) -> bool + Send + Sync> = Arc::new(tauri::generate_handler![
+        commands::call,
+        commands::read_bytes,
+        commands::open_document,
+        commands::save_bytes,
+        commands::save_as_bytes,
+        commands::write_recovery_bytes,
+        commands::add_signature_bytes,
+        commands::save_parts_bytes,
+        commands::recover_bytes,
+        commands::signatures_bytes
+    ]);
+    let queue = commands::Fifo::start("pdfoundry-store", {
+        let handler = handler.clone();
+        move |invoke: Invoke<Wry>| {
+            handler(invoke);
+        }
+    });
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .invoke_handler(tauri::generate_handler![
-            commands::call,
-            commands::read_bytes,
-            commands::open_document,
-            commands::save_bytes,
-            commands::save_as_bytes,
-            commands::write_recovery_bytes,
-            commands::add_signature_bytes,
-            commands::save_parts_bytes,
-            commands::recover_bytes,
-            commands::signatures_bytes
-        ])
+        .invoke_handler(move |invoke| {
+            if commands::queued(invoke.message.command(), invoke.message.payload()) {
+                queue.push(invoke);
+                true
+            } else {
+                handler(invoke)
+            }
+        })
         .setup(|app| {
             let folder = store::data_folder(
                 app.path().app_data_dir()?,

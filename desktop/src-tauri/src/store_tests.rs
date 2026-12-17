@@ -870,3 +870,17 @@ fn exported_pictures_are_written_with_their_own_extension_and_keep_both_numbers_
         .unwrap_err()
         .contains("can’t be saved"));
 }
+
+#[test]
+fn names_treat_white_space_exactly_as_javascript_does() {
+    // U+0085 (next line) is white space to Rust but not to JS `\s` or `trim`: it stays, as it did in Electron.
+    assert_eq!(clean_name("a\u{85}b"), "a\u{85}b");
+    assert_eq!(clean_name("\u{85}a"), "\u{85}a");
+    assert_eq!(clean_name("\u{a0}a\u{3000}"), "a");
+    assert_eq!(clean_name("a\u{2028}\u{feff}b"), "a b");
+    assert_eq!(
+        clean_name("a\u{200b}b"),
+        "a\u{200b}b",
+        "zero-width space is not \\s either"
+    );
+}
