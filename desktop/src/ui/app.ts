@@ -125,6 +125,7 @@ async function start(): Promise<void> {
     if (event === 'update') setUpdate(data as UpdateState);
     else if (event === 'theme') root.dataset.theme = data ? 'dark' : 'light';
     else if (event === 'menu') menuActions[data as string]?.();
+    else if (event === 'dragging') library.dragging(data === true);
     else if (event === 'opened') {
       show('documents');
       void library.refresh().then(() => library.opened(data as Opened));

@@ -158,7 +158,31 @@ test('platform as Node names it', () => {
   assert.equal(createBridge(fake().tauri, 'Mozilla/5.0 (Windows NT 10.0)').platform, 'win32');
 });
 
-test('a dropped file has no path in a web view (drops come from the Rust side)', () => {
+test('dialog calls go to the pick command and their answers (with the picked bytes) are unpacked', async () => {
+  const { tauri, invoked } = fake((_command, payload) => {
+    const name = (payload as { name: string }).name;
+    if (name === 'pickPdf') return packed({ path: '/x.pdf', name: 'x.pdf', bytes: { $bytes: 0 } }, [[37, 80]]);
+    if (name === 'openDialog') return packed({ opened: ['/a.pdf'], errors: [] }, []);
+    return packed(null, []);
+  });
+  const bridge = createBridge(tauri, '');
+  const picked = await bridge.call('pickPdf', 'Split PDF');
+  assert.deepEqual([picked.path, picked.name, [...picked.bytes]], ['/x.pdf', 'x.pdf', [37, 80]]);
+  assert.ok(picked.bytes instanceof Uint8Array);
+  assert.deepEqual(await bridge.call('openDialog'), { opened: ['/a.pdf'], errors: [] });
+  assert.equal(await bridge.call('pickFolder'), null);
+  await bridge.call('pickImages');
+  await bridge.call('pickSignatureImage');
+  assert.deepEqual(invoked.map((i) => [i.command, i.payload]), [
+    ['pick', { name: 'pickPdf', args: ['Split PDF'] }],
+    ['pick', { name: 'openDialog', args: [] }],
+    ['pick', { name: 'pickFolder', args: [] }],
+    ['pick', { name: 'pickImages', args: [] }],
+    ['pick', { name: 'pickSignatureImage', args: [] }],
+  ]);
+});
+
+test('the window has no way to name a path for the app to open: drops come from the Rust side', () => {
   const bridge = createBridge(fake().tauri, '');
-  assert.equal(bridge.pathOf({} as File), '');
+  assert.equal('pathOf' in bridge, false);
 });

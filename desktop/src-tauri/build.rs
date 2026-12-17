@@ -7,6 +7,7 @@ fn main() {
             "open_document",
             "save_bytes",
             "save_as_bytes",
+            "pick",
             "write_recovery_bytes",
             "add_signature_bytes",
             "save_parts_bytes",

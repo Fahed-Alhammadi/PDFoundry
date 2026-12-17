@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import path from 'node:path';
 import { build } from 'esbuild';
 import { copyOcrData } from './ocrdata.mjs';
+import { welcomeGuide } from '../src/core/pdf.ts';
 
 const production = process.env.NODE_ENV !== 'development';
 rmSync('out', { recursive: true, force: true });
@@ -37,6 +38,8 @@ mkdirSync('out/ui/about', { recursive: true });
 cpSync('../LICENSE', 'out/ui/about/LICENSE.txt');
 cpSync('whatsnew.txt', 'out/ui/about/whatsnew.txt');
 writeFileSync('out/ui/about/third-party-licenses.txt', thirdPartyLicenses());
+// The welcome guide the app writes on its first start (src-tauri/src/window.rs `welcome`).
+writeFileSync('out/ui/welcome.pdf', await welcomeGuide());
 // Make Searchable's English and Arabic data.
 copyOcrData('out/ocr');
 console.log('Built to out/');

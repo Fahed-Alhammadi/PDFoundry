@@ -5,14 +5,21 @@
 // The window never uses the network: it is served from the app, its content security policy (tauri.conf.json) allows
 // nothing else, and its capability (capabilities/default.json) grants only the app's own commands and events.
 mod commands;
+mod dialogs;
+mod menu;
 mod store;
+mod window;
 
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use serde_json::Value;
 use tauri::ipc::Invoke;
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri::{AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent, Wry};
+use tauri_plugin_opener::OpenerExt;
 
-use commands::{background, is_dark, send, theme, AppState, MAIN_WINDOW};
+use commands::{background, is_dark, lock, send, theme, AppState, Fifo, Job, Route, MAIN_WINDOW};
 
 /// The app's configuration and assets (tauri.conf.json, out/ui), built in at compile time. One place, because a
 /// second `generate_context!` in the crate (the tests) would embed the macOS Info.plist twice.
@@ -20,45 +27,197 @@ pub fn context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
 
+/// The store's queue, shared by the window's requests and the app's own events (drops, "Open with", closing).
+type Queue = Arc<Fifo>;
+
+/// PDFs the system handed over ("Open with", a second launch): listed and sent to the window once it is ready.
+fn arrive(app: &AppHandle, files: Vec<String>) {
+    if files.is_empty() {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let now = lock(&state.arrivals).arrive(files);
+    if !now.is_empty() {
+        let app = app.clone();
+        app.state::<Queue>().push(Job::task({
+            let app = app.clone();
+            move || send(&app, "opened", window::opened(&app.state::<AppState>(), &now))
+        }));
+    }
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Closing the window with unsaved changes asks first, like any document app: about waiting redactions first, then
+/// about saving. Cancel keeps everything.
+fn close_requested(window: &Window, api: &tauri::CloseRequestApi) {
+    let app = window.app_handle().clone();
+    let state = app.state::<AppState>();
+    let question = window::close_question(&state.document(), state.closing());
+    let Some(question) = question else {
+        return;
+    };
+    api.prevent_close();
+    if state.asking.swap(true, Ordering::SeqCst) {
+        return; // the question is on screen already
+    }
+    let asker = app.clone();
+    dialogs::ask_message(&asker, question.message(), question.labels(), move |choice| {
+        let state = app.state::<AppState>();
+        state.asking.store(false, Ordering::SeqCst);
+        match window::close_action(question, choice) {
+            window::CloseAction::Send(event, data) => send(&app, event, data),
+            window::CloseAction::CloseNow => {
+                let app = app.clone();
+                app.state::<Queue>().push(Job::task({
+                    let app = app.clone();
+                    move || {
+                        window::close_now(&app.state::<AppState>());
+                        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                            let _ = window.close();
+                        }
+                    }
+                }));
+            }
+            window::CloseAction::Stay => {}
+        }
+    });
+}
+
+/// Files dropped on the window: the web view never sees their paths, so they are listed here and sent as `opened`.
+/// `dragging` shows the window's drop veil.
+fn drag_drop(app: &AppHandle, event: &DragDropEvent) {
+    match event {
+        DragDropEvent::Enter { .. } => send(app, "dragging", Value::Bool(true)),
+        DragDropEvent::Leave => send(app, "dragging", Value::Bool(false)),
+        DragDropEvent::Drop { paths, .. } => {
+            send(app, "dragging", Value::Bool(false));
+            let files: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            if files.is_empty() {
+                return;
+            }
+            let app = app.clone();
+            app.state::<Queue>().push(Job::task({
+                let app = app.clone();
+                move || send(&app, "opened", window::opened(&app.state::<AppState>(), &files))
+            }));
+        }
+        _ => {}
+    }
+}
+
+fn menu_event(app: &AppHandle, id: &str) {
+    let window = app.get_webview_window(MAIN_WINDOW);
+    match menu::action(id) {
+        menu::Action::Window(name) => send(app, "menu", Value::String(name.to_string())),
+        menu::Action::Link(name) => {
+            if let Some(url) = commands::link(name) {
+                let _ = app.opener().open_url(url, None::<&str>);
+            }
+        }
+        menu::Action::CloseWindow => {
+            if let Some(window) = window {
+                let _ = window.close();
+            }
+        }
+        menu::Action::FullScreen => {
+            if let Some(window) = window {
+                let full = window.is_fullscreen().unwrap_or(false);
+                let _ = window.set_fullscreen(!full);
+            }
+        }
+        menu::Action::DevTools =>
+        {
+            #[cfg(debug_assertions)]
+            if let Some(window) = window {
+                if window.is_devtools_open() {
+                    window.close_devtools();
+                } else {
+                    window.open_devtools();
+                }
+            }
+        }
+    }
+}
+
 pub fn run() {
-    // The app's commands: the ones that touch files or the store run on one queue, in the order the window sent them.
+    // The app's commands: the ones that touch files or the store run on one queue, in the order the window sent them;
+    // the ones that show a dialog run it first and queue only its answer (commands::route).
     let handler: Arc<dyn Fn(Invoke<Wry>) -> bool + Send + Sync> = Arc::new(tauri::generate_handler![
         commands::call,
         commands::read_bytes,
         commands::open_document,
         commands::save_bytes,
-        commands::save_as_bytes,
         commands::write_recovery_bytes,
         commands::add_signature_bytes,
         commands::save_parts_bytes,
         commands::recover_bytes,
         commands::signatures_bytes
     ]);
-    let queue = commands::Fifo::start("pdfoundry-store", {
-        let handler = handler.clone();
-        move |invoke: Invoke<Wry>| {
-            handler(invoke);
-        }
-    });
+    let queue: Queue = Arc::new(Fifo::start("pdfoundry-store"));
+    let invoke_queue = queue.clone();
     tauri::Builder::default()
+        // First, so a second launch hands its PDFs over before anything else starts.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            arrive(app, window::pdfs_from_argv(&argv, &PathBuf::from(cwd)));
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(queue)
         .invoke_handler(move |invoke| {
-            if commands::queued(invoke.message.command(), invoke.message.payload()) {
-                queue.push(invoke);
-                true
-            } else {
-                handler(invoke)
+            let message = &invoke.message;
+            let app = message.webview_ref().app_handle().clone();
+            let documents = app
+                .path()
+                .document_dir()
+                .or_else(|_| app.path().home_dir())
+                .unwrap_or_default();
+            match commands::route(message.command(), message.payload(), message.headers(), &documents) {
+                Route::Direct => handler(invoke),
+                Route::Queue => {
+                    let handler = handler.clone();
+                    invoke_queue.push(Job::invoke(invoke, move |invoke| {
+                        handler(invoke);
+                    }));
+                    true
+                }
+                Route::Ask(question) => {
+                    let queue = invoke_queue.clone();
+                    dialogs::ask(&app, question, move |picked| {
+                        queue.push(Job::invoke(invoke, move |invoke| {
+                            commands::answer_dialog(invoke, picked)
+                        }));
+                    });
+                    true
+                }
+                Route::Refuse(e) => {
+                    invoke.resolver.reject(e);
+                    true
+                }
             }
         })
+        .menu(menu::menu)
+        .on_menu_event(|app, event| menu_event(app, event.id().as_ref()))
         .setup(|app| {
             let folder = store::data_folder(
                 app.path().app_data_dir()?,
                 std::env::var_os("PDFOUNDRY_DATA"),
                 cfg!(debug_assertions),
             );
-            let store = store::Store::new(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            let mut store = store::Store::new(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            // The first start: the welcome guide (built with the window, out/ui/welcome.pdf).
+            let assets = app.asset_resolver();
+            if let Err(e) = window::welcome(&mut store, || assets.get("welcome.pdf".into()).map(|a| a.bytes)) {
+                eprintln!("pdfoundry: the welcome guide could not be written: {e}");
+            }
             app.manage(AppState::new(store));
+            // "Open with": the PDFs this start was asked to open wait for the window (`ready`).
+            let argv: Vec<String> = std::env::args().collect();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            arrive(app.handle(), window::pdfs_from_argv(&argv, &cwd));
             let appearance = app.state::<AppState>().settings().appearance;
             // Hidden until its background matches the theme, so it never flashes white in dark mode.
             let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
@@ -72,12 +231,15 @@ pub fn run() {
             window.show()?;
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::ThemeChanged(theme) = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::ThemeChanged(theme) => {
                 let dark = *theme == tauri::Theme::Dark;
                 let _ = window.set_background_color(Some(background(dark)));
-                send(window.app_handle(), "theme", serde_json::Value::Bool(dark));
+                send(window.app_handle(), "theme", Value::Bool(dark));
             }
+            WindowEvent::CloseRequested { api, .. } => close_requested(window, api),
+            WindowEvent::DragDrop(drop) => drag_drop(window.app_handle(), drop),
+            _ => {}
         })
         .run(context())
         .expect("PDFoundry could not start");

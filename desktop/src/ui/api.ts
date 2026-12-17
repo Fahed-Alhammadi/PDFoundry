@@ -40,7 +40,6 @@ export const api = {
 
   recent: (): Promise<RecentFile[]> => bridge.call('recent'),
   openDialog: (): Promise<Opened> => bridge.call('openDialog'),
-  openPaths: (paths: string[]): Promise<Opened> => bridge.call('openPaths', paths),
   read: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('read', file)),
   /** Reads a file to edit it: the main process keeps its baseline, so a later Save can tell whether it changed. */
   openDocument: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('openDocument', file)),
@@ -113,7 +112,6 @@ export const api = {
 
   on: bridge.on,
   ready: bridge.ready,
-  pathOf: bridge.pathOf,
 };
 
 /** A file's name without its folder and without ".pdf". */

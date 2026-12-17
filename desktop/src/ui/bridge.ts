@@ -15,8 +15,6 @@ export type Bridge = {
   call(name: string, ...args: unknown[]): Promise<any>;
   on(fn: (event: string, data: unknown) => void): void;
   ready(): void;
-  /** The path of a file dropped onto the window. A web view never knows it: drops reach the window as `opened`. */
-  pathOf(file: File): string;
   platform: 'win32' | 'linux' | 'darwin';
 };
 
@@ -55,6 +53,12 @@ function partsRoute([folder, parts, keepBoth, keep, extension]: unknown[]): Rout
   return { command: 'save_parts_bytes', payload: body(all), options: argsHeader({ folder, parts: sizes, keepBoth, keep, extension }) };
 }
 
+/**
+ * The calls that show a system dialog: the Rust side shows it (the window has no dialog permission) and answers
+ * packed, since most answers carry the bytes of what was picked.
+ */
+const pick = (name: string) => (args: unknown[]): Route => ({ command: 'pick', payload: { name, args }, packed: true });
+
 /** The calls that carry bytes (either way), and the binary command each one uses. */
 const BINARY: Record<string, (args: unknown[]) => Route> = {
   read: ([file]) => ({ command: 'read_bytes', payload: { path: file } }),
@@ -70,6 +74,11 @@ const BINARY: Record<string, (args: unknown[]) => Route> = {
   saveParts: partsRoute,
   signatures: ([kind]) => ({ command: 'signatures_bytes', payload: { kind: kind ?? null }, packed: true }),
   recover: ([id]) => ({ command: 'recover_bytes', payload: { id }, packed: true }),
+  openDialog: pick('openDialog'),
+  pickPdf: pick('pickPdf'),
+  pickFolder: pick('pickFolder'),
+  pickImages: pick('pickImages'),
+  pickSignatureImage: pick('pickSignatureImage'),
 };
 
 /**
@@ -134,7 +143,6 @@ export function createBridge(tauri: Tauri, userAgent: string): Bridge {
     ready: () => {
       void call('ready').catch(() => undefined);
     },
-    pathOf: () => '',
     platform: platformOf(userAgent),
   };
 }

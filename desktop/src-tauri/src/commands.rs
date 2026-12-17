@@ -2,23 +2,29 @@
 // carry bytes have their own commands with a raw binary body or answer, never JSON number arrays: `read_bytes`,
 // `open_document` (raw answers), `save_bytes` (raw body; file and flag in headers), `save_as_bytes`,
 // `write_recovery_bytes`, `add_signature_bytes`, `save_parts_bytes` (raw body; other arguments as JSON in a header),
-// `recover_bytes`, `signatures_bytes` (packed answers, see `pack`). Every other name answers
-// "Not available yet: <name>", so the window still starts while the rest of the Electron main process is ported.
+// `recover_bytes`, `signatures_bytes` (packed answers, see `pack`). The calls that show a system dialog (`pick`,
+// `save_as_bytes`) are taken apart by `route` (dialogs.rs). Every other name answers "Not available yet: <name>", so
+// the window still starts while the rest of the Electron main process is ported.
 //
 // The window may read or write only files on the recent list (the store's allow-list) and new files in a folder the
-// user picked.
-use std::collections::HashSet;
+// user picked. It cannot add a file to that list by naming it: files join it only from a dialog, a drop on the window,
+// "Open with" or a second launch (all handled here, in Rust), or by Save As.
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use percent_encoding::percent_decode_str;
 use serde_json::{json, Value};
-use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::http::HeaderMap;
+use tauri::ipc::{Invoke, InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Theme, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::dialogs::{self, Question};
 use crate::store::{resolve, Appearance, InkKind, Part, Settings, Store};
+use crate::window::{self, Arrivals};
 
 pub const MAIN_WINDOW: &str = "main";
 const EVENT: &str = "pdfoundry:event";
@@ -57,15 +63,21 @@ pub struct OpenDocument {
 }
 
 /// What the app keeps while it runs: the store (recent files, settings, signatures, recovery on disk), the folders
-/// the user picked for Split's parts (the only folders the window may look into or write new files in), and the
-/// document the window has open.
+/// the user picked for Split's parts (the only folders the window may look into or write new files in), the
+/// document the window has open, files the system asked to open before the window was ready, and whether the window
+/// may close now (after `closeNow`) or a close question is on screen.
 pub struct AppState {
     pub store: Mutex<Store>,
     pub picked_folders: Mutex<HashSet<PathBuf>>,
     pub document: Mutex<OpenDocument>,
+    pub arrivals: Mutex<Arrivals>,
+    closing: AtomicBool,
+    pub asking: AtomicBool,
+    /// Debug builds: the self-test's answers to the next save, pick, folder or image dialog (`devAnswer`).
+    dev_answers: Mutex<HashMap<String, String>>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -75,11 +87,55 @@ impl AppState {
             store: Mutex::new(store),
             picked_folders: Mutex::new(HashSet::new()),
             document: Mutex::new(OpenDocument::default()),
+            arrivals: Mutex::new(Arrivals::default()),
+            closing: AtomicBool::new(false),
+            asking: AtomicBool::new(false),
+            dev_answers: Mutex::new(HashMap::new()),
         }
     }
 
+    /// The store. Take it before `document` when both are needed (one order everywhere, so no deadlock).
     pub fn store(&self) -> MutexGuard<'_, Store> {
         lock(&self.store)
+    }
+
+    pub fn document(&self) -> MutexGuard<'_, OpenDocument> {
+        lock(&self.document)
+    }
+
+    /// Set by `closeNow`: the next close request closes the window without asking.
+    pub fn closing(&self) -> bool {
+        self.closing.load(Ordering::SeqCst)
+    }
+
+    pub fn set_closing(&self) {
+        self.closing.store(true, Ordering::SeqCst);
+    }
+
+    /// A folder the user picked (it must be resolved): the window may look into it and write new files there.
+    pub fn pick_folder(&self, folder: PathBuf) {
+        lock(&self.picked_folders).insert(folder);
+    }
+
+    /// The self-test's stand-in answers for the next dialogs (`devAnswer`). Release builds keep none.
+    pub fn set_dev_answers(&self, answers: &Value) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let mut kept = lock(&self.dev_answers);
+        for key in ["save", "pick", "folder", "image"] {
+            if let Some(answer) = answers.get(key).and_then(Value::as_str) {
+                kept.insert(key.to_string(), answer.to_string());
+            }
+        }
+    }
+
+    /// The stand-in answer for one dialog, used once.
+    pub fn take_dev_answer(&self, key: &str) -> Option<String> {
+        if !cfg!(debug_assertions) {
+            return None;
+        }
+        lock(&self.dev_answers).remove(key)
     }
 
     pub fn settings(&self) -> Settings {
@@ -197,8 +253,55 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
             }
             Ok(json!(settings))
         }
-        // The window can take events now. Files the system asked to open are handed over here once they are ported.
-        "ready" => Ok(Value::Null),
+        // The window can take events now: hand over what the system asked to open meanwhile.
+        "ready" => {
+            let files = lock(&state.arrivals).ready();
+            if !files.is_empty() {
+                send(&app, "opened", window::opened(&state, &files));
+            }
+            Ok(Value::Null)
+        }
+        // The open document, as the window reports it: kept on the recent list (so it can always be saved), the only
+        // one whose unsaved bytes are kept for a crash, shown in the title bar and asked about before closing.
+        "setDocument" => {
+            set_document(&state, arg(&args, 0), arg(&args, 1), arg(&args, 2));
+            if let Some(window) = window {
+                let document = state.document().clone();
+                let title = window::window_title(document.file.as_deref(), document.edited, cfg!(target_os = "macos"));
+                let _ = window.set_title(&title);
+            }
+            Ok(Value::Null)
+        }
+        // The window saved (or the user chose Don't Save) after the close question, and may go now.
+        "closeNow" => {
+            window::close_now(&state);
+            if let Some(window) = window {
+                let _ = window.close();
+            }
+            Ok(Value::Null)
+        }
+        // Closes the window, asking about unsaved changes as closing it does (after the redaction question).
+        "closeWindow" => {
+            if let Some(window) = window {
+                let _ = window.close();
+            }
+            Ok(Value::Null)
+        }
+        "reveal" => {
+            if let Some(file) = arg(&args, 0).as_str() {
+                if state.store().knows(file) {
+                    app.opener()
+                        .reveal_item_in_dir(resolve(file))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(Value::Null)
+        }
+        // Development only: the answer the next save, pick, folder or image dialog gives, without showing it.
+        "devAnswer" => {
+            state.set_dev_answers(arg(&args, 0));
+            Ok(Value::Null)
+        }
         _ => Err(not_yet(&name)),
     }
 }
@@ -217,16 +320,16 @@ fn file_arg(args: &Value, index: usize) -> Result<&str, String> {
 }
 
 /// The calls that only touch the window or the system and never wait for a file. Everything else of the app's own
-/// commands goes through the store's queue.
-const QUICK_CALLS: [&str; 3] = ["open", "copyText", "ready"];
+/// commands goes through the store's queue. `devAnswer` is answered at once so the dialog the self-test asks for
+/// next (routed when it arrives) finds it.
+const QUICK_CALLS: [&str; 3] = ["open", "copyText", "devAnswer"];
 
 /// The app's commands that touch files or the store.
-const STORE_COMMANDS: [&str; 10] = [
+const STORE_COMMANDS: [&str; 9] = [
     "call",
     "read_bytes",
     "open_document",
     "save_bytes",
-    "save_as_bytes",
     "write_recovery_bytes",
     "add_signature_bytes",
     "save_parts_bytes",
@@ -250,23 +353,130 @@ pub fn queued(command: &str, payload: &InvokeBody) -> bool {
     !name.is_some_and(|n| QUICK_CALLS.contains(&n))
 }
 
+/// How a request from the window is handled.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Route {
+    /// At once, where it arrived (plugins, events, the quick calls).
+    Direct,
+    /// On the store's queue, in arrival order.
+    Queue,
+    /// A system dialog first (never on the queue: the user takes their time), then its answer on the queue.
+    Ask(Question),
+    /// Answered with this error at once.
+    Refuse(String),
+}
+
+/// The calls of the `pick` command: each shows a dialog (dialogs.rs) and answers packed.
+pub fn route(command: &str, payload: &InvokeBody, headers: &HeaderMap, documents: &Path) -> Route {
+    match command {
+        "pick" => {
+            let InvokeBody::Json(json) = payload else {
+                return Route::Refuse("Not allowed.".into());
+            };
+            let name = json.get("name").and_then(Value::as_str).unwrap_or("");
+            match dialogs::pick_question(name, json.get("args").unwrap_or(&Value::Null)) {
+                Some(question) => Route::Ask(question),
+                None => Route::Refuse("Not allowed.".into()),
+            }
+        }
+        "save_as_bytes" => match upload(headers, payload) {
+            Ok((_, [])) => Route::Refuse("There is nothing to save.".into()),
+            Ok((args, _)) => Route::Ask(dialogs::save_question(
+                &args["suggested"],
+                &args["beside"],
+                documents,
+                Path::is_dir,
+            )),
+            Err(e) => Route::Refuse(e),
+        },
+        _ if queued(command, payload) => Route::Queue,
+        _ => Route::Direct,
+    }
+}
+
+/// The store's part of a dialog request, once the user chose (`picked` empty: cancelled). Runs on the queue.
+pub fn answer_dialog<R: Runtime>(invoke: Invoke<R>, picked: Vec<PathBuf>) {
+    let app = invoke.message.webview_ref().app_handle().clone();
+    let state = app.state::<AppState>();
+    let message = &invoke.message;
+    match message.command() {
+        // Packed answers (raw bytes).
+        "pick" => {
+            let name = match message.payload() {
+                InvokeBody::Json(json) => json.get("name").and_then(Value::as_str).unwrap_or(""),
+                InvokeBody::Raw(_) => "",
+            };
+            match dialogs::answer_pick(&state, name, &picked) {
+                Ok(packed) => invoke.resolver.resolve(Response::new(packed)),
+                Err(e) => invoke.resolver.reject(e),
+            }
+        }
+        // The new file's path, or null when cancelled.
+        "save_as_bytes" => {
+            let saved = upload(message.headers(), message.payload()).and_then(|(args, bytes)| {
+                let target = picked.first().map(|p| p.to_string_lossy().into_owned());
+                finish_save_as(&state, target, bytes, &args["keep"])
+            });
+            match saved {
+                Ok(value) => invoke.resolver.resolve(value),
+                Err(e) => invoke.resolver.reject(e),
+            }
+        }
+        _ => invoke.resolver.reject("Not allowed."),
+    }
+}
+
+/// What the window is told when handling its request went wrong in a way nobody planned for (a panic).
+pub const FAILED: &str = "Something went wrong. Please try again.";
+
+/// One piece of work for the store's queue, and what to do instead if it panics.
+pub struct Job {
+    run: Box<dyn FnOnce() + Send>,
+    failed: Box<dyn FnOnce() + Send>,
+}
+
+impl Job {
+    pub fn new(run: impl FnOnce() + Send + 'static, failed: impl FnOnce() + Send + 'static) -> Self {
+        Job {
+            run: Box::new(run),
+            failed: Box::new(failed),
+        }
+    }
+
+    /// Work with nothing waiting for it.
+    pub fn task(run: impl FnOnce() + Send + 'static) -> Self {
+        Job::new(run, || {})
+    }
+
+    /// A request from the window. If handling it panics, the window's promise is rejected with `FAILED` instead of
+    /// waiting forever (a request that was answered already is not answered twice).
+    pub fn invoke<R: Runtime>(invoke: Invoke<R>, handle: impl FnOnce(Invoke<R>) + Send + 'static) -> Self {
+        let resolver = invoke.resolver.clone();
+        Job::new(move || handle(invoke), move || resolver.reject(FAILED))
+    }
+}
+
 /// One worker thread that runs jobs one at a time, in the order they were pushed (Electron's main process handled
 /// the window's calls the same way). Requests reach the app's invoke handler in the order the window sent them; the
 /// handler pushes them here, so two saves of the same file can never land newer-before-older, and the main thread
 /// never waits for the disk.
-pub struct Fifo<T: Send + 'static> {
-    sender: Mutex<std::sync::mpsc::Sender<T>>,
+pub struct Fifo {
+    sender: Mutex<std::sync::mpsc::Sender<Job>>,
 }
 
-impl<T: Send + 'static> Fifo<T> {
-    pub fn start(name: &str, run: impl Fn(T) + Send + 'static) -> Self {
-        let (sender, jobs) = std::sync::mpsc::channel::<T>();
+impl Fifo {
+    pub fn start(name: &str) -> Self {
+        let (sender, jobs) = std::sync::mpsc::channel::<Job>();
         std::thread::Builder::new()
             .name(name.to_string())
             .spawn(move || {
-                for job in jobs {
-                    // A job that panics must not take the queue (and every later call) with it.
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job)));
+                for Job { run, failed } in jobs {
+                    // A job that panics must not take the queue (and every later call) with it, and whoever waits
+                    // for it gets an answer.
+                    let unwind = std::panic::AssertUnwindSafe;
+                    if std::panic::catch_unwind(unwind(run)).is_err() {
+                        let _ = std::panic::catch_unwind(unwind(failed));
+                    }
                 }
             })
             .expect("the store's queue could not start");
@@ -275,7 +485,7 @@ impl<T: Send + 'static> Fifo<T> {
         }
     }
 
-    pub fn push(&self, job: T) {
+    pub fn push(&self, job: Job) {
         let _ = lock(&self.sender).send(job);
     }
 }
@@ -303,7 +513,6 @@ pub fn store_call(state: &AppState, name: &str, args: &Value) -> Option<Result<V
     let done = |r: Result<(), String>| r.map(|()| Value::Null);
     Some(match name {
         "recent" => Ok(json!(state.store().recent())),
-        "openPaths" => Ok(open_paths(state, arg(args, 0))),
         "forget" => file_arg(args, 0).and_then(|f| done(state.store().forget(f))),
         "pin" => file_arg(args, 0).and_then(|f| done(state.store().pin(f))),
         "unpin" => file_arg(args, 0).and_then(|f| done(state.store().unpin(f))),
@@ -340,12 +549,6 @@ pub fn store_call(state: &AppState, name: &str, args: &Value) -> Option<Result<V
             let taken = state.store().existing(&folder, &strings(arg(args, 1)), extension)?;
             Ok(json!(taken))
         })(),
-        // The open document, as the window reports it: kept on the recent list (so it can always be saved), and the
-        // only one whose unsaved bytes are kept for a crash. (The title bar and the close question use it too.)
-        "setDocument" => {
-            set_document(state, arg(args, 0), arg(args, 1), arg(args, 2));
-            Ok(Value::Null)
-        }
         _ => return None,
     })
 }
@@ -435,7 +638,7 @@ pub fn pack(value: Value, blobs: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-fn bytes_field(index: usize) -> Value {
+pub fn bytes_field(index: usize) -> Value {
     json!({ "$bytes": index })
 }
 
@@ -449,11 +652,6 @@ pub fn finish_save_as(state: &AppState, target: Option<String>, bytes: &[u8], ke
         return Err("There is nothing to save.".into());
     }
     Ok(json!(state.store().save_new(&target, bytes, &strings(keep))?))
-}
-
-/// Asks where to save a new file. The save dialog comes with the window's dialogs; until then Save As says so.
-fn choose_save_path(_suggested: &Value, _beside: &Value) -> Result<Option<String>, String> {
-    Err(not_yet("saveAs"))
 }
 
 /// Keeps the open document's unsaved bytes for a crash: only while the window reports that document as edited.
@@ -560,14 +758,6 @@ pub fn save_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Va
     let save = save_request(request.headers(), request.body())?;
     let file = save.path.to_string_lossy();
     Ok(state.store().save(&file, save.bytes, save.replace)?.to_json())
-}
-
-/// Save As: asks where, writes the file there and returns its path (null when cancelled).
-#[tauri::command]
-pub fn save_as_bytes(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
-    let (args, bytes) = upload(request.headers(), request.body())?;
-    let target = choose_save_path(&args["suggested"], &args["beside"])?;
-    finish_save_as(&state, target, bytes, &args["keep"])
 }
 
 /// Recovery: the open document's unsaved bytes, kept a couple of seconds after each edit so a crash loses nothing.
@@ -814,6 +1004,13 @@ mod tests {
         fn call(&self, name: &str, args: Value) -> Result<Value, String> {
             store_call(&self.state, name, &args).expect("a store call")
         }
+        /// Lists files as a dialog, a drop or "Open with" does (the window cannot).
+        fn open(&self, files: Value) -> Value {
+            open_paths(&self.state, &files)
+        }
+        fn set_document(&self, args: Value) {
+            set_document(&self.state, &args[0], &args[1], &args[2]);
+        }
     }
 
     #[test]
@@ -822,12 +1019,14 @@ mod tests {
         let a = t.pdf("A.pdf");
         let text = t.desk.join("notes.pdf");
         std::fs::write(&text, "plain").unwrap();
-        let answer = t
-            .call(
-                "openPaths",
-                json!([[a, a, "relative.pdf", 5, text.to_str(), t.desk.join("gone.pdf").to_str()]]),
-            )
-            .unwrap();
+        let answer = t.open(json!([
+            a,
+            a,
+            "relative.pdf",
+            5,
+            text.to_str(),
+            t.desk.join("gone.pdf").to_str()
+        ]));
         assert_eq!(answer["opened"], json!([a]));
         assert_eq!(
             answer["errors"],
@@ -845,11 +1044,34 @@ mod tests {
         assert_eq!(t.call("recent", json!([])).unwrap()[0]["pin"], 0);
         t.call("forget", json!([a])).unwrap();
         assert_eq!(t.call("recent", json!([])).unwrap(), json!([]));
-        assert_eq!(
-            t.call("openPaths", json!([])).unwrap(),
-            json!({ "opened": [], "errors": [] })
-        );
+        assert_eq!(t.open(json!([])), json!({ "opened": [], "errors": [] }));
         assert!(store_call(&t.state, "info", &json!([])).is_none(), "not a store call");
+    }
+
+    #[test]
+    fn the_window_cannot_list_a_file_by_naming_it() {
+        let t = fixture();
+        let a = t.pdf("A.pdf");
+        for name in ["openPaths", "remember", "openDialog", "pickPdf", "pickFolder"] {
+            assert!(store_call(&t.state, name, &json!([[a.clone()]])).is_none(), "{name}");
+        }
+        assert!(!t.state.store().knows(&a));
+        assert!(t.state.store().read(&a).is_err(), "so it cannot read it either");
+        // A dialog call is only ever answered with what the user picked.
+        let headers = HeaderMap::new();
+        let pick = |name: &str| InvokeBody::Json(json!({ "name": name, "args": [a] }));
+        let documents = Path::new("/d");
+        assert!(
+            matches!(route("pick", &pick("openDialog"), &headers, documents), Route::Ask(q) if q.call == "openDialog")
+        );
+        assert_eq!(
+            route("pick", &pick("openPaths"), &headers, documents),
+            Route::Refuse("Not allowed.".into())
+        );
+        assert_eq!(
+            route("pick", &InvokeBody::Raw(vec![1]), &headers, documents),
+            Route::Refuse("Not allowed.".into())
+        );
     }
 
     #[test]
@@ -941,11 +1163,11 @@ mod tests {
     fn recovery_is_kept_only_for_the_edited_document_the_window_reports() {
         let t = fixture();
         let a = t.pdf("A.pdf");
-        t.call("openPaths", json!([[a]])).unwrap();
-        t.call("setDocument", json!([a, false])).unwrap();
+        t.open(json!([a]));
+        t.set_document(json!([a, false]));
         keep_recovery(&t.state, &json!(a), b"%PDF-1.7 edits").unwrap();
         assert!(t.state.store().recoveries().is_empty(), "not reported as edited");
-        t.call("setDocument", json!([a, true, 2])).unwrap();
+        t.set_document(json!([a, true, 2]));
         assert_eq!(
             *t.state.document.lock().unwrap(),
             OpenDocument {
@@ -975,7 +1197,7 @@ mod tests {
 
         t.call("dropRecovery", json!([a])).unwrap();
         assert_eq!(t.call("recoveries", json!([])).unwrap(), json!([]));
-        t.call("setDocument", json!([null, true, 3])).unwrap();
+        t.set_document(json!([null, true, 3]));
         assert_eq!(*t.state.document.lock().unwrap(), OpenDocument::default());
         assert_eq!(
             recover(&t.state, &id),
@@ -987,7 +1209,7 @@ mod tests {
     fn a_recovered_file_that_is_gone_can_only_be_saved_as_a_new_file() {
         let t = fixture();
         let a = t.pdf("A.pdf");
-        t.call("openPaths", json!([[a]])).unwrap();
+        t.open(json!([a]));
         t.state.store().set_current(Some(&a));
         t.state.store().write_recovery(&a, b"%PDF-1.7 edits", false).unwrap();
         std::fs::remove_file(&a).unwrap();
@@ -1025,17 +1247,28 @@ mod tests {
     #[test]
     fn calls_that_touch_files_or_the_store_go_through_the_queue_quick_ones_do_not() {
         let call = |name: &str| InvokeBody::Json(json!({ "name": name, "args": [] }));
-        for name in ["recent", "setDocument", "info", "setAppearance", "pin", "anythingElse"] {
+        let names = [
+            "recent",
+            "setDocument",
+            "info",
+            "setAppearance",
+            "pin",
+            "ready",
+            "closeNow",
+            "closeWindow",
+            "reveal",
+            "anythingElse",
+        ];
+        for name in names {
             assert!(queued("call", &call(name)), "{name}");
         }
-        for name in ["open", "copyText", "ready"] {
+        for name in ["open", "copyText", "devAnswer"] {
             assert!(!queued("call", &call(name)), "{name}");
         }
         for command in [
             "read_bytes",
             "open_document",
             "save_bytes",
-            "save_as_bytes",
             "write_recovery_bytes",
             "add_signature_bytes",
             "save_parts_bytes",
@@ -1048,18 +1281,76 @@ mod tests {
     }
 
     #[test]
+    fn dialogs_are_shown_before_the_queue_and_only_their_answer_is_queued() {
+        let documents = Path::new("/home/me/Documents");
+        let headers = HeaderMap::new();
+        let call = |name: &str| InvokeBody::Json(json!({ "name": name, "args": [] }));
+        for name in [
+            "openDialog",
+            "pickPdf",
+            "pickFolder",
+            "pickImages",
+            "pickSignatureImage",
+        ] {
+            assert!(
+                matches!(route("pick", &call(name), &headers, documents), Route::Ask(q) if q.call == name),
+                "{name}"
+            );
+        }
+        let mut save = HeaderMap::new();
+        let args = r#"{"suggested":"Merged document","beside":null,"keep":[]}"#;
+        save.insert(
+            "x-pdfoundry-args",
+            HeaderValue::from_str(
+                &percent_encoding::utf8_percent_encode(args, percent_encoding::NON_ALPHANUMERIC).to_string(),
+            )
+            .unwrap(),
+        );
+        let Route::Ask(question) = route("save_as_bytes", &InvokeBody::Raw(b"%PDF".to_vec()), &save, documents) else {
+            panic!("Save As asks where first");
+        };
+        assert_eq!(
+            question.kind,
+            dialogs::Kind::Save {
+                directory: documents.to_path_buf(),
+                file_name: "Merged document.pdf".into()
+            }
+        );
+        assert_eq!(
+            route("save_as_bytes", &InvokeBody::Raw(vec![]), &save, documents),
+            Route::Refuse("There is nothing to save.".into()),
+            "no dialog for nothing"
+        );
+        assert!(matches!(
+            route("save_as_bytes", &InvokeBody::Raw(b"%PDF".to_vec()), &headers, documents),
+            Route::Refuse(_)
+        ));
+        assert_eq!(route("call", &call("recent"), &headers, documents), Route::Queue);
+        assert_eq!(route("call", &call("copyText"), &headers, documents), Route::Direct);
+        assert_eq!(
+            route("save_bytes", &InvokeBody::Raw(vec![1]), &headers, documents),
+            Route::Queue
+        );
+        assert_eq!(
+            route("plugin:event|listen", &call("x"), &headers, documents),
+            Route::Direct
+        );
+    }
+
+    #[test]
     fn the_queue_runs_jobs_one_at_a_time_in_arrival_order_off_the_callers_thread() {
         let (done, results) = std::sync::mpsc::channel();
         let caller = std::thread::current().id();
-        let queue = Fifo::start("test-queue", move |(n, slow): (u32, bool)| {
-            if slow {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            done.send((n, std::thread::current().id())).unwrap();
-        });
-        queue.push((1, true));
-        queue.push((2, false));
-        queue.push((3, false));
+        let queue = Fifo::start("test-queue");
+        for (n, slow) in [(1, true), (2, false), (3, false)] {
+            let done = done.clone();
+            queue.push(Job::task(move || {
+                if slow {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                done.send((n, std::thread::current().id())).unwrap();
+            }));
+        }
         let seen: Vec<(u32, std::thread::ThreadId)> = results.iter().take(3).collect();
         assert_eq!(
             seen.iter().map(|s| s.0).collect::<Vec<_>>(),
@@ -1070,22 +1361,81 @@ mod tests {
     }
 
     #[test]
+    fn a_job_that_panics_is_answered_and_the_queue_goes_on() {
+        let (done, results) = std::sync::mpsc::channel();
+        let queue = Fifo::start("test-panic");
+        let failed = done.clone();
+        queue.push(Job::new(
+            || panic!("a bug in a handler"),
+            move || failed.send("rejected").unwrap(),
+        ));
+        let next = done.clone();
+        queue.push(Job::new(move || next.send("next ran").unwrap(), || {}));
+        let wait = || results.recv_timeout(std::time::Duration::from_secs(10)).ok();
+        assert_eq!(wait(), Some("rejected"), "whoever waits gets an answer");
+        assert_eq!(wait(), Some("next ran"));
+    }
+
+    #[test]
+    fn a_request_whose_handler_panics_is_rejected_so_the_windows_promise_settles() {
+        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+        let queue = std::sync::Arc::new(Fifo::start("test-ipc"));
+        let app = mock_builder()
+            .invoke_handler(move |invoke| {
+                queue.push(Job::invoke(invoke, |_| panic!("a bug in a handler")));
+                true
+            })
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let url = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        let request = tauri::webview::InvokeRequest {
+            cmd: "read_bytes".into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: url.parse().unwrap(),
+            body: InvokeBody::Json(json!({ "path": "/x.pdf" })),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        assert_eq!(get_ipc_response(&webview, request).err(), Some(json!(FAILED)));
+    }
+
+    #[test]
     fn two_queued_saves_of_the_same_file_land_in_order() {
         let t = std::sync::Arc::new(fixture());
         let a = t.pdf("A.pdf");
-        t.call("openPaths", json!([[a]])).unwrap();
+        t.open(json!([a]));
         let (done, finished) = std::sync::mpsc::channel();
-        let state = t.clone();
-        let file = a.clone();
-        let queue = Fifo::start("test-saves", move |body: Vec<u8>| {
-            let saved = state.state.store().save(&file, &body, false).unwrap();
-            done.send(saved).unwrap();
-        });
+        let queue = Fifo::start("test-saves");
         let older = format!("%PDF-1.7 older {}", "x".repeat(4_000_000)).into_bytes();
-        queue.push(older);
-        queue.push(b"%PDF-1.7 newer".to_vec());
+        for body in [older, b"%PDF-1.7 newer".to_vec()] {
+            let (state, file, done) = (t.clone(), a.clone(), done.clone());
+            queue.push(Job::task(move || {
+                let saved = state.state.store().save(&file, &body, false).unwrap();
+                done.send(saved).unwrap();
+            }));
+        }
         assert_eq!(finished.iter().take(2).count(), 2);
         assert_eq!(std::fs::read(&a).unwrap(), b"%PDF-1.7 newer");
+    }
+
+    #[test]
+    fn the_self_tests_dialog_answers_are_used_once_and_only_in_debug_builds() {
+        let t = fixture();
+        t.state
+            .set_dev_answers(&json!({ "save": "/tmp/out.pdf", "folder": "/tmp/parts", "other": "x" }));
+        let expected = |v: &str| cfg!(debug_assertions).then(|| v.to_string());
+        assert_eq!(t.state.take_dev_answer("save"), expected("/tmp/out.pdf"));
+        assert_eq!(t.state.take_dev_answer("save"), None, "used once");
+        assert_eq!(t.state.take_dev_answer("folder"), expected("/tmp/parts"));
+        assert_eq!(t.state.take_dev_answer("other"), None);
     }
 
     #[test]
