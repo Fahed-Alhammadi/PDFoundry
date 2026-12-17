@@ -130,13 +130,60 @@ final class ReaderWindowState {
             return
         }
         organizerWaits = false
+        presentOrganizer()
+    }
+
+    /// The pages when the organizer opened, to tell on closing whether any were added, removed or moved.
+    @ObservationIgnored private var pagesAtOrganizer: [ObjectIdentifier] = []
+
+    private func presentOrganizer() {
+        pagesAtOrganizer = pageList
         showOrganizer = true
     }
 
-    /// The organizer closed: thumbnails are drawn again and an active search is run again for the new pages.
+    /// The organizer closed: thumbnails are drawn again, and if pages were added, removed or moved, an active
+    /// search is found again (the page shown stays).
     func organizerClosed() {
         contentTick &+= 1
-        if !searchQuery.isEmpty { search(searchQuery) }
+        if pageList != pagesAtOrganizer { refreshSearch() }
+        pagesAtOrganizer = []
+    }
+
+    /// Every page of the document, in order, by identity.
+    var pageList: [ObjectIdentifier] {
+        guard let document = model?.document else { return [] }
+        return (0..<document.pageCount).compactMap { document.page(at: $0) }.map(ObjectIdentifier.init)
+    }
+
+    /// Finds the active search again after pages were added, removed, moved or replaced, so no result points at a
+    /// page that is gone. Unlike `search`, it doesn't select a result or move the page view.
+    func refreshSearch() {
+        guard !searchQuery.isEmpty else { return }
+        currentResult = nil
+        guard let document = model?.document, !document.isLocked else {
+            searchResults = []
+            model?.pdfView?.highlightedSelections = nil
+            return
+        }
+        searchResults = document.findString(searchQuery, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        for result in searchResults { result.color = .findHighlightColor }
+        model?.pdfView?.highlightedSelections = searchResults
+    }
+
+    /// Undo or Redo from the window (Edit menu, toolbar). A step that changed the pages finds the search again.
+    func undo() {
+        afterPageChanges { model?.undo() }
+    }
+
+    func redo() {
+        afterPageChanges { model?.redo() }
+    }
+
+    private func afterPageChanges(_ body: () -> Void) {
+        let before = pageList
+        body()
+        contentTick &+= 1
+        if pageList != before { refreshSearch() }
     }
 
     // MARK: Waiting redaction boxes
@@ -151,6 +198,9 @@ final class ReaderWindowState {
     /// Cancel keeps the boxes and stops it.
     func answerLeave(_ answer: LeaveAnswer) {
         guard let model, let request = model.leaveRequest else { return }
+        let pagesBefore = pageList
+        // Applied redactions replace pages and Undo/Redo may change them: the search is found again.
+        defer { if pageList != pagesBefore { refreshSearch() } }
         model.leaveRequest = nil
         switch answer {
         case .apply: model.applyRedactions()
@@ -172,7 +222,7 @@ final class ReaderWindowState {
             pendingReorder = nil
             organizerWaits = false
             if goOn, let reorder { movePages(from: reorder.source, to: reorder.destination) }
-            if goOn, organizer { showOrganizer = true }
+            if goOn, organizer { presentOrganizer() }
         case .leaveDocument, .revert:
             resolveLeave(goOn)
         case .removePassword:

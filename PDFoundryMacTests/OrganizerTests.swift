@@ -324,4 +324,103 @@ struct OrganizerTests {
         controller.organizePages(nil)
         #expect(controller.state.showOrganizer)
     }
+
+    // MARK: Search after page changes
+
+    /// The model in a real page view, with the window state around it, searched for "page" and showing page 3.
+    private func searched() throws -> (PDFoundryDocument, ReaderWindowState, ReaderCanvasView, NSWindow) {
+        let document = try open(pages: ["Alpha page", "Bravo page", "Charlie page"])
+        let model = try #require(document.model)
+        let canvas = ReaderCanvasView(model: model)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 800), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = canvas
+        canvas.layoutSubtreeIfNeeded()
+        canvas.pdfView.layoutDocumentView()
+        let state = ReaderWindowState()
+        state.model = model
+        state.search("page")
+        #expect(state.searchResults.count == 3)
+        state.go(toPage: 2)
+        return (document, state, canvas, window)
+    }
+
+    private func resultsAreInTheDocument(_ state: ReaderWindowState) -> Bool {
+        guard let document = state.model?.document else { return false }
+        return state.searchResults.allSatisfy { result in
+            result.pages.allSatisfy { document.index(for: $0) != NSNotFound }
+        }
+    }
+
+    @Test func undoOfAPageStepFindsTheSearchAgain() throws {
+        let (document, state, canvas, window) = try searched()
+        defer { window.close(); document.close() }
+        let model = try #require(state.model)
+        let shown = try #require(canvas.pdfView.currentPage)
+        let organizer = OrganizerState(model: model)
+        organizer.click(1)
+        organizer.duplicate()
+        state.organizerClosed()
+        #expect(state.searchResults.count == 4, "the copy is found too")
+
+        state.undo()
+        #expect(model.pageCount == 3)
+        #expect(state.searchResults.count == 3)
+        #expect(resultsAreInTheDocument(state), "no result points at the page Undo took away")
+        #expect(canvas.pdfView.currentPage === shown, "the page view stays where it was")
+        #expect(state.currentResult == nil)
+
+        state.redo()
+        #expect(state.searchResults.count == 4)
+        #expect(resultsAreInTheDocument(state))
+        #expect(canvas.pdfView.currentPage === shown)
+
+        // Delete, then Undo and Redo of the delete.
+        organizer.click(0)
+        #expect(organizer.delete())
+        state.organizerClosed()
+        state.undo()
+        state.redo()
+        #expect(resultsAreInTheDocument(state))
+        #expect(state.searchResults.count == 3)
+    }
+
+    @Test func closingTheOrganizerFindsTheSearchOnlyWhenPagesChanged() throws {
+        let (document, state, canvas, window) = try searched()
+        defer { window.close(); document.close() }
+        let model = try #require(state.model)
+        let shown = try #require(canvas.pdfView.currentPage)
+        state.show(1)
+        let results = state.searchResults
+
+        state.openOrganizer()
+        #expect(model.rotatePages([0], by: 90))
+        state.showOrganizer = false
+        state.organizerClosed()
+        #expect(state.searchResults.count == 3)
+        #expect(zip(state.searchResults, results).allSatisfy { $0 === $1 }, "a rotation keeps the search as it was")
+        #expect(state.currentResult == 1)
+
+        canvas.pdfView.go(to: shown)
+        state.openOrganizer()
+        model.movePages(from: IndexSet(integer: 0), to: 3)
+        state.showOrganizer = false
+        state.organizerClosed()
+        #expect(resultsAreInTheDocument(state))
+        #expect(state.searchResults.first.flatMap { $0.pages.first }.map { model.document?.index(for: $0) } == 0)
+        #expect(canvas.pdfView.currentPage === shown, "the page shown stays")
+    }
+
+    @Test func undoOfAPageStepEndsDrawing() throws {
+        let document = try open()
+        defer { document.close() }
+        let model = try #require(document.model)
+        #expect(model.rotatePages([1], by: 90))
+        model.mode = .drawing
+        model.undo()
+        #expect(model.mode == .reading)
+        #expect(rotations(model) == [0, 0, 0])
+    }
 }
+

@@ -840,6 +840,8 @@ final class ReaderModel {
             return .info(now)
         #if os(macOS)
         case .pages(let layout):
+            // As `changePages`: nothing being drawn or placed while the pages change under it.
+            cancelMode()
             let now = pageLayout
             arrangePages { document in Self.arrange(document, as: layout) }
             return .pages(now)

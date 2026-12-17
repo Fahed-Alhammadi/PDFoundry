@@ -173,14 +173,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func undoEdit(_ sender: Any?) {
         guard !state.isReadOnly else { return }
-        state.model?.undo()
-        state.contentTick &+= 1
+        state.undo()
     }
 
     @objc func redoEdit(_ sender: Any?) {
         guard !state.isReadOnly else { return }
-        state.model?.redo()
-        state.contentTick &+= 1
+        state.redo()
     }
 
     /// Puts the cursor in the toolbar's search field.
