@@ -3,10 +3,10 @@ import AppKit
 /// Deletes a file's older versions (File › Revert To › Browse All Versions). Apply Redaction and Password-protect
 /// use it once the document is saved: versions from before would still hold the content that was blacked out or
 /// the file without its password.
-enum VersionCleaner {
+nonisolated enum VersionCleaner {
     /// Removes every version of `url` other than the file itself. `presenter` is the open document, so the file
     /// coordinator doesn't ask it to give up the file it is working on.
-    static func removeOlderVersions(of url: URL, presenter: (any NSFilePresenter)? = nil) throws {
+    nonisolated static func removeOlderVersions(of url: URL, presenter: (any NSFilePresenter)? = nil) throws {
         var coordinationError: NSError?
         var removalError: (any Error)?
         NSFileCoordinator(filePresenter: presenter).coordinate(writingItemAt: url, options: [], error: &coordinationError) { url in

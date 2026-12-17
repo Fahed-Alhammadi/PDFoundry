@@ -34,14 +34,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         state.showSidebar = { [weak self] in self?.setSidebar(visible: true) }
         state.resolveLeave = { [weak document] proceed in document?.resolveLeave(proceed: proceed) }
         state.redactionApplier = { [weak document] in
-            guard let document else { return }
-            if case .failed(let message) = await document.applyRedactionsRemovingVersions() {
-                document.model?.errorMessage = message
-            }
+            guard let document else { return .cancelled }
+            let outcome = await document.applyRedactionsRemovingVersions()
+            if case .failed(let message) = outcome { document.model?.errorMessage = message }
+            return outcome
         }
-        state.protector = { [weak document] password in
+        state.protector = { [weak document] password, window in
             guard let document else { return nil }
-            if case .failed(let message) = await document.protectRemovingVersions(password: password) { return message }
+            if case .failed(let message) = await document.protectRemovingVersions(password: password, warningOn: window) {
+                return message
+            }
             return nil
         }
         state.documentName = { [weak document] in
@@ -194,10 +196,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         return model.canEdit && model.isProtected
     }
 
-    /// Protect with Password…: the sheet with the password twice (for the menu bar).
+    /// Protect with Password…: the sheet with the password twice (for the menu bar). With redaction boxes waiting,
+    /// asks about them first, as Remove Password does.
     @objc func protectDocument(_ sender: Any?) {
-        guard canProtect else { return }
-        state.model?.cancelMode()
+        guard canProtect, let model = state.model else { return }
+        model.cancelMode()
+        if model.askAboutRedactions(before: .protect) { return }
         state.showProtect = true
     }
 

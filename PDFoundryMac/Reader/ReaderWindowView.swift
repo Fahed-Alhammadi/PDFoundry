@@ -93,7 +93,9 @@ private struct ReaderContent: View {
             Text(MarkupRow.redactionWarning)
         }
         .sheet(isPresented: $state.showProtect) {
-            ProtectSheet(name: state.documentName()) { password in await state.protect(password: password) }
+            ProtectSheet(name: state.documentName()) { password, window in
+                await state.protect(password: password, warningOn: window)
+            }
         }
         .confirmationDialog("Remove the password from “\(state.documentName())”?", isPresented: $state.askToRemovePassword) {
             Button("Remove Password", role: .destructive) { state.removePassword() }
@@ -483,13 +485,15 @@ private struct CommentSheet: View {
 /// until it is handed to `onProtect`; it is never saved anywhere. On a saved file the Versions warning follows.
 private struct ProtectSheet: View {
     let name: String
-    /// Protects the document; returns an error message, or nil when it worked or was cancelled.
-    let onProtect: (String) async -> String?
+    /// Protects the document (the Versions warning goes on this sheet's window); returns an error message, or nil
+    /// when it worked or was cancelled.
+    let onProtect: (String, NSWindow?) async -> String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var form = ProtectForm()
     @State private var isWorking = false
     @State private var errorMessage: String?
+    @State private var sheetWindow: NSWindow?
     @FocusState private var focus: Field?
 
     private enum Field { case password, confirm }
@@ -529,6 +533,7 @@ private struct ProtectSheet: View {
         }
         .padding(20)
         .frame(width: 420)
+        .background(WindowReader { sheetWindow = $0 })
         .onAppear { focus = .password }
     }
 
@@ -538,7 +543,7 @@ private struct ProtectSheet: View {
         let password = form.password
         Task {
             defer { isWorking = false }
-            if let error = await onProtect(password) {
+            if let error = await onProtect(password, sheetWindow) {
                 errorMessage = error
             } else {
                 form = ProtectForm()
@@ -546,4 +551,17 @@ private struct ProtectSheet: View {
             }
         }
     }
+}
+
+/// Hands over the window a SwiftUI view is in, once it is in one.
+private struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { [weak view] in found(view?.window) }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
 }

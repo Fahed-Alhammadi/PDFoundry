@@ -195,8 +195,9 @@ final class ReaderWindowState {
 
     /// The answer to "Apply the redactions?", asked before something that would lose or change the waiting boxes
     /// (as on iOS): Apply blacks them out, Discard drops them, and either way what was asked for then happens;
-    /// Cancel keeps the boxes and stops it. Apply on a saved file first warns that older versions will be deleted:
-    /// what was asked for goes on only once no boxes are left waiting.
+    /// Cancel keeps the boxes and stops it. Apply on a saved file first warns that older versions will be deleted,
+    /// then saves and deletes them: what was asked for goes on only when all of that worked. Otherwise the window
+    /// stays as it is and shows what went wrong.
     func answerLeave(_ answer: LeaveAnswer) {
         guard let model, let request = model.leaveRequest else { return }
         model.leaveRequest = nil
@@ -205,8 +206,9 @@ final class ReaderWindowState {
         case .apply:
             if let redactionApplier {
                 Task {
-                    await redactionApplier()
-                    finishLeave(request, answer: answer, model: model, pagesBefore: pagesBefore)
+                    let outcome = await redactionApplier()
+                    finishLeave(request, answer: answer, model: model, pagesBefore: pagesBefore,
+                                applied: outcome == .done)
                 }
                 return
             }
@@ -217,15 +219,18 @@ final class ReaderWindowState {
         finishLeave(request, answer: answer, model: model, pagesBefore: pagesBefore)
     }
 
+    /// `applied`: false when Apply was cancelled in the Versions warning or failed (not applied, not saved, or the
+    /// older versions not deleted).
     private func finishLeave(_ request: ReaderModel.LeaveRequest, answer: LeaveAnswer, model: ReaderModel,
-                             pagesBefore: [ObjectIdentifier]) {
+                             pagesBefore: [ObjectIdentifier], applied: Bool = true) {
         // Applied redactions replace pages and Undo/Redo may change them: the search is found again.
         defer {
             if pageList != pagesBefore { refreshSearch() }
             contentTick &+= 1
         }
-        // Boxes still waiting (the Versions warning was cancelled, or applying failed) stop it, like Cancel.
-        let goOn = answer != .cancel && model.pendingRedactionCount == 0
+        // An Apply that didn't fully work, or boxes still waiting, stop it, like Cancel: closing would take the
+        // error message with the window, and a revert would drop the redaction.
+        let goOn = answer != .cancel && applied && model.pendingRedactionCount == 0
         switch request {
         case .closeRedact:
             if goOn { model.toolMode = .none }
@@ -245,18 +250,20 @@ final class ReaderWindowState {
             resolveLeave(goOn)
         case .removePassword:
             if goOn { askToRemovePassword = true }
+        case .protect:
+            if goOn { showProtect = true }
         }
     }
 
     // MARK: Hiding content for good (Redact, Protect)
 
-    /// Applies the waiting boxes the document's way (warning, save, older versions deleted) and reports a problem
-    /// itself. Nil: the boxes are applied in the model only (no document, as in some tests).
-    @ObservationIgnored var redactionApplier: (() async -> Void)?
+    /// Applies the waiting boxes the document's way (warning, save, older versions deleted), shows a problem
+    /// itself, and says how it ended. Nil: the boxes are applied in the model only (no document, as in some tests).
+    @ObservationIgnored var redactionApplier: (() async -> PDFoundryDocument.HidingOutcome)?
 
-    /// Protects the document the document's way (warning, save, older versions deleted); returns a message when it
-    /// didn't work. Nil: the model is protected directly.
-    @ObservationIgnored var protector: ((String) async -> String?)?
+    /// Protects the document the document's way (warning on the given window, save, older versions deleted);
+    /// returns a message when it didn't work. Nil: the model is protected directly.
+    @ObservationIgnored var protector: ((String, NSWindow?) async -> String?)?
 
     /// Apply in the Redact row, after "Apply Redactions?".
     func applyRedactions() {
@@ -269,7 +276,7 @@ final class ReaderWindowState {
         }
         if let redactionApplier {
             Task {
-                await redactionApplier()
+                _ = await redactionApplier()
                 finish()
             }
         } else {
@@ -284,9 +291,10 @@ final class ReaderWindowState {
     var askToRemovePassword = false
 
     /// Protect in the sheet: nil when it worked or the warning was cancelled (the sheet closes), else what went wrong.
-    func protect(password: String) async -> String? {
+    /// `window`: the sheet's own window, which the Versions warning is shown on (the sheet stays open meanwhile).
+    func protect(password: String, warningOn window: NSWindow? = nil) async -> String? {
         guard let model else { return "There is no document." }
-        if let protector { return await protector(password) }
+        if let protector { return await protector(password, window) }
         return model.protect(with: password) ? nil : (model.errorMessage ?? "The document couldn't be protected.")
     }
 

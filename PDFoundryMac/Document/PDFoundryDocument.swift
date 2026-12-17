@@ -154,14 +154,22 @@ final class PDFoundryDocument: NSDocument {
     /// Asks before older versions are deleted. Tests put in their own answer.
     var versionWarning: any VersionWarning = VersionWarningAlert()
 
+    /// Deletes the older versions of the file at a URL (the presenter is this document). Tests put in one that fails.
+    nonisolated(unsafe) var versionCleaner: @Sendable (URL, (any NSFilePresenter)?) throws -> Void = { url, presenter in
+        try VersionCleaner.removeOlderVersions(of: url, presenter: presenter)
+    }
+
     /// Apply Redaction: older versions of the file still show what the boxes cover, so after a warning
     /// (Continue / Cancel) the boxes are blacked out, the document is saved at once, and the older versions are
     /// deleted. Undo in the window still brings the pages back while it is open.
+    ///
+    /// The warning is shown on the document window. A question the user has just answered there (a SwiftUI alert
+    /// still closing) is never used as the parent: a sheet on the window waits until that one has gone.
     func applyRedactionsRemovingVersions() async -> HidingOutcome {
         guard let model, model.canEdit, model.pendingRedactionCount > 0 else {
             return .failed("There are no redaction boxes to apply.")
         }
-        return await hideRemovingVersions {
+        return await hideRemovingVersions(warningOn: windowForSheet) {
             model.applyRedactions()
             return model.pendingRedactionCount == 0 ? nil : "The redactions couldn't be applied."
         }
@@ -170,11 +178,15 @@ final class PDFoundryDocument: NSDocument {
     /// Password-protect: older versions of the file can be opened without the password, so after a warning
     /// (Continue / Cancel) the document is protected, saved at once, and its older versions are deleted.
     /// Remove Password never deletes versions.
-    func protectRemovingVersions(password newPassword: String) async -> HidingOutcome {
+    ///
+    /// `window`: where the warning goes. A sheet that asked for the password and stays open until this returns
+    /// passes its own window (a second sheet on the document window would wait for it to close, and it never
+    /// would). Nil: the document window.
+    func protectRemovingVersions(password newPassword: String, warningOn window: NSWindow? = nil) async -> HidingOutcome {
         guard let model, model.canEdit else { return .failed("This document can't be changed.") }
         guard !model.isProtected else { return .failed("This document already has a password.") }
         guard !newPassword.isEmpty else { return .failed("Enter a password.") }
-        return await hideRemovingVersions {
+        return await hideRemovingVersions(warningOn: window ?? windowForSheet) {
             guard model.protect(with: newPassword) else { return "The document couldn't be protected." }
             password = newPassword
             return nil
@@ -183,14 +195,10 @@ final class PDFoundryDocument: NSDocument {
 
     /// Warns, runs `change` (which returns a message when it didn't work), saves and deletes the older versions.
     /// A document with no file yet has no versions: no warning, and it is saved when the user saves it.
-    private func hideRemovingVersions(_ change: () -> String?) async -> HidingOutcome {
+    private func hideRemovingVersions(warningOn window: NSWindow?, _ change: () -> String?) async -> HidingOutcome {
         guard let url = fileURL else {
             return change().map(HidingOutcome.failed) ?? .done
         }
-        // On top of a sheet that is still open (Protect), else the window: a second sheet on the window itself
-        // would wait for the first to close.
-        var window = windowForSheet
-        while let sheet = window?.attachedSheet { window = sheet }
         guard await versionWarning.confirmRemovingVersions(in: window) else { return .cancelled }
         if let problem = change() { return .failed(problem) }
         do {
@@ -198,14 +206,31 @@ final class PDFoundryDocument: NSDocument {
         } catch {
             return .failed("The document couldn't be saved, so its older versions were kept. \(error.localizedDescription)")
         }
-        // The save may follow a rename; use where the file is now.
-        let saved = fileURL ?? url
         do {
-            try VersionCleaner.removeOlderVersions(of: saved, presenter: self)
+            try await removeOlderVersionsAfterSaving(fallback: url)
         } catch {
             return .failed("The older versions of this file couldn't be deleted. \(error.localizedDescription)")
         }
         return .done
+    }
+
+    /// Deletes the older versions once the save is completely finished. A Save keeps the file as it was before
+    /// as a new version, and NSDocument stores it after the save's completion handler has run but while it still
+    /// holds the save's file access. A file access asked for now starts only after that one has ended, so the
+    /// version from this save is always there by then and is deleted with the rest: ordered, not timed.
+    private func removeOlderVersionsAfterSaving(fallback: URL) async throws {
+        // The save may follow a rename; use where the file is now.
+        let url = fileURL ?? fallback
+        let cleaner = versionCleaner
+        nonisolated(unsafe) let presenter: any NSFilePresenter = self
+        let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
+            performAsynchronousFileAccess { @Sendable done in
+                let result = Result { try cleaner(url, presenter) }
+                done()
+                continuation.resume(returning: result)
+            }
+        }
+        try result.get()
     }
 
     // MARK: Waiting redaction boxes

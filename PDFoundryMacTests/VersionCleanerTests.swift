@@ -8,6 +8,8 @@ import Testing
 final class ScriptedVersionWarning: VersionWarning {
     let answer: Bool
     private(set) var asked = 0
+    /// The window each warning was to be shown on.
+    private(set) var windows: [NSWindow?] = []
 
     init(_ answer: Bool) {
         self.answer = answer
@@ -15,6 +17,7 @@ final class ScriptedVersionWarning: VersionWarning {
 
     func confirmRemovingVersions(in window: NSWindow?) async -> Bool {
         asked += 1
+        windows.append(window)
         return answer
     }
 }
@@ -322,5 +325,203 @@ struct VersionCleanerTests {
         #expect(message == nil)
         #expect(controller.canRemovePassword)
         #expect(!controller.canProtect)
+    }
+
+    // MARK: Review fixes
+
+    /// What failed in `closingStopsWhenApplyDoesNotFullyWork`.
+    enum Failure: String, CaseIterable, Sendable { case save, cleanup }
+
+    private struct CleanupRefused: LocalizedError {
+        var errorDescription: String? { "Refused for the test." }
+    }
+
+    /// Apply in the close question saved nothing, or couldn't delete the older versions: the window stays open (the
+    /// delegate hears no) and shows what went wrong.
+    @Test(arguments: Failure.allCases)
+    func closingStopsWhenApplyDoesNotFullyWork(_ failure: Failure) async throws {
+        let locked = folder.appending(path: "Locked")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        let url = try MarkupFixture.write(MarkupFixture.textPDF(["\(Self.word) report"]), named: "Report.pdf", in: locked)
+        let document = try open(url)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+            cleanUp(url, document)
+        }
+        document.versionWarning = ScriptedVersionWarning(true)
+        switch failure {
+        case .save:
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        case .cleanup:
+            document.versionCleaner = { _, _ in throw CleanupRefused() }
+        }
+        let controller = DocumentWindowController(document: document)
+        document.addWindowController(controller)
+        let model = try #require(document.model)
+        try boxTheWord(in: model)
+        let recorder = CloseRecorder()
+
+        document.canClose(withDelegate: recorder, shouldClose: #selector(CloseRecorder.document(_:shouldClose:contextInfo:)),
+                          contextInfo: nil)
+        controller.state.answerLeave(.apply)
+        await waitUntil { !recorder.answers.isEmpty }
+        #expect(recorder.answers == [false], "the window stays open")
+        let message = try #require(model.errorMessage, "the problem is shown")
+        #expect(message.contains(failure == .save ? "couldn't be saved" : "couldn't be deleted"))
+        #expect(model.pendingRedactionCount == 0, "the redaction is still in the window")
+    }
+
+    @Test func revertStopsWhenApplyDoesNotFullyWork() async throws {
+        let url = try plainFile()
+        let document = try open(url)
+        defer { cleanUp(url, document) }
+        document.versionWarning = ScriptedVersionWarning(true)
+        document.versionCleaner = { _, _ in throw CleanupRefused() }
+        let controller = DocumentWindowController(document: document)
+        document.addWindowController(controller)
+        var reverts = 0
+        document.revertAfterQuestion = { _, _ in reverts += 1 }
+        let model = try #require(document.model)
+        try boxTheWord(in: model)
+
+        document.revertToSaved(nil)
+        controller.state.answerLeave(.apply)
+        await waitUntil { model.errorMessage != nil }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(reverts == 0, "the redaction is not thrown away")
+        #expect(model.errorMessage != nil)
+    }
+
+    /// The cleanup runs only once the version this save keeps is stored, so it is deleted too: the cleaner already
+    /// sees one more version than there was before the save.
+    @Test func cleanupComesAfterThePreSaveVersion() async throws {
+        let url = try plainFile()
+        let document = try open(url)
+        defer { cleanUp(url, document) }
+        try await makeVersions(of: document, at: url)
+        // Every version of the earlier saves is stored by now.
+        let before = await withCheckedContinuation { continuation in
+            document.performAsynchronousFileAccess { done in
+                done()
+                continuation.resume(returning: versions(of: url).count)
+            }
+        }
+        nonisolated(unsafe) var seen: Int?
+        document.versionCleaner = { url, presenter in
+            seen = NSFileVersion.otherVersionsOfItem(at: url)?.count ?? 0
+            try VersionCleaner.removeOlderVersions(of: url, presenter: presenter)
+        }
+        document.versionWarning = ScriptedVersionWarning(true)
+        try boxTheWord(in: try #require(document.model))
+
+        #expect(await document.applyRedactionsRemovingVersions() == .done)
+        #expect(seen == before + 1, "the version kept by this save is there when the cleanup runs")
+        await expectNoVersionsLater(of: url)
+    }
+
+    // MARK: Where the warning is shown
+
+    private func shownWindow() -> NSWindow {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        return window
+    }
+
+    private func sheetText(_ sheet: NSWindow) -> [String] {
+        func texts(in view: NSView) -> [String] {
+            ((view as? NSTextField).map { [$0.stringValue] } ?? []) + ((view as? NSButton).map { [$0.title] } ?? [])
+                + view.subviews.flatMap(texts)
+        }
+        return sheet.contentView.map(texts) ?? []
+    }
+
+    /// The real alert: a sheet on the window it is given, with the exact text; Continue is true, Cancel false.
+    @Test(arguments: [true, false])
+    func realWarningIsASheetOnTheWindow(_ continues: Bool) async throws {
+        let window = shownWindow()
+        defer { window.close() }
+        let task = Task { await VersionWarningAlert().confirmRemovingVersions(in: window) }
+        await waitUntil { window.attachedSheet != nil }
+        let sheet = try #require(window.attachedSheet)
+        #expect(sheetText(sheet).contains(VersionWarningAlert.message))
+        #expect(sheetText(sheet).contains("Continue"))
+        #expect(sheetText(sheet).contains("Cancel"))
+        window.endSheet(sheet, returnCode: continues ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+        let answer = await task.value
+        #expect(answer == continues)
+    }
+
+    /// A question just answered on the window may still be closing when the warning starts: the warning waits on
+    /// the window for it and then shows, instead of being hung on the closing sheet.
+    @Test func realWarningWaitsForASheetStillClosing() async throws {
+        let window = shownWindow()
+        defer { window.close() }
+        let closing = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                               backing: .buffered, defer: false)
+        closing.isReleasedWhenClosed = false
+        window.beginSheet(closing, completionHandler: nil)
+        await waitUntil { window.attachedSheet === closing }
+
+        let task = Task { await VersionWarningAlert().confirmRemovingVersions(in: window) }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(window.attachedSheet === closing, "the warning waits its turn")
+        window.endSheet(closing)
+        await waitUntil { window.attachedSheet != nil && window.attachedSheet !== closing }
+        let sheet = try #require(window.attachedSheet)
+        #expect(sheetText(sheet).contains(VersionWarningAlert.message))
+        window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        let answer = await task.value
+        #expect(answer)
+    }
+
+    /// Redact: the warning goes on the document window itself, never on a sheet attached to it (an alert closing
+    /// there would take the warning with it). Protect: on the window the Protect sheet hands over.
+    @Test func warningGoesOnTheDocumentWindowOrTheGivenOne() async throws {
+        let url = try plainFile()
+        let document = try open(url)
+        defer { cleanUp(url, document) }
+        let warning = ScriptedVersionWarning(false)
+        document.versionWarning = warning
+        let controller = DocumentWindowController(document: document)
+        document.addWindowController(controller)
+        let window = try #require(controller.window)
+        let closing = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                               backing: .buffered, defer: false)
+        closing.isReleasedWhenClosed = false
+        window.beginSheet(closing, completionHandler: nil)
+        defer { window.endSheet(closing) }
+        try boxTheWord(in: try #require(document.model))
+
+        #expect(await document.applyRedactionsRemovingVersions() == .cancelled)
+        let protectSheet = NSWindow()
+        #expect(await controller.state.protect(password: "secret", warningOn: protectSheet) == nil)
+        #expect(warning.windows.count == 2)
+        #expect(warning.windows.first! === window)
+        #expect(warning.windows.last! === protectSheet)
+    }
+
+    /// Controller ruling: Protect asks about waiting redaction boxes first, as Remove Password does.
+    @Test(arguments: [ReaderWindowState.LeaveAnswer.apply, .discard, .cancel])
+    func protectAsksAboutRedactionBoxesFirst(_ answer: ReaderWindowState.LeaveAnswer) async throws {
+        let url = try plainFile()
+        let document = try open(url)
+        defer { cleanUp(url, document) }
+        document.versionWarning = ScriptedVersionWarning(true)
+        let controller = DocumentWindowController(document: document)
+        document.addWindowController(controller)
+        let model = try #require(document.model)
+        try boxTheWord(in: model)
+
+        controller.protectDocument(nil)
+        #expect(model.leaveRequest == .protect)
+        #expect(!controller.state.showProtect, "not before the answer")
+        controller.state.answerLeave(answer)
+        await waitUntil { answer == .cancel || controller.state.showProtect }
+        #expect(controller.state.showProtect == (answer != .cancel))
+        #expect(model.pendingRedactionCount == (answer == .cancel ? 1 : 0))
     }
 }

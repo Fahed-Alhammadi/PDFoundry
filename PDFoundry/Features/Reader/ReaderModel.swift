@@ -561,7 +561,13 @@ final class ReaderModel {
     }
 
     /// What was asked for while redaction boxes are waiting: closing Redact, or leaving the document.
-    enum LeaveRequest { case closeRedact, leaveDocument, revert, removePassword, undo, redo, organizePages }
+    enum LeaveRequest {
+        case closeRedact, leaveDocument, revert, removePassword, undo, redo, organizePages
+        #if os(macOS)
+        /// Protect with Password… (the Mac asks about waiting boxes before Protect as well as Remove Password).
+        case protect
+        #endif
+    }
 
     /// Before something that changes or swaps pages while redaction boxes wait: asks "Apply the redactions?" and
     /// returns true (the caller stops; the reader carries on once the question is answered). False when no boxes wait.
