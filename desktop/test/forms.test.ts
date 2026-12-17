@@ -69,6 +69,12 @@ test('todayText is the medium date of the given locale', () => {
   assert.ok(todayText(day).length > 5, 'the system locale by default');
 });
 
+test('todayText uses the default locale when the web view reports one Intl refuses', () => {
+  const day = new Date(2026, 10, 27, 12);
+  // WebKitGTK reports "c" under LANG=C.UTF-8; Intl throws a RangeError for these.
+  for (const odd of ['c', 'C', 'C.UTF-8', 'POSIX', '']) assert.equal(todayText(day, odd), todayText(day, undefined), odd);
+});
+
 test('fields lists every kind, with where each widget is', async () => {
   const list = await pdf.fields(await form());
   const by = (name: string) => list.filter((f) => f.name === name);

@@ -40,7 +40,7 @@ if (!existsSync(path.join(desktop, 'out', 'ui', 'index.html'))) fail('Run `npm r
 
 if (build) {
   console.log('Building the debug app (src-tauri/target/selftest)…');
-  const built = spawnSync('cargo', ['build', '--features', 'tauri/custom-protocol'], {
+  const built = spawnSync('cargo', ['build', '--locked', '--features', 'tauri/custom-protocol'], {
     cwd: tauriDir,
     stdio: 'inherit',
     shell: windows,
@@ -53,6 +53,16 @@ if (!existsSync(binary)) fail(`There is no app at ${binary}.`);
 
 const work = mkdtempSync(path.join(tmpdir(), 'pdfoundry-selftest-'));
 const result = path.join(work, 'result.json');
+
+/** Removes the work folder. WebView2 can hold files in it for a moment after the app has exited (EPERM/EBUSY on
+ * Windows), so it is tried for a few seconds; if it is still there, that is reported and the run goes on. */
+function removeWork() {
+  try {
+    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  } catch (e) {
+    console.warn(`Could not remove the work folder ${work}: ${e.message}`);
+  }
+}
 const shotsDir = shots ? path.resolve(process.env.PDFOUNDRY_SHOTS_DIR || mkdtempSync(path.join(tmpdir(), 'pdfoundry-screenshots-'))) : null;
 
 const env = { ...process.env };
@@ -73,7 +83,7 @@ if (headless) {
   [command, args] = ['xvfb-run', ['-a', '-s', '-screen 0 1600x1000x24', binary]];
   if (!process.env.DBUS_SESSION_BUS_ADDRESS) {
     if (spawnSync('dbus-run-session', ['--version'], { stdio: 'ignore' }).status !== 0) {
-      rmSync(work, { recursive: true, force: true });
+      removeWork();
       fail('dbus-run-session is missing (package dbus).');
     }
     [command, args] = ['dbus-run-session', ['--', command, ...args]];
@@ -131,7 +141,7 @@ child.on('exit', (code, signal) => {
   clearTimeout(killTimer);
   killGroup();
   if (interrupted) {
-    rmSync(work, { recursive: true, force: true });
+    removeWork();
     process.exit(130);
   }
   let failed = true;
@@ -166,6 +176,6 @@ child.on('exit', (code, signal) => {
     console.log(`${pictures.length} screenshots in ${shotsDir}`);
     if (!pictures.length) failed = true;
   }
-  rmSync(work, { recursive: true, force: true });
+  removeWork();
   process.exit(failed ? 1 : 0);
 });

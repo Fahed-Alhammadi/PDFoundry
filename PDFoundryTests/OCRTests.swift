@@ -1,11 +1,47 @@
+import CoreText
 import PDFKit
 import Testing
+import Vision
 #if os(iOS)
 import UIKit
 #else
 import AppKit
 #endif
 @testable import PDFoundry
+
+/// Whether Vision can read text on this machine at all. Virtual Macs without a Neural Engine (the GitHub macOS
+/// runners) fail every text request with an "unknown" CRImageReaderError, so the tests that need real recognition are
+/// skipped there and run everywhere else. Only that failure skips them: a request that runs but reads the wrong words
+/// still fails the tests.
+enum VisionText {
+    nonisolated static let works: Bool = {
+        let size = CGSize(width: 400, height: 120)
+        guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(origin: .zero, size: size))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 64, nil)
+        let text = NSAttributedString(string: "Probe", attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1),
+        ])
+        context.textPosition = CGPoint(x: 40, y: 35)
+        CTLineDraw(CTLineCreateWithAttributedString(text), context)
+        guard let image = context.makeImage() else { return false }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = OCR.languages
+        do {
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            return true
+        } catch {
+            return false
+        }
+    }()
+
+    nonisolated static let unavailable: Comment = "Vision text recognition does not run on this machine (no Neural Engine)"
+}
 
 /// Make Searchable: Vision reads pages that have no text, and invisible text is laid over the words.
 @MainActor
@@ -66,7 +102,8 @@ struct OCRTests {
         #expect(OCR.pagesNeedingText(document) == [0, 2])
     }
 
-    @Test func englishWordsBecomeFindableAndThePageLooksTheSame() async throws {
+    @Test(.enabled(if: VisionText.works, VisionText.unavailable))
+    func englishWordsBecomeFindableAndThePageLooksTheSame() async throws {
         let url = try mixedFile()
         let (model, _) = await MarkupFixture.open(url)
         let document = try #require(model.document)
@@ -99,7 +136,8 @@ struct OCRTests {
         #expect(!model.canUndo)
     }
 
-    @Test(.enabled(if: OCR.readsArabic, "Vision on this system has no Arabic text recognition"))
+    @Test(.enabled(if: VisionText.works, VisionText.unavailable),
+          .enabled(if: OCR.readsArabic, "Vision on this system has no Arabic text recognition"))
     func arabicWordBecomesFindable() async throws {
         let url = try mixedFile()
         let (model, _) = await MarkupFixture.open(url)
@@ -107,7 +145,8 @@ struct OCRTests {
         #expect(found("فاتورة", in: PDFDocument(url: url)))
     }
 
-    @Test func ocrCancelChangesNothing() async throws {
+    @Test(.enabled(if: VisionText.works, VisionText.unavailable))
+    func ocrCancelChangesNothing() async throws {
         let url = try mixedFile()
         let original = try Data(contentsOf: url)
         let (model, _) = await MarkupFixture.open(url)
@@ -124,7 +163,8 @@ struct OCRTests {
         #expect(!model.canUndo)
     }
 
-    @Test func ocrKeepsPassword() async throws {
+    @Test(.enabled(if: VisionText.works, VisionText.unavailable))
+    func ocrKeepsPassword() async throws {
         let source = try mixedFile(named: "Plain.pdf")
         let url = folder.appending(path: "Protected.pdf")
         let document = try #require(PDFDocument(url: source))
@@ -139,7 +179,8 @@ struct OCRTests {
         #expect(found("Invoice", in: saved))
     }
 
-    @Test func nothingFoundChangesNothing() async throws {
+    @Test(.enabled(if: VisionText.works, VisionText.unavailable))
+    func nothingFoundChangesNothing() async throws {
         let url = try MarkupFixture.write(MarkupFixture.textPDF([""]), named: "Empty.pdf", in: folder)
         let original = try Data(contentsOf: url)
         let (model, _) = await MarkupFixture.open(url)

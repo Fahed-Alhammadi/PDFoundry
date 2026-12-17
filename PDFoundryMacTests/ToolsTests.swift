@@ -319,7 +319,8 @@ struct ToolsTests {
 
     // MARK: Review Focus 5: closing the window while a long tool runs
 
-    @Test func closingWindowDuringOCRDoesNotWrite() async throws {
+    @Test(.enabled(if: VisionText.works, VisionText.unavailable))
+    func closingWindowDuringOCRDoesNotWrite() async throws {
         let url = try scan(pages: 10)
         let before = try digest(url)
         let document = try open(url)

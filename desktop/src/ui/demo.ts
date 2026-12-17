@@ -25,6 +25,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function runDemo(info: AppInfo, app: App): Promise<void> {
   const result: { checks: { name: string; pass: boolean; detail?: string }[]; error?: string } = { checks: [] };
+  window.addEventListener('error', noteWindowError);
   try {
     if (info.selfTest) await selfTest(result.checks);
     if (info.selfTest && !info.shots) await interfaceTest(result.checks, app);
@@ -242,12 +243,20 @@ async function dragPage(from: number, to: number): Promise<void> {
   pointer('pointerup', pages()[to], centre(to));
 }
 
+/** The last error the window threw outside the checks (a click handler, say), named when a wait times out. */
+let lastWindowError = '';
+function noteWindowError(e: ErrorEvent): void {
+  lastWindowError = e.error instanceof Error ? `${e.error.name}: ${e.error.message}` : String(e.message);
+}
+
 async function until(test: () => boolean, what: string, seconds = 5): Promise<void> {
+  const before = lastWindowError;
   for (let i = 0; i < seconds * 20; i++) {
     if (test()) return;
     await wait(50);
   }
-  throw new Error(`Timed out waiting for ${what}`);
+  const thrown = lastWindowError !== before ? ` (the window threw ${lastWindowError})` : '';
+  throw new Error(`Timed out waiting for ${what}${thrown}`);
 }
 
 async function interfaceTest(checks: { name: string; pass: boolean; detail?: string }[], app: App): Promise<void> {

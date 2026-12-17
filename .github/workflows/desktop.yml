@@ -191,8 +191,10 @@ jobs:
       - name: Self-test
         working-directory: desktop
         run: npm run selftest
-      # The same checks fill a throwaway library and save each screen (for the website and README).
+      # The same checks fill a throwaway library and save each screen (for the website and README). Not shipped, so a
+      # capture that fails is shown on the run but does not block a release; the self-test above does.
       - name: Screenshots
+        continue-on-error: true
         working-directory: desktop
         env:
           PDFOUNDRY_SHOTS_DIR: ${{ runner.temp }}/screenshots
@@ -202,7 +204,7 @@ jobs:
           name: screenshots-${{ runner.os }}
           path: ${{ runner.temp }}/screenshots/*.png
           retention-days: 14
-          if-no-files-found: error
+          if-no-files-found: warn
       # The Windows-only Rust code (web view capture, paths that ignore case) is linted and tested here.
       - name: clippy (Windows)
         if: runner.os == 'Windows'
@@ -230,11 +232,12 @@ jobs:
             os: windows-latest
             target: aarch64-pc-windows-msvc
             bundles: nsis
+          # Built on Ubuntu 22.04: the packages then run on glibc 2.35 and newer (Ubuntu 22.04, Debian 12 and later).
           - name: linux-x64
-            os: ubuntu-24.04
+            os: ubuntu-22.04
             bundles: appimage,deb
           - name: linux-arm64
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
             bundles: appimage,deb
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
