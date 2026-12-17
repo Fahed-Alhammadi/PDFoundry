@@ -289,6 +289,18 @@ struct ToolsTests {
         }
     }
 
+    /// Names of new documents carry the date and time without ":" (the Finder shows it as "/"), as "10.05".
+    @Test func untitledNamesHaveNoColon() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let date = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 10, minute: 5)))
+        let name = MacDocuments.untitledName("Scan", at: date)
+        #expect(name.hasPrefix("Scan "))
+        #expect(name.hasSuffix(" 10.05"))
+        #expect(!name.contains(":") && !name.contains("/"))
+        #expect(name.contains("2026"))
+    }
+
     @Test func createFromImagesMakesOnePagePerPicture() throws {
         var urls: [URL] = []
         for index in 0..<2 {
@@ -301,6 +313,7 @@ struct ToolsTests {
         defer { created.close() }
         #expect(created.model?.document?.pageCount == 2)
         #expect(created.displayName?.hasPrefix("Images ") == true)
+        #expect(created.displayName?.contains(":") == false, "a name the Finder shows as it is")
         #expect(created.fileURL == nil && created.isDocumentEdited)
     }
 

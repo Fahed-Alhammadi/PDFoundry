@@ -25,7 +25,7 @@ enum ContinuityImport {
     @discardableResult
     static func open(from pasteboard: NSPasteboard, display: Bool = true) throws -> PDFoundryDocument? {
         guard let document = try document(from: pasteboard) else { return nil }
-        let name = "Scan \(Date.now.formatted(date: .abbreviated, time: .shortened))"
+        let name = MacDocuments.untitledName("Scan")
         return try MacDocuments.openUntitled(document, name: name, display: display)
     }
 

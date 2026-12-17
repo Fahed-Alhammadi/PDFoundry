@@ -89,6 +89,32 @@ struct PinStoreTests {
         #expect(try keptCount() == 0)
     }
 
+    /// Only "no such file" on a connected disk drops a pin. Any other error resolving it (no permission, a damaged
+    /// bookmark, a server that doesn't answer) keeps the pin, unlisted, for a later try.
+    @Test func onlyAMissingFileDropsAPin() {
+        let missing = CocoaError(.fileReadNoSuchFile)
+        #expect(PinStore.resolutionAfterFailure(missing, volumeIsMounted: true) == .gone)
+        #expect(PinStore.resolutionAfterFailure(CocoaError(.fileNoSuchFile), volumeIsMounted: true) == .gone)
+        #expect(PinStore.resolutionAfterFailure(missing, volumeIsMounted: false) == .unreachable, "its disk isn't connected")
+        #expect(PinStore.resolutionAfterFailure(CocoaError(.fileReadNoPermission), volumeIsMounted: true) == .unreachable)
+        #expect(PinStore.resolutionAfterFailure(CocoaError(.fileReadCorruptFile), volumeIsMounted: true) == .unreachable)
+        #expect(PinStore.resolutionAfterFailure(URLError(.timedOut), volumeIsMounted: true) == .unreachable)
+    }
+
+    @Test func aBookmarkThatCantBeReadIsKept() throws {
+        let a = try file("A.pdf")
+        try FileManager.default.createDirectory(at: pinsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let store = PinStore(file: pinsFile)
+        try store.pin(a)
+        // A damaged bookmark next to a good one, as a later run finds them.
+        var saved = try JSONDecoder().decode([Data].self, from: Data(contentsOf: pinsFile))
+        saved.append(Data("not a bookmark".utf8))
+        try JSONEncoder().encode(saved).write(to: pinsFile)
+        let next = PinStore(file: pinsFile, volumeIsMounted: { _ in true })
+        #expect(same(next.pinned, [a]), "only the good one is listed")
+        #expect(try keptCount() == 2, "the other is kept, not dropped")
+    }
+
     @Test func volumeOfABookmarkIsReadFromIt() throws {
         let a = try file("A.pdf")
         let bookmark = try a.bookmarkData(options: [], includingResourceValuesForKeys: [.volumeURLKey], relativeTo: nil)

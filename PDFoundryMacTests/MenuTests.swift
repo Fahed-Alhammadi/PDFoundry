@@ -380,6 +380,7 @@ struct MenuTests {
         #expect(opened.fileURL == nil)
         #expect(opened.isDocumentEdited, "closing it asks to save")
         #expect(opened.displayName.hasPrefix("Scan "))
+        #expect(!opened.displayName.contains(":"))
         #expect(opened.model?.document?.pageCount == 1)
         #expect(NSDocumentController.shared.documents.contains { $0 === opened })
     }

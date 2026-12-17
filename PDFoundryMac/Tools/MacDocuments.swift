@@ -18,6 +18,17 @@ enum MacDocuments {
         add(try PDFoundryDocument(untitled: data, name: name, password: password), display: display)
     }
 
+    /// The name of a new document made from pictures or a scan: "<prefix> <date> <HH.mm>", e.g. "Scan Dec 17, 2026
+    /// 10.05". No ":" (the Finder shows it as "/") and no "/" (not allowed in a file name), so Save suggests it as is.
+    static func untitledName(_ prefix: String, at date: Date = .now) -> String {
+        let day = date.formatted(date: .abbreviated, time: .omitted)
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.dateFormat = "HH.mm"
+        let name = "\(prefix) \(day) \(clock.string(from: date))"
+        return name.replacingOccurrences(of: ":", with: ".").replacingOccurrences(of: "/", with: "-")
+    }
+
     private static func add(_ opened: PDFoundryDocument, display: Bool) -> PDFoundryDocument {
         NSDocumentController.shared.addDocument(opened)
         if display {

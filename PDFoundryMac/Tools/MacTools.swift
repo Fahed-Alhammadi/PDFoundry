@@ -246,7 +246,7 @@ enum MacTools {
         let images = urls.compactMap { url in FileAccess.with(url) { NSImage(contentsOf: url) } }
         guard !images.isEmpty else { throw PDFoundryError.nothingToSave }
         let document = try PDFOperations.document(from: images)
-        return try MacDocuments.openUntitled(document, name: "Images \(Date.now.formatted(date: .abbreviated, time: .shortened))",
+        return try MacDocuments.openUntitled(document, name: MacDocuments.untitledName("Images"),
                                              display: display)
     }
 

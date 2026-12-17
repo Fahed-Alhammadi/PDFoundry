@@ -83,7 +83,7 @@ final class PinStore {
 
     // MARK: Bookmarks
 
-    private enum Resolution {
+    enum Resolution: Equatable {
         case found(URL, renewed: Data?)
         case gone
         case unreachable
@@ -146,8 +146,7 @@ final class PinStore {
             do {
                 url = try URL(resolvingBookmarkData: bookmark, options: resolving, relativeTo: nil, bookmarkDataIsStale: &stale)
             } catch {
-                // A file on a disk that isn't connected is not gone.
-                return volumeIsMounted(bookmark) ? .gone : .unreachable
+                return resolutionAfterFailure(error, volumeIsMounted: volumeIsMounted(bookmark))
             }
         }
         guard FileManager.default.fileExists(atPath: url.path) else {
@@ -155,6 +154,16 @@ final class PinStore {
         }
         let renewed = stale ? try? bookmarkWithAccess(for: url) : nil
         return .found(url, renewed: renewed)
+    }
+
+    /// What a bookmark that couldn't be resolved means. Only a file that no longer exists on a connected disk is gone
+    /// (its pin is dropped). A file on a disk that isn't connected, and any other error (no permission, a damaged
+    /// bookmark, a server that doesn't answer), keeps the pin, unlisted, for a later try.
+    nonisolated static func resolutionAfterFailure(_ error: any Error, volumeIsMounted: Bool) -> Resolution {
+        let error = error as NSError
+        let missing = error.domain == NSCocoaErrorDomain
+            && (error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError)
+        return missing && volumeIsMounted ? .gone : .unreachable
     }
 
     /// Whether the disk a bookmark points to is connected (read from the bookmark itself).
