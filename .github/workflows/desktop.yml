@@ -7,7 +7,9 @@
 #       selftest  the app's own checks in a real window (debug build) on Windows and on Linux (Xvfb), plus the
 #                 screenshots as an artifact; on Windows also clippy and cargo test
 #       package   unsigned packages: Windows x64 and arm64 (NSIS setup .exe), Linux x64 and arm64 (AppImage, .deb),
-#                 named PDFoundry-X.Y.Z-<os>-<arch>.<ext>
+#                 named PDFoundry-X.Y.Z-<os>-<arch>.<ext>; each is then started as a user would (the AppImages and
+#                 the x64 .deb under Xvfb, the installers installed, started and uninstalled; arm64 Windows on an
+#                 arm64 runner, package-windows-arm64)
 #       macos     the Mac app's tests (Xcode 27)
 #   - tag desktop-X.Y.Z, after all of the above: the macos job signs the Mac app with the Developer ID certificate,
 #     notarizes and staples it, and writes appcast.xml for its updater (Sparkle) (scripts/mac-package.sh). The release
@@ -307,11 +309,96 @@ jobs:
           esac
           ls -l release-files
 
+      # The packages are started, not only built: a release build has none of the self-test's hooks, so these runs
+      # prove what the self-test cannot (the bundle, its libraries, the installer). Each check waits for the window,
+      # the app's data folder (settings.json and the welcome guide) and a window that has drawn its page, then stops
+      # the app by its process id (desktop/scripts/smoke-linux.sh, smoke-windows.ps1). The Windows arm64 installer is
+      # cross-compiled and cannot run on these x64 runners.
+      - name: Start the packages (Linux)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        env:
+          NAME: ${{ matrix.name }}
+          PICTURES: ${{ runner.temp }}/smoke
+        run: |
+          sudo apt-get install -y xvfb xauth dbus xdotool imagemagick
+          v=$(node -p "require('./package.json').version")
+          smoke() { xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- bash scripts/smoke-linux.sh "$@"; }
+          appimage="$PWD/release-files/PDFoundry-$v-$NAME.AppImage"
+          chmod +x "$appimage"
+          smoke "$appimage" "$PICTURES/$NAME-appimage.png"
+          if [ "$NAME" = linux-x64 ]; then
+            deb="$PWD/release-files/PDFoundry-$v-$NAME.deb"
+            pkg=$(dpkg-deb -f "$deb" Package)
+            sudo apt-get install -y "$deb"
+            files=$(dpkg -L "$pkg")
+            program=$(grep -E '^/usr/bin/[^/]+$' <<<"$files" | head -n 1)
+            entry=$(grep -E '^/usr/share/applications/[^/]+\.desktop$' <<<"$files" | head -n 1)
+            [ -n "$program" ] && [ -x "$program" ] || { echo "::error::the .deb installed no program in /usr/bin"; exit 1; }
+            [ -n "$entry" ] && [ -f "$entry" ] || { echo "::error::the .deb installed no .desktop file"; exit 1; }
+            grep -q "^Exec=$(basename "$program")" "$entry" || { echo "::error::$entry does not start $program"; exit 1; }
+            grep -q '^MimeType=.*application/pdf' "$entry" || { echo "::error::$entry does not open PDFs"; exit 1; }
+            echo "installed $pkg: $program, $entry"
+            smoke "$program" "$PICTURES/$NAME-deb.png"
+            sudo apt-get remove -y "$pkg"
+          fi
+
+      - name: Install, start and uninstall the package (Windows)
+        if: matrix.name == 'windows-x64'
+        working-directory: desktop
+        shell: pwsh
+        env:
+          NAME: ${{ matrix.name }}
+          PICTURES: ${{ runner.temp }}/smoke
+        run: |
+          $v = node -p "require('./package.json').version"
+          ./scripts/smoke-windows.ps1 -Installer "release-files/PDFoundry-$v-$env:NAME.exe" -Picture "$env:PICTURES/$env:NAME.png"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.name != 'windows-arm64'
+        with:
+          name: smoke-${{ matrix.name }}
+          path: ${{ runner.temp }}/smoke/*.png
+          retention-days: 7
+          if-no-files-found: warn
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ matrix.name }}
           path: desktop/release-files/*
           if-no-files-found: error
+
+  # The Windows arm64 installer is built on x64; it is installed and started here, on an arm64 runner, as the x64
+  # one is in its package job.
+  package-windows-arm64:
+    if: github.event_name != 'schedule'
+    needs: package
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-windows-arm64
+          path: release-files
+      - name: Install, start and uninstall the package
+        shell: pwsh
+        env:
+          PICTURES: ${{ runner.temp }}/smoke
+        run: |
+          $installer = Get-ChildItem release-files/PDFoundry-*-windows-arm64.exe
+          if (@($installer).Count -ne 1) { throw "expected one arm64 installer, found: $installer" }
+          ./desktop/scripts/smoke-windows.ps1 -Installer $installer.FullName -Picture "$env:PICTURES/windows-arm64.png"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-windows-arm64
+          path: ${{ runner.temp }}/smoke/*.png
+          retention-days: 7
+          if-no-files-found: warn
 
   # macOS: the native app (target PDFoundryMac, Swift/SwiftUI), built with Xcode 27. Every run: its tests. For a tag it
   # runs in the desktop-release environment: scripts/mac-package.sh signs the app with the Developer ID certificate,
@@ -425,7 +512,7 @@ jobs:
   # Tag only, after every check and package. It runs in the desktop-release environment for the update key, which
   # only the signing step gets.
   release:
-    needs: [test, audit, selftest, package, macos]
+    needs: [test, audit, selftest, package, package-windows-arm64, macos]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
