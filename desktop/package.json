@@ -19,17 +19,17 @@
     "screenshots": "npm run build && node scripts/selftest.mjs --screenshots"
   },
   "dependencies": {
+    "@cantoo/pdf-lib": "2.11.1",
     "@tauri-apps/api": "2.13.0",
+    "@tesseract.js-data/ara": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "pdfjs-dist": "6.5.438",
     "tesseract.js": "7.0.0"
   },
   "devDependencies": {
-    "@cantoo/pdf-lib": "2.11.1",
     "@tauri-apps/cli": "2.13.1",
-    "@tesseract.js-data/ara": "1.0.0",
-    "@tesseract.js-data/eng": "1.0.0",
     "@types/node": "24.19.5",
     "esbuild": "0.28.2",
-    "pdfjs-dist": "6.5.438",
     "typescript": "7.0.2"
   },
   "allowScripts": {

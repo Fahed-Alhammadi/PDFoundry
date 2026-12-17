@@ -1,6 +1,6 @@
 // Renders the desktop app icons from the 1024 px app icon.
 // Usage: swift Tools/make_desktop_icon.swift <icon-1024.png> <desktop/assets>
-//   icon.png   1024 px, rounded corners, edge to edge: Windows and Linux (electron-builder makes the .ico and sizes)
+//   icon.png   1024 px, rounded corners, edge to edge: Windows and Linux (`npx tauri icon` makes the .ico and sizes)
 //   mac.png    1024 px, the macOS shape: an 824 px rounded square with a soft shadow on a transparent canvas
 // mac.png is then turned into icon.icns with sips and iconutil (the steps are in desktop/README.md).
 import AppKit

@@ -28,7 +28,7 @@ const reopen = process.argv.includes('--reopen');
 const build = !process.argv.includes('--no-build') && !process.env.PDFOUNDRY_APP;
 /** The fewest checks a full self-test run has (src/ui/demo.ts). Fewer means part of it never ran. */
 const MINIMUM = 128;
-/** macOS CI runners are slow: the Electron run took about 4 minutes there. */
+/** CI runners are slow: a full run has taken about 4 minutes there. */
 const LIMIT_MS = 600_000;
 
 function fail(message) {
