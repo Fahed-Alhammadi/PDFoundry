@@ -77,6 +77,9 @@ targets:
       - path: PDFoundry/Core
         excludes:
           - DocumentStore.swift
+      # The reader's model (its host saves on the Mac) and the list of tools.
+      - PDFoundry/Features/Reader/ReaderModel.swift
+      - PDFoundry/Features/Tools/PDFTool.swift
     info:
       path: PDFoundryMac/Resources/Info.plist
       properties:
@@ -133,6 +136,7 @@ targets:
       - PDFoundryTests/SignatureImageTests.swift
       - PDFoundryTests/SplitTests.swift
       - PDFoundryTests/PageToolsTests.swift
+      - PDFoundryTests/HostSaveTests.swift
     dependencies:
       - target: PDFoundryMac
     settings:

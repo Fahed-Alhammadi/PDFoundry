@@ -1,12 +1,16 @@
 import Observation
 import PDFKit
 import PencilKit
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// Something waiting to be positioned on a page: a signature, or a line of typed text.
 struct Placement {
     enum Content {
-        case image(UIImage)
+        case image(PlatformImage)
         case text(String)
     }
 
@@ -156,12 +160,53 @@ final class ReaderModel {
         return !document.isEncrypted || (!document.isLocked && document.permissionsStatus == .owner)
     }
 
+    /// Who writes the edits to disk.
+    enum SaveTarget {
+        /// The model writes the file it was opened from after every change (iPhone and iPad).
+        case file
+        /// The host saves (the Mac's NSDocument, with autosave and Versions): every change calls `onEdit`, and the
+        /// model never writes the file itself. The host reads the bytes to write from `documentData()`.
+        /// Revert, Reload, Replace, Save a Copy and recovery copies are the host's business, not the model's.
+        case host(onEdit: () -> Void)
+    }
+
+    @ObservationIgnored private let target: SaveTarget
+
+    /// The host is told about each change.
+    private var hostOnEdit: (() -> Void)? {
+        if case .host(let onEdit) = target { return onEdit }
+        return nil
+    }
+
     /// Does no work: SwiftUI may create a model more than once for the same screen. `load` reads the file.
     /// `savesInBackground`: autosaves write the file away from the main thread, one after another (the app). Tests
     /// that read the file straight after an edit pass false, so each save is finished when the edit returns.
-    init(url: URL, savesInBackground: Bool = true) {
+    init(url: URL, savesInBackground: Bool = true, target: SaveTarget = .file) {
         self.url = url
         self.savesInBackground = savesInBackground
+        self.target = target
+    }
+
+    /// A document its host has already read and, if it is protected, unlocked (the Mac's NSDocument): it is shown
+    /// at once, with no `load()`. `password`: the one it was unlocked with; with full access every save keeps it.
+    init(document: PDFDocument, url: URL, password: String?, target: SaveTarget) {
+        self.url = url
+        self.savesInBackground = true
+        self.target = target
+        didLoad = true
+        if document.isLocked, let password { _ = document.unlock(withPassword: password) }
+        adopt(document)
+        if let password, document.isEncrypted, !document.isLocked, document.permissionsStatus == .owner {
+            setPassword(password)
+            openedPassword = password
+        }
+        if case .file = target {
+            // As `load` does: the file as it is now is the original for Revert and the baseline for conflict checks.
+            let data = try? Data(contentsOf: url)
+            original = data
+            channel.setBaseline(data.map { FileBaseline(data: $0, stamp: FileStamp.read(url)) })
+        }
+        isLoading = false
     }
 
     /// Reads the file, away from the main thread, and shows it. Only the first call does anything.
@@ -285,7 +330,7 @@ final class ReaderModel {
 
     // MARK: Text markup
 
-    func markup(_ type: PDFAnnotationSubtype, color: UIColor) {
+    func markup(_ type: PDFAnnotationSubtype, color: PlatformColor) {
         guard let selection = pdfView?.currentSelection, !(selection.string ?? "").isEmpty else {
             show(hint: "Press and hold text to select it first.")
             return
@@ -308,7 +353,7 @@ final class ReaderModel {
 
     // MARK: Placement (signatures and text)
 
-    func beginPlacing(signature image: UIImage) {
+    func beginPlacing(signature image: PlatformImage) {
         guard image.size.height > 0 else { return }
         placement = Placement(content: .image(image), aspect: image.size.width / image.size.height)
         mode = .placing
@@ -317,7 +362,7 @@ final class ReaderModel {
     func beginPlacing(text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let size = (trimmed as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+        let size = (trimmed as NSString).size(withAttributes: [.font: PlatformFont.systemFont(ofSize: 20)])
         placement = Placement(content: .text(trimmed), aspect: max(1, (size.width + 16) / (size.height + 8)))
         mode = .placing
     }
@@ -356,7 +401,7 @@ final class ReaderModel {
         case .text(let text):
             let annotation = PDFAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
             annotation.contents = text
-            annotation.font = UIFont(name: "Helvetica", size: max(6, bounds.height * 0.62)) ?? .systemFont(ofSize: max(6, bounds.height * 0.62))
+            annotation.font = PlatformFont(name: "Helvetica", size: max(6, bounds.height * 0.62)) ?? .systemFont(ofSize: max(6, bounds.height * 0.62))
             annotation.fontColor = .black
             annotation.color = .clear
             page.addAnnotation(annotation)
@@ -376,12 +421,18 @@ final class ReaderModel {
         guard let pdfView, !drawing.strokes.isEmpty else { return }
         let rect = drawing.bounds.insetBy(dx: -4, dy: -4)
         guard let page = pdfView.page(for: CGPoint(x: rect.midX, y: rect.midY), nearest: true) else { return }
-        var image = UIImage()
+        var image = PlatformImage()
         let captured = drawing
         // Render with light traits so black ink stays black on the white page in Dark Mode.
+        #if os(iOS)
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
             image = captured.image(from: rect, scale: 3)
         }
+        #else
+        (NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance {
+            image = captured.image(from: rect, scale: 3)
+        }
+        #endif
         if let annotation = PDFOperations.stamp(image, on: page, bounds: pdfView.convert(rect, to: page)) {
             commit([(page, annotation)])
         }
@@ -397,7 +448,7 @@ final class ReaderModel {
     // MARK: Shapes
 
     private(set) var shapeKind = ShapeKind.rectangle
-    var shapeColor: UIColor = Mark.ink
+    var shapeColor: PlatformColor = Mark.ink
     /// The box or line being dragged right now, in the page view: from where the finger went down to where it is.
     var boxDraft: (from: CGPoint, to: CGPoint)?
 
@@ -415,7 +466,7 @@ final class ReaderModel {
     }
 
     /// One finger now drags `kind` onto the page, until Done.
-    func beginShape(_ kind: ShapeKind, color: UIColor) {
+    func beginShape(_ kind: ShapeKind, color: PlatformColor) {
         selectedAnnotation = nil
         shapeKind = kind
         shapeColor = color
@@ -582,7 +633,7 @@ final class ReaderModel {
         return annotation
     }
 
-    static let commentColor = UIColor(red: 1, green: 0.8, blue: 0.2, alpha: 1)
+    static let commentColor = PlatformColor(red: 1, green: 0.8, blue: 0.2, alpha: 1)
 
     /// A comment being written (a new one at `point`) or opened (`comment`), shown in the comment sheet.
     struct CommentDraft: Identifiable {
@@ -857,7 +908,7 @@ final class ReaderModel {
 
     /// Puts a signature into a signature field: as large as fits, its shape kept, centred. The field itself stays
     /// an (unsigned) field; the signature is a stamp on top of it, like any placed signature.
-    func sign(_ field: PDFAnnotation, with image: UIImage) {
+    func sign(_ field: PDFAnnotation, with image: PlatformImage) {
         signingField = nil
         guard canEdit, let page = field.page, image.size.height > 0 else { return }
         let bounds = FormFields.fit(aspect: image.size.width / image.size.height, in: field.bounds, rotation: page.rotation)
@@ -1015,6 +1066,8 @@ final class ReaderModel {
     /// Writes now, on the calling thread, after any write in progress (explicit actions that need the result:
     /// Protect, Remove Password, Revert, Replace). Anything queued is dropped: this write holds the newest state.
     private func writeNow(_ data: Data, force: Bool = false) -> SaveChannel.Outcome {
+        // The host writes the file; the model never does.
+        guard hostOnEdit == nil else { return .failed }
         queuedData = nil
         let task = backgroundGuard.begin {}
         defer { task.finish() }
@@ -1034,6 +1087,12 @@ final class ReaderModel {
     /// The document's bytes as they are saved: with the password, if there is one.
     private var currentData: Data? {
         document?.dataRepresentation(options: PDFOperations.writeOptions(password: password))
+    }
+
+    /// The bytes a save writes: the document as it is now, with the password, if there is one. A host that saves
+    /// (`.host`) writes these.
+    func documentData() -> Data? {
+        currentData
     }
 
     /// Applies a write's result. Returns whether the file was written.
@@ -1064,6 +1123,10 @@ final class ReaderModel {
     @discardableResult
     func save() -> Bool {
         guard document != nil, canEdit else { return true }
+        if let hostOnEdit {
+            hostOnEdit()
+            return true
+        }
         guard saveProblem == nil else { return false }
         // Made here: the document is only touched on the main thread.
         guard let data = currentData else {
@@ -1098,6 +1161,10 @@ final class ReaderModel {
     @discardableResult
     func saveNow() -> Bool {
         guard document != nil, canEdit else { return true }
+        if let hostOnEdit {
+            hostOnEdit()
+            return true
+        }
         guard saveProblem == nil else { return false }
         guard let data = currentData else {
             errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
@@ -1337,6 +1404,7 @@ final class ReaderModel {
         record(.cropped(before))
     }
 
+    #if os(iOS)
     /// The document as it is now, in a temporary file for sharing (a file opened in place can't be shared by its own address).
     func temporaryCopy() -> URL? {
         guard let document else { return nil }
@@ -1355,6 +1423,7 @@ final class ReaderModel {
         }
         return document.write(to: copy) ? copy : nil
     }
+    #endif
 
     func show(hint text: String, for duration: Duration = .seconds(2.5)) {
         hint = text
@@ -1367,6 +1436,7 @@ final class ReaderModel {
 
     // MARK: Output
 
+    #if os(iOS)
     func printDocument() {
         guard UIPrintInteractionController.isPrintingAvailable else { return }
         let controller = UIPrintInteractionController.shared
@@ -1382,4 +1452,5 @@ final class ReaderModel {
     func showSearch() {
         pdfView?.findInteraction.presentFindNavigator(showingReplace: false)
     }
+    #endif
 }
