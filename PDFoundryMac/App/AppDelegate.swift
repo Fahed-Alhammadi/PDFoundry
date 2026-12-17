@@ -1,6 +1,6 @@
 import AppKit
 
-/// The app: installs the menu bar, answers the app-wide menu items (Tools, Help links), takes Continuity Camera
+/// The app: installs the menu bar, starts the updater, answers the app-wide menu items (Tools, Help links), takes Continuity Camera
 /// imports when no document window does, and asks about waiting redaction boxes on Quit.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Opens a web page. Tests record the pages instead.
@@ -23,6 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Appearance.applySaved()
         // Copies shared from documents with no file in an earlier run (the test host may be sharing right now).
         if !Self.isTestHost { PDFoundryDocument.removeSharedCopies() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Updates (Settings › Updates). Never in the test host: tests must not go online.
+        if !Self.isTestHost { Updater.shared.start() }
     }
 
     // MARK: Start window
@@ -55,6 +60,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// PDFoundry › About PDFoundry.
     @objc func showAboutWindow(_ sender: Any?) {
         AboutWindowController.shared.show()
+    }
+
+    /// PDFoundry › Check for Updates…: enabled while Sparkle can check.
+    @objc func checkForUpdates(_ sender: Any?) {
+        Updater.shared.checkForUpdates()
     }
 
     // MARK: Quit
@@ -137,6 +147,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return MacTools.isAvailable(tool, in: Self.frontDocument)
         case #selector(openLink(_:)):
             return menuItem.representedObject is URL
+        case #selector(checkForUpdates(_:)):
+            return Updater.shared.canCheckForUpdates
         default:
             return true
         }

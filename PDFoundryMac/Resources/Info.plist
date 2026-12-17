@@ -41,5 +41,15 @@
 	<string>public.app-category.productivity</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>orsNL/e99n2fJRLpsCiYOP05T28I/pAJxw0if9Vgrr0=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
 </dict>
 </plist>

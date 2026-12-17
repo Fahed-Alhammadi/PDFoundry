@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The Automatic updates setting (global rule §15): on by default. Off means PDFoundry looks for a new version only
-/// when asked. The updater (Task 13) reads it.
+/// when asked. `Updater` reads it.
 enum UpdateSettings {
     static let key = "autoUpdate"
 
@@ -222,21 +222,29 @@ private struct SavedGrid: View {
 
 private struct UpdateSettingsView: View {
     @AppStorage(UpdateSettings.key) private var automatic = true
+    @ObservedObject private var updater = Updater.shared
 
     var body: some View {
         Form {
             Toggle("Automatic updates", isOn: $automatic)
             Text(automatic
-                 ? "PDFoundry looks for a new version once a day and downloads it in the background. You choose when to restart."
-                 : "Off. PDFoundry looks for a new version only when you choose Check for Updates.")
+                 ? "PDFoundry looks for a new version once a day and downloads it in the background. It is installed when you quit PDFoundry or choose to install it now. PDFoundry never restarts by itself."
+                 : "Off. PDFoundry looks for a new version only when you choose Check Now or Check for Updates.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             LabeledContent("Installed", value: AboutContent.versionLabel)
+            LabeledContent("Last checked", value: Updater.lastCheckedText(updater.lastUpdateCheckDate))
+            HStack {
+                Spacer()
+                Button("Check Now") { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
+            }
             Text("Checking for updates is the only time PDFoundry uses the internet. Your documents are never sent anywhere.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 260)
+        .frame(width: 500, height: 330)
+        .onAppear { updater.refreshLastCheck() }
     }
 }

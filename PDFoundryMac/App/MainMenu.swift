@@ -4,8 +4,7 @@ import AppKit
 ///
 /// Every item goes to the first responder, so it is answered by whatever is in front: the text being typed in, the
 /// document window (`DocumentWindow`, `DocumentWindowController`), the document (`PDFoundryDocument`), the
-/// document controller, or the app delegate. An item nobody answers is disabled by AppKit: Check for Updates…
-/// (Task 13) until it is built.
+/// document controller, or the app delegate. An item nobody answers is disabled by AppKit.
 enum MainMenu {
     static func build() -> NSMenu {
         let bar = NSMenu(title: "Main Menu")
@@ -17,16 +16,13 @@ enum MainMenu {
         return bar
     }
 
-    /// Selectors answered by objects built in later tasks (no target yet: the item stays disabled).
-    static let checkForUpdates = NSSelectorFromString("checkForUpdates:")
-
     // MARK: Menus
 
     private static func appMenu() -> NSMenu {
         let name = AppInfo.name
         let menu = NSMenu(title: name)
         menu.addItem(item("About \(name)", #selector(AppDelegate.showAboutWindow(_:))))
-        menu.addItem(item("Check for Updates…", checkForUpdates))
+        menu.addItem(item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:))))
         menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(AppDelegate.showSettingsWindow(_:)), ","))
         menu.addItem(.separator())
