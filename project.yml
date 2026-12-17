@@ -6,9 +6,12 @@ options:
   createIntermediateGroups: true
 packages:
   # Updates for the Mac app (global rule §15). The iOS app has no dependencies.
+  # Pinned to the commit of tag 2.11.0, not the tag name: the release job hands the update key to Sparkle's tools
+  # (scripts/mac-package.sh checks their SHA-256 too). To update, take the new tag's commit from
+  # `git ls-remote https://github.com/sparkle-project/Sparkle refs/tags/<version>` and the tools' new hashes.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    exactVersion: 2.11.0
+    revision: bef2743ccad93e1c04e70c44cd80252d90d2637f # 2.11.0
 settings:
   base:
     SWIFT_VERSION: "6.0"

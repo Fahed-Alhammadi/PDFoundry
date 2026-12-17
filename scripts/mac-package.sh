@@ -39,6 +39,16 @@ write_appcast() { # <version>
   local zip=$OUT/PDFoundry-$version.zip
   [ -f "$zip" ] && [ -d "$APP" ] || { echo "Run the package step for $version first ($zip or $APP is missing)" >&2; exit 1; }
   [ -x "$TOOLS/generate_appcast" ] || { echo "Sparkle's tools are missing ($TOOLS)" >&2; exit 1; }
+  # The tools of Sparkle 2.11.0 (project.yml pins its commit), checked before they see the key. Update these with
+  # the package: shasum -a 256 build/SourcePackages/artifacts/sparkle/Sparkle/bin/{generate_appcast,sign_update}
+  local tool sum expected_sum
+  for tool in generate_appcast:3338899b79b5f6794614e97ef776e7321ab550ffaf2e53fd483057bc8090ecd4 \
+              sign_update:43c249771bafc3aa581228abae00731a012d324691b8292860896635050be76b; do
+    expected_sum=${tool#*:}
+    tool=${tool%%:*}
+    sum=$(shasum -a 256 "$TOOLS/$tool" | awk '{ print $1 }')
+    [ "$sum" = "$expected_sum" ] || { echo "Sparkle's $tool does not match the expected SHA-256 (got $sum)" >&2; exit 1; }
+  done
   sparkle_key() { # private (seed) or public half of the key, in Sparkle's form (base64 of the raw 32 bytes)
     node -e '
       const { createPrivateKey, createPublicKey } = require("node:crypto");
@@ -127,19 +137,27 @@ else
   echo "No notary key given (NOTARY_KEY_PATH, NOTARY_KEY_ID, NOTARY_ISSUER_ID): not notarizing. Gatekeeper will refuse this build on other Macs."
 fi
 
+NOTARY_RESULT=
+trap 'rm -f "$NOTARY_RESULT"' EXIT
+
 notarize() { # <file to submit> <file to staple>
-  local result
-  result=$(mktemp)
+  NOTARY_RESULT=$(mktemp)
   echo "Submitting $(basename "$1") to Apple's notary service (usually a few minutes)..."
+  # A failed or timed-out submission exits non-zero; the log is still fetched below when Apple gave it an id.
+  local code=0
   xcrun notarytool submit "$1" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
-    --wait --timeout 30m --output-format json > "$result"
+    --wait --timeout 30m --output-format json > "$NOTARY_RESULT" || code=$?
   local status id
-  status=$(plutil -extract status raw "$result")
-  id=$(plutil -extract id raw "$result")
-  rm -f "$result"
-  if [ "$status" != Accepted ]; then
-    echo "Notarization of $(basename "$1") finished with status: $status" >&2
-    xcrun notarytool log "$id" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" >&2 || true
+  status=$(plutil -extract status raw "$NOTARY_RESULT" 2>/dev/null || echo unknown)
+  id=$(plutil -extract id raw "$NOTARY_RESULT" 2>/dev/null || true)
+  rm -f "$NOTARY_RESULT"
+  if [ "$code" != 0 ] || [ "$status" != Accepted ]; then
+    echo "Notarization of $(basename "$1") failed (notarytool exit $code, status: $status)" >&2
+    if [ -n "$id" ]; then
+      xcrun notarytool log "$id" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" >&2 || true
+    else
+      echo "No submission id came back, so there is no notary log to show." >&2
+    fi
     exit 1
   fi
   # Apple publishes a new ticket with a delay, so stapling gets a few tries.
