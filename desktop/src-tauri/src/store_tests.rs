@@ -884,3 +884,44 @@ fn names_treat_white_space_exactly_as_javascript_does() {
         "zero-width space is not \\s either"
     );
 }
+
+/// Ported from the Electron node tests (split.test.ts) when store.ts was removed: a source that was only read once
+/// (never listed) and the open document are protected from parts like the recent files are.
+#[test]
+fn parts_never_replace_a_source_read_once_or_the_open_document() {
+    let mut t = Setup::new();
+    let source = t.file("Report.pdf", "report");
+    assert_eq!(t.store.read_once(&source).unwrap(), pdf("report").as_bytes());
+    let part = |name: &str| Part {
+        name: name.to_string(),
+        bytes: b"%PDF-1.7 part",
+    };
+    let keep = std::slice::from_ref(&source);
+    let err = t
+        .store
+        .save_parts(&t.desk, &[part("Other"), part("Report")], false, keep, "pdf")
+        .unwrap_err();
+    assert!(err.contains("the file it is made from"));
+    assert!(!t.desk.join("Other.pdf").exists(), "nothing at all is written");
+    assert_eq!(text(Path::new(&source)), pdf("report"));
+
+    let written = t
+        .store
+        .save_parts(&t.desk, &[part("Report (part 1)")], false, keep, "pdf")
+        .unwrap();
+    assert_eq!(written, vec![s(&t.desk.join("Report (part 1).pdf"))]);
+    assert!(
+        t.store.recent().is_empty(),
+        "neither the source nor the parts are listed"
+    );
+
+    let open = t.file("Open.pdf", "open");
+    t.store.remember(&open).unwrap();
+    t.store.set_current(Some(&open));
+    assert!(t
+        .store
+        .save_parts(&t.desk, &[part("Open")], false, &[], "pdf")
+        .unwrap_err()
+        .contains("the open document"));
+    assert_eq!(text(Path::new(&open)), pdf("open"));
+}

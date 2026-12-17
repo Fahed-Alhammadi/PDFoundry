@@ -30,6 +30,9 @@ tauri-plugin-dialog = "2.9.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# Tauri's own signature check, to prove the release script's signatures pass it (updater.rs tests).
+minisign-verify = "0.3.2"
+base64 = "0.23.1"
 # The mock runtime, to answer real IPC requests in tests.
 tauri = { version = "2.13.1", features = ["test"] }
 
@@ -44,3 +47,5 @@ strip = true
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
+# Updates (updater.rs). No zip support: the packages are the plain installer and AppImage.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }

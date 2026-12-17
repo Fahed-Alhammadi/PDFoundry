@@ -13,7 +13,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "test"],
-  // The Electron main process, kept only until its logic is ported to src-tauri (its node tests still import it).
-  "exclude": ["src/main"]
+  "include": ["src", "test"]
 }

@@ -26,7 +26,7 @@ The self-test and the screenshots use a temporary data folder, so they never tou
 - **Marks are PDF annotations** (`annotations.ts`): highlights, drawings, signatures, text, shapes and comments each have their own appearance, so they look the same in every other PDF reader and can be selected later to move, resize or delete them. Page numbers and watermarks are drawn into the page itself (`pagestamps.ts`).
 - **Redaction** (`redaction.ts`) replaces each redacted page with a picture of it with the areas painted black, removes the page's old content, marks and form fields, and drops every object nothing refers to before the file is written again.
 - **Make Searchable** reads scanned pages with [Tesseract.js](https://github.com/naptha/tesseract.js) (Apache 2.0) in a web worker of the window (`src/ui/ocr.ts`), using English and Arabic data from [tessdata](https://github.com/tesseract-ocr/tessdata_best) (Apache 2.0). The worker, the engine and the data ship with the app in the window's `ocr/` folder. It never downloads anything and caches nothing. The text is added invisibly over the words (`ocrtext.ts`).
-- **`src/main/`** is the main process. It owns the files (`store.ts`), updates (`updater.ts`, `updateSignature.ts`) and the window. The window can only ask for the operations listed in `handlers` in `main.ts`, and can read or save only files the user opened through a system dialog, a drop, or "Open with".
+- **`src-tauri/`** is the app side, in Rust (Tauri). It owns the files (`store.rs`), updates (`updater.rs`) and the window. The window can only ask for the operations in `commands.rs`, and can read or save only files the user opened through a system dialog, a drop, or "Open with".
 - **`src/ui/`** is the window: recent files, reader, page organizer, signatures, settings. PDFs are displayed with PDF.js and changed with pdf-lib.
 - **Typed text becomes an image** before it is stamped onto the page. The browser draws the text, so Arabic and other scripts are shaped correctly.
 - **Files are opened in place.** Nothing is copied into the app. Edits are kept in memory and written back to the same file on Save; Save As writes a new file and leaves the original alone. Closing a document, or the window, with unsaved changes asks first.
@@ -44,8 +44,8 @@ The self-test and the screenshots use a temporary data folder, so they never tou
 
 Installed apps check GitHub releases once a day and download a newer version in the background (Settings → Automatic updates turns the daily check off; Check for updates always works).
 
-- **macOS** updates are verified against the app's Developer ID signature.
-- **Windows and Linux** updates are installed only if their checksum is listed in the release's `update-signatures.json`, which is signed with an Ed25519 key. The public half is in `src/main/updateSignature.ts`.
+- **Windows** (installer) and **Linux** (AppImage) updates are installed only if their signature matches the public key in `src-tauri/tauri.conf.json`; the signature also names the version. The new version is installed when you choose Restart to update, never by itself.
+- The **.deb** package and development runs only link to the release page.
 
 ## Releasing
 

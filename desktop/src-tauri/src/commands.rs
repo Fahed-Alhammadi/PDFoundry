@@ -24,6 +24,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::dialogs::{self, Question};
 use crate::store::{resolve, Appearance, InkKind, Part, Settings, Store};
+use crate::updater::{self, Updates};
 use crate::window::{self, Arrivals};
 
 pub const MAIN_WINDOW: &str = "main";
@@ -109,6 +110,11 @@ impl AppState {
 
     pub fn set_closing(&self) {
         self.closing.store(true, Ordering::SeqCst);
+    }
+
+    /// The window stays after all (an update could not be installed): the next close asks again.
+    pub fn clear_closing(&self) {
+        self.closing.store(false, Ordering::SeqCst);
     }
 
     /// A folder the user picked (it must be resolved): the window may look into it and write new files there.
@@ -224,9 +230,26 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
             if cfg!(debug_assertions) {
                 eprintln!("pdfoundry: info: version {version}, {}, dark {dark}", platform());
             }
-            Ok(app_info(&version, &state.settings(), dark, |key| {
-                std::env::var(key).ok()
-            }))
+            let mut info = app_info(&version, &state.settings(), dark, |key| std::env::var(key).ok());
+            if let Some(updates) = app.try_state::<Updates>() {
+                info["update"] = json!(updates.state());
+                info["canUpdate"] = json!(updates.installable());
+            }
+            Ok(info)
+        }
+        // A check the user asked for always runs (on its own thread; the states arrive as `update` events).
+        "checkForUpdates" => {
+            updater::check_now(&app);
+            Ok(Value::Null)
+        }
+        // "Restart to update": the window closes as usual (asking about unsaved changes first), then the update is
+        // installed and the new version started (lib.rs, close_requested).
+        "installUpdate" => {
+            let ready = app.try_state::<Updates>().is_some_and(|u| u.request_install());
+            if let (true, Some(window)) = (ready, window) {
+                let _ = window.close();
+            }
+            Ok(Value::Null)
         }
         "open" => {
             if let Some(url) = arg(&args, 0).as_str().and_then(link) {
@@ -321,9 +344,9 @@ fn file_arg(args: &Value, index: usize) -> Result<&str, String> {
 /// commands goes through the store's queue. `devAnswer` (debug builds only) is answered at once so the dialog the
 /// self-test asks for next (routed when it arrives) finds it.
 #[cfg(debug_assertions)]
-const QUICK_CALLS: &[&str] = &["open", "copyText", "devAnswer"];
+const QUICK_CALLS: &[&str] = &["open", "copyText", "checkForUpdates", "devAnswer"];
 #[cfg(not(debug_assertions))]
-const QUICK_CALLS: &[&str] = &["open", "copyText"];
+const QUICK_CALLS: &[&str] = &["open", "copyText", "checkForUpdates"];
 
 /// The app's commands that touch files or the store.
 const STORE_COMMANDS: [&str; 9] = [
@@ -1259,12 +1282,14 @@ mod tests {
             "closeNow",
             "closeWindow",
             "reveal",
+            // After a setDocument still waiting, so the close it starts asks about unsaved changes.
+            "installUpdate",
             "anythingElse",
         ];
         for name in names {
             assert!(queued("call", &call(name)), "{name}");
         }
-        for name in ["open", "copyText"] {
+        for name in ["open", "copyText", "checkForUpdates"] {
             assert!(!queued("call", &call(name)), "{name}");
         }
         // Release builds have no devAnswer: it goes the normal way and answers "Not available yet".

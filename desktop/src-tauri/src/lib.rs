@@ -8,6 +8,7 @@ mod commands;
 mod dialogs;
 mod menu;
 mod store;
+mod updater;
 mod window;
 
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ use tauri::ipc::Invoke;
 use tauri::{AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent, Wry};
 use tauri_plugin_opener::OpenerExt;
 
+use updater::Updates;
 use window::Arrivals;
 
 use commands::{background, is_dark, lock, send, theme, AppState, Fifo, Job, Route, MAIN_WINDOW};
@@ -64,6 +66,7 @@ fn close_requested(window: &Window, api: &tauri::CloseRequestApi) {
     let state = app.state::<AppState>();
     let question = window::close_question(&state.document(), state.closing());
     let Some(question) = question else {
+        install_update(&app, api);
         return;
     };
     api.prevent_close();
@@ -88,9 +91,27 @@ fn close_requested(window: &Window, api: &tauri::CloseRequestApi) {
                     }
                 }));
             }
-            window::CloseAction::Stay => {}
+            window::CloseAction::Stay => app.state::<Updates>().cancel_install(),
         }
     });
+}
+
+/// The window may close now. If the user chose "Restart to update", the update is installed instead and the new
+/// version started: on Windows the installer takes over (this process ends, the installer starts the app again); the
+/// AppImage is replaced and the app restarted. If that fails the window stays and Settings says why.
+fn install_update(app: &AppHandle, api: &tauri::CloseRequestApi) {
+    let updates = app.state::<Updates>();
+    if !updates.install_requested() {
+        return;
+    }
+    api.prevent_close();
+    match updates.install(|state| send(app, "update", serde_json::json!(state))) {
+        Ok(()) => app.restart(),
+        Err(e) => {
+            eprintln!("pdfoundry: the update could not be installed: {e}");
+            app.state::<AppState>().clear_closing();
+        }
+    }
 }
 
 /// Files dropped on the window: the web view never sees their paths, so they are listed here and sent as `opened`.
@@ -173,7 +194,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(queue)
+        .manage(Updates::new(updater::this_build_installable()))
         .manage(Mutex::new(Arrivals::default()))
         .invoke_handler(move |invoke| {
             let message = &invoke.message;
@@ -241,6 +264,10 @@ pub fn run() {
                 .build()?;
             window.set_background_color(Some(background(is_dark(&window))))?;
             window.show()?;
+            // The daily check (release builds; a development run checks only when asked).
+            if !cfg!(debug_assertions) {
+                updater::start(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| match event {
