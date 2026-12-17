@@ -37,7 +37,10 @@ extension PlatformImage {
         cgImage
         #else
         // A bitmap representation holds the full-size pixels; `cgImage(forProposedRect:)` could scale to points.
-        if let bitmap = representations.lazy.compactMap({ $0 as? NSBitmapImageRep }).first, let image = bitmap.cgImage {
+        // With several (1x and 2x), the one with the most pixels.
+        let bitmaps = representations.compactMap { $0 as? NSBitmapImageRep }
+        if let bitmap = bitmaps.max(by: { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }),
+           let image = bitmap.cgImage {
             return image
         }
         return cgImage(forProposedRect: nil, context: nil, hints: nil)
@@ -100,11 +103,17 @@ nonisolated enum ImageRenderer {
         let alpha: CGImageAlphaInfo = opaque ? .noneSkipLast : .premultipliedLast
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: alpha.rawValue)
-        else { return NSImage(size: size) }
+        else {
+            assertionFailure("ImageRenderer: no bitmap context for \(width)x\(height)")
+            return NSImage(size: size)
+        }
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: scale, y: -scale)
         withGraphicsContext(context) { draw(context) }
-        guard let cgImage = context.makeImage() else { return NSImage(size: size) }
+        guard let cgImage = context.makeImage() else {
+            assertionFailure("ImageRenderer: the bitmap context made no image")
+            return NSImage(size: size)
+        }
         return NSImage(cgImage: cgImage, scale: scale)
         #endif
     }

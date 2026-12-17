@@ -27,6 +27,7 @@ enum ShapeKind: CaseIterable {
     }
 
     /// The stroke colours: graphite ink (the default) and the four highlight colours, solid so a 2 pt line shows.
+    #if os(iOS)
     static let colors: [(name: String, color: PlatformColor)] = [
         ("Graphite", Mark.ink),
         ("Yellow", light(.systemYellow)),
@@ -37,16 +38,19 @@ enum ShapeKind: CaseIterable {
 
     /// The colour as it is in Light Mode, so a mark looks the same whatever the device's appearance.
     private static func light(_ color: PlatformColor) -> PlatformColor {
-        #if os(iOS)
         color.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
-        #else
-        var resolved = color
-        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
-            resolved = color.usingColorSpace(.sRGB) ?? color
-        }
-        return resolved
-        #endif
     }
+    #else
+    /// The same colours iOS resolves in Light Mode (sRGB, read from iOS 26), so a shape drawn on the Mac stores the
+    /// same colour as on iPhone and iPad. macOS's own system colours have other hues.
+    static let colors: [(name: String, color: PlatformColor)] = [
+        ("Graphite", Mark.ink),
+        ("Yellow", PlatformColor(srgbRed: 255 / 255, green: 204 / 255, blue: 0 / 255, alpha: 1)),
+        ("Green", PlatformColor(srgbRed: 52 / 255, green: 199 / 255, blue: 89 / 255, alpha: 1)),
+        ("Pink", PlatformColor(srgbRed: 255 / 255, green: 45 / 255, blue: 85 / 255, alpha: 1)),
+        ("Blue", PlatformColor(srgbRed: 0 / 255, green: 136 / 255, blue: 255 / 255, alpha: 1)),
+    ]
+    #endif
 
     static let lineWidth: CGFloat = 2
 
