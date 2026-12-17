@@ -14,17 +14,41 @@ updates:
       android-minor:
         update-types: [minor, patch]
 
-  # Desktop app (Electron)
+  # Windows and Linux app, window side (TypeScript, pdf.js, pdf-lib, tesseract.js, Tauri's JS API and CLI)
   - package-ecosystem: npm
     directory: /desktop
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "Desktop deps" }
     ignore:
-      # @types/node follows the Node major the code runs on (the one Electron ships).
+      # @types/node follows the Node major the build scripts and tests run on (24 in desktop.yml).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
       desktop-minor:
+        update-types: [minor, patch]
+
+  # Windows and Linux app, Rust side (Tauri and its plugins)
+  - package-ecosystem: cargo
+    directory: /desktop/src-tauri
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: "Desktop Rust deps" }
+    ignore:
+      # The web view crates the debug-only screenshot code calls (src/dev.rs) must stay at the versions Tauri itself
+      # is built on, or the web view types no longer match; they move with a Tauri update, by hand.
+      - dependency-name: "webview2-com"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "windows"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "webkit2gtk"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "cairo-rs"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "objc2*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "block2"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      desktop-rust-minor:
         update-types: [minor, patch]
 
   # GitHub Actions used by the workflows

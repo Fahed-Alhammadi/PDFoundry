@@ -1,15 +1,25 @@
-# Desktop app: macOS is the native app (PDFoundryMac, Swift/SwiftUI); Windows and Linux are the Electron app in
-# desktop/. Runs when either changes.
-#   - every push / pull request: Electron type-check, unit tests, the app's self-test in a real window and unsigned
-#     packages on Windows and Linux; the Mac app's tests on macOS (Xcode 27)
-#   - tag desktop-X.Y.Z: the Mac app signed with the Developer ID certificate, notarized and stapled, with appcast.xml
-#     for its updater (Sparkle) (scripts/mac-package.sh), then the GitHub release titled vX.Y.Z with every package,
-#     the latest*.yml files the Windows and Linux apps update from (scripts/github-release.sh,
-#     desktop/src/main/updater.ts), plus update-signatures.json(.sig) (scripts/sign-update.mjs): Windows and Linux
-#     apps install only updates listed in it.
-# Release secrets live in the `desktop-release` environment, which only desktop-* tags may use. Only the macos job
-# uses it, and only for a tag. Notarization uses the repository's App Store Connect API key.
-# Windows and Linux packages are not code-signed.
+# Desktop apps: macOS is the native app (PDFoundryMac, Swift/SwiftUI); Windows and Linux are the Tauri app in desktop/
+# (Rust in desktop/src-tauri, the window in desktop/src). Runs when either changes.
+#   - every push / pull request / manual run (no secrets needed):
+#       test      version check (scripts/check-desktop-version.sh), type check and unit tests of the window, rustfmt,
+#                 clippy and cargo test of the Rust side (Ubuntu)
+#       audit     cargo audit and npm audit --omit=dev; also weekly, when the run opens one issue for an advisory
+#       selftest  the app's own checks in a real window (debug build) on Windows and on Linux (Xvfb), plus the
+#                 screenshots as an artifact; on Windows also clippy and cargo test
+#       package   unsigned packages: Windows x64 and arm64 (NSIS setup .exe), Linux x64 and arm64 (AppImage, .deb),
+#                 named PDFoundry-X.Y.Z-<os>-<arch>.<ext>
+#       macos     the Mac app's tests (Xcode 27)
+#   - tag desktop-X.Y.Z, after all of the above: the macos job signs the Mac app with the Developer ID certificate,
+#     notarizes and staples it, and writes appcast.xml for its updater (Sparkle) (scripts/mac-package.sh). The release
+#     job signs the Windows installers and Linux AppImages for their updater and writes latest.json
+#     (desktop/scripts/tauri-update.mjs), then publishes the GitHub release titled vX.Y.Z, marked Latest, with every
+#     package and both feeds (scripts/github-release.sh).
+# Release secrets live in the `desktop-release` environment, which only desktop-* tags may use. The macos job uses it
+# only for a tag; the release job only runs for a tag. The update key reaches exactly two steps: the Sparkle feed and
+# the Tauri signatures, and both scripts refuse a key that does not match the public key in the app. Notarization uses
+# the repository's App Store Connect API key. Windows and Linux packages are not code-signed.
+# The Electron app (1.x) read latest*.yml, which 2.0.0 no longer ships: it does not update itself to 2.0.0 (no users,
+# so nothing is migrated; docs/superpowers/specs/2026-12-17-tauri-windows-linux-design.md).
 name: Desktop
 
 on:
@@ -25,56 +35,133 @@ on:
       - 'project.yml'
       - 'scripts/mac-package.sh'
       - 'scripts/github-release.sh'
-      - 'scripts/sign-update.mjs'
+      - 'scripts/check-desktop-version.sh'
       - '.github/workflows/desktop.yml'
   pull_request:
     paths: *paths
+  schedule:
+    - cron: '41 5 * * 1' # Mondays: the audit job only
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-desktop-${{ github.ref }}
+  group: ${{ github.workflow }}-desktop-${{ github.ref }}-${{ github.event_name }}
 
-# Read-only token by default; the release job asks for more itself.
+# Read-only token by default; a job that needs more asks for it itself.
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Release tag matches the version in the files
-        if: github.ref_type == 'tag'
-        run: |
-          version=$(node -p "require('./desktop/package.json').version")
-          [ "$GITHUB_REF_NAME" = "desktop-$version" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match version $version in desktop/package.json."; exit 1; }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - name: Type-check and unit tests
+      # package.json, tauri.conf.json, Cargo.toml and the Mac target agree; for a tag, also with the tag.
+      - name: Versions
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            scripts/check-desktop-version.sh "$GITHUB_REF_NAME"
+          else
+            scripts/check-desktop-version.sh
+          fi
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (branch, 2026-12-10)
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri
+      # The build type-checks the window (tsc) and writes out/ui, which the Rust side embeds: it comes before cargo.
+      - name: Window type check, build and unit tests
         working-directory: desktop
         run: |
           npm ci
-          npm run typecheck
+          npm run build
           npm test
+      - name: rustfmt
+        working-directory: desktop/src-tauri
+        run: cargo fmt --check
+      - name: clippy
+        working-directory: desktop/src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+      # The updater tests run desktop/scripts/tauri-update.mjs, so node must be on PATH (setup-node above).
+      - name: cargo test
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
 
-  package:
+  # Every run, and weekly on its own: a new advisory can appear without a change here. Fails on vulnerabilities only
+  # ("unmaintained" warnings are printed). Fix what it finds before a release (the release job needs it).
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The weekly run opens an issue when it finds an advisory.
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-audit@0.23.0
+      # Fetched first, so a fetch failure does not count as an advisory below.
+      - name: Fetch the advisory database
+        run: git clone --depth 1 https://github.com/rustsec/advisory-db.git ~/.cargo/advisory-db
+      - name: cargo audit
+        id: cargo
+        run: cargo audit --no-fetch --file desktop/src-tauri/Cargo.lock
+      - name: npm audit (what the app ships)
+        id: npm
+        if: always()
+        working-directory: desktop
+        run: npm audit --omit=dev
+      # Only when an audit itself failed (not an install or a database fetch). One open issue at a time: a later
+      # weekly failure with the issue still open adds nothing.
+      - name: Open an issue for the advisory
+        if: >-
+          always() && github.event_name == 'schedule' &&
+          (steps.cargo.outcome == 'failure' || steps.npm.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Security audit: vulnerable desktop dependency"
+          open="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq 'length')"
+          if [ "$open" != "0" ]; then echo "An audit issue is already open"; exit 0; fi
+          gh issue create --title "$title" \
+            --body "The weekly \`cargo audit\` / \`npm audit --omit=dev\` of desktop/ found an advisory: $RUN_URL"
+
+  # The app's own checks (src/ui/demo.ts) in a debug build with the development identifier and a throwaway data
+  # folder (desktop/scripts/selftest.mjs). On Linux the script runs the app under Xvfb with its own session bus.
+  selftest:
+    if: github.event_name != 'schedule'
     needs: test
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            target: win
-          - os: ubuntu-24.04
-            target: linux
+        os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -87,44 +174,147 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - name: Linux build and display dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb xauth dbus
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (branch, 2026-12-10)
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri
+      - run: npm ci
+        working-directory: desktop
+      - name: Self-test
+        working-directory: desktop
+        run: npm run selftest
+      # The same checks fill a throwaway library and save each screen (for the website and README).
+      - name: Screenshots
+        working-directory: desktop
+        env:
+          PDFOUNDRY_SHOTS_DIR: ${{ runner.temp }}/screenshots
+        run: node scripts/selftest.mjs --screenshots --no-build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots-${{ runner.os }}
+          path: ${{ runner.temp }}/screenshots/*.png
+          retention-days: 14
+          if-no-files-found: error
+      # The Windows-only Rust code (web view capture, paths that ignore case) is linted and tested here.
+      - name: clippy (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop/src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: cargo test (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
+
+  # Release builds, not signed (Windows code signing is not used, §15). The updater signatures are made by the release
+  # job, which holds the key; these builds never see it.
+  package:
+    if: github.event_name != 'schedule'
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            bundles: nsis
+          # Cross-compiled on x64 Windows with the MSVC ARM64 tools and clang (ring) the image has.
+          - name: windows-arm64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
+          - name: linux-x64
+            os: ubuntu-24.04
+            bundles: appimage,deb
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            bundles: appimage,deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (branch, 2026-12-10)
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri
+          key: ${{ matrix.name }}
       - run: npm ci
         working-directory: desktop
 
-      # The app's own checks, in a real window on this system.
-      - name: Self-test
-        working-directory: desktop
-        run: |
-          if [ "${{ matrix.target }}" = linux ]; then xvfb-run -a npm run selftest; else npm run selftest; fi
-
+      # `tauri build` runs `npm run build` first (beforeBuildCommand). linuxdeploy (AppImage) runs without FUSE.
       - name: Build packages
         working-directory: desktop
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run dist:${{ matrix.target }} -- --publish never
+          TARGET: ${{ matrix.target }}
+          BUNDLES: ${{ matrix.bundles }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: npx tauri build --ci --bundles "$BUNDLES" ${TARGET:+--target "$TARGET"}
 
       # Make Searchable must work in the package itself: its engine files and language data, offline.
       - name: Check OCR in the package
         working-directory: desktop
         run: node scripts/check-package-ocr.mjs
 
+      # The names the release and the updater feed use (desktop/scripts/tauri-update.mjs, scripts/github-release.sh).
+      - name: Name the packages
+        working-directory: desktop
+        env:
+          TARGET: ${{ matrix.target }}
+          NAME: ${{ matrix.name }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          bundle="src-tauri/target/${TARGET:+$TARGET/}release/bundle"
+          mkdir -p release-files
+          one() { # <bundle folder> <extension>: exactly one such file, copied under its release name
+            local found=("$bundle/$1"/*."$2")
+            [ ${#found[@]} = 1 ] && [ -f "${found[0]}" ] ||
+              { echo "::error::expected one .$2 in $bundle/$1, found: ${found[*]}"; exit 1; }
+            cp "${found[0]}" "release-files/PDFoundry-$v-$NAME.$2"
+          }
+          case $NAME in
+            windows-*) one nsis exe ;;
+            linux-*) one appimage AppImage; one deb deb ;;
+          esac
+          ls -l release-files
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-${{ matrix.target }}
-          path: |
-            desktop/dist/*.exe
-            desktop/dist/*.AppImage
-            desktop/dist/*.deb
-            desktop/dist/*.blockmap
-            desktop/dist/latest*.yml
+          name: desktop-${{ matrix.name }}
+          path: desktop/release-files/*
           if-no-files-found: error
 
   # macOS: the native app (target PDFoundryMac, Swift/SwiftUI), built with Xcode 27. Every run: its tests. For a tag it
-  # runs in the desktop-release environment after Windows and Linux: scripts/mac-package.sh signs the app with the
-  # Developer ID certificate, notarizes and staples it, makes PDFoundry-X.Y.Z.dmg and .zip, and writes appcast.xml (the
-  # Sparkle feed, signed with the update key). Then it signs the list of every package of the release for the
-  # Windows and Linux updater.
+  # runs in the desktop-release environment: scripts/mac-package.sh signs the app with the Developer ID certificate,
+  # notarizes and staples it, makes PDFoundry-X.Y.Z.dmg and .zip, and writes appcast.xml (the Sparkle feed, signed with
+  # the update key).
   macos:
-    needs: [test, package]
+    if: github.event_name != 'schedule'
+    needs: test
     runs-on: xcode-27
     timeout-minutes: 60
     environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
@@ -138,7 +328,7 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: '^27.0'
-      # Node converts the update key for Sparkle (scripts/mac-package.sh) and signs the update list.
+      # Node converts the update key for Sparkle (scripts/mac-package.sh).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -227,34 +417,14 @@ jobs:
             dist-mac/appcast.xml
           if-no-files-found: error
 
-      # update-signatures.json lists the SHA-512 of every package of the release (win + linux + the mac artifact just
-      # uploaded); the Windows and Linux apps check it before installing.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: github.ref_type == 'tag'
-        with:
-          pattern: desktop-*
-          path: ${{ runner.temp }}/signed
-          merge-multiple: true
-      - name: Sign the update list
-        if: github.ref_type == 'tag'
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-          SIGNED: ${{ runner.temp }}/signed
-        run: |
-          node scripts/sign-update.mjs "$SIGNED" io.pdfoundry.desktop "${GITHUB_REF_NAME#desktop-}" desktop/src/main/updateSignature.ts
-          mkdir -p "$RUNNER_TEMP/sig" && mv "$SIGNED"/update-signatures.json* "$RUNNER_TEMP/sig"/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag'
-        with:
-          name: desktop-signatures
-          path: ${{ runner.temp }}/sig/update-signatures.json*
-          if-no-files-found: error
-
+  # Tag only, after every check and package. It runs in the desktop-release environment for the update key, which
+  # only the signing step gets.
   release:
-    needs: [package, macos]
+    needs: [test, audit, selftest, package, macos]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    environment: desktop-release
     permissions:
       contents: write
     steps:
@@ -262,11 +432,34 @@ jobs:
         with:
           fetch-depth: 0 # tags + history for the release notes
           persist-credentials: false # gh gets the token through GH_TOKEN only
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Release tag matches every desktop version
+        run: scripts/check-desktop-version.sh "$GITHUB_REF_NAME"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-*
           path: assets
           merge-multiple: true
+
+      # minisign signatures (<file>.sig) made with the project's update key for the files the Windows and Linux apps
+      # update from. The script refuses a key whose public half is not the one in tauri.conf.json and never prints it.
+      - name: Sign the Windows and Linux updates
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          [ -n "$UPDATE_SIGNING_KEY" ] || { echo "::error::A release secret is not set"; exit 1; }
+          v="${GITHUB_REF_NAME#desktop-}"
+          for f in windows-x64.exe windows-arm64.exe linux-x64.AppImage linux-arm64.AppImage; do
+            node desktop/scripts/tauri-update.mjs sign "assets/PDFoundry-$v-$f" "$v"
+          done
+
+      # latest.json: the feed the apps read from releases/latest/download/latest.json. Checks every signature against
+      # the app's public key, its file and the version first. No key needed.
+      - name: Write the update feed for Windows and Linux
+        run: node desktop/scripts/tauri-update.mjs latest "${GITHUB_REF_NAME#desktop-}" assets
+
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

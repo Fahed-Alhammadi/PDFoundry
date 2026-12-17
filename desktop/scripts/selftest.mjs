@@ -9,8 +9,9 @@
 // view's own data. So the installed PDFoundry and its documents are never touched, and nothing is left behind.
 //
 // Options: --reopen (only the close-and-reopen check), --screenshots, --no-build (use the binary already built).
-// PDFOUNDRY_APP=<binary> starts that binary instead of building one. On Linux without a display the app runs under
-// xvfb-run. Needs `npm run build` first (the window's files are built into the binary).
+// PDFOUNDRY_APP=<binary> starts that binary instead of building one. On Linux without a display (CI) the app runs under
+// xvfb-run, with WebKitGTK's GPU paths off (Xvfb has none), and under dbus-run-session when there is no session bus
+// (the single-instance check needs one). Needs `npm run build` first (the window's files are built into the binary).
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -61,14 +62,39 @@ if (reopen) env.PDFOUNDRY_REOPEN = result;
 else env.PDFOUNDRY_SELFTEST = result;
 if (shotsDir) env.PDFOUNDRY_SHOTS = shotsDir;
 
-// Linux CI runners have no display: a virtual one, larger than the window.
+// Linux CI runners have no display: a virtual one, larger than the window. WebKitGTK's DMA-BUF renderer and
+// compositing need a GPU that Xvfb does not have (the window stays blank or the web process fails without these).
+// No session bus either: the single-instance plugin registers the app on D-Bus, so the run gets its own bus.
 const headless = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-const [command, args] = headless ? ['xvfb-run', ['-a', '-s', '-screen 0 1600x1000x24', binary]] : [binary, []];
+let [command, args] = [binary, []];
+if (headless) {
+  env.WEBKIT_DISABLE_DMABUF_RENDERER = '1';
+  env.WEBKIT_DISABLE_COMPOSITING_MODE = '1';
+  [command, args] = ['xvfb-run', ['-a', '-s', '-screen 0 1600x1000x24', binary]];
+  if (!process.env.DBUS_SESSION_BUS_ADDRESS) {
+    if (spawnSync('dbus-run-session', ['--version'], { stdio: 'ignore' }).status !== 0) {
+      rmSync(work, { recursive: true, force: true });
+      fail('dbus-run-session is missing (package dbus).');
+    }
+    [command, args] = ['dbus-run-session', ['--', command, ...args]];
+  }
+}
 
 const started = Date.now();
 // Its own process group (not on Windows), so a timeout stops the app and anything it started, and nothing else.
 const child = spawn(command, args, { env, cwd: work, stdio: 'inherit', detached: !windows });
 
+/** Ends whatever is left of the run's process group (POSIX): the app's helpers, Xvfb, the session bus. */
+function killGroup() {
+  if (windows) return;
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {}
+}
+
+// SIGTERM first; if the app is still there 5 s later, SIGKILL. The exit handler below waits for the app, so this
+// timer gets its turn.
+let killTimer;
 function stop() {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (windows) {
@@ -80,11 +106,7 @@ function stop() {
   } catch {
     child.kill('SIGTERM');
   }
-  setTimeout(() => {
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch {}
-  }, 5000).unref();
+  killTimer ??= setTimeout(killGroup, 5000);
 }
 
 let timedOut = false;
@@ -93,13 +115,25 @@ const timer = setTimeout(() => {
   console.error(`The self-test did not finish within ${LIMIT_MS / 60_000} minutes.`);
   stop();
 }, LIMIT_MS);
+// Ctrl+C: stop the app, then the exit handler exits (130). A second Ctrl+C leaves at once.
+let interrupted = false;
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+  if (interrupted) {
+    killGroup();
+    process.exit(130);
+  }
+  interrupted = true;
   stop();
-  process.exit(130);
 });
 
 child.on('exit', (code, signal) => {
   clearTimeout(timer);
+  clearTimeout(killTimer);
+  killGroup();
+  if (interrupted) {
+    rmSync(work, { recursive: true, force: true });
+    process.exit(130);
+  }
   let failed = true;
   if (!timedOut && existsSync(result)) {
     let parsed;
