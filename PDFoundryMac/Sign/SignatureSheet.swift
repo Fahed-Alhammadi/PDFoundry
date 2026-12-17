@@ -113,14 +113,14 @@ final class SignatureSheetModel {
     /// out too large, shows `unreadable` / `tooLarge`. Either way the sheet stays where it was. A newer pick wins
     /// over one still decoding.
     func open(size: Int? = nil, _ read: @escaping @Sendable () async -> Data?) async {
-        picks += 1
-        let pick = picks
-        error = nil
+        // Refused before anything changes, so a good picture still decoding is not lost.
         if let size, size > Self.maxBytes {
-            working = false
             error = Self.tooLarge
             return
         }
+        picks += 1
+        let pick = picks
+        error = nil
         working = true
         let limit = Self.maxBytes
         let decoded = await Task.detached(priority: .userInitiated) { () -> Result<SignatureImage.Bitmap, OpenError> in

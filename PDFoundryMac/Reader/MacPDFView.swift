@@ -214,9 +214,11 @@ final class ReaderCanvasView: NSView {
     /// How long a Tab out of a field waits for PDFKit before clicking the next field.
     static let tabWait = Duration.milliseconds(150)
 
-    /// The PDFView itself has the keyboard: no field editor, no other control.
+    /// The PDFView has the keyboard (itself, or one of its own views such as the document view PDFKit may leave it
+    /// on when an editor closes), and no text editor does: no field is being edited, and nothing outside it took over.
     private var keyboardIsWithPDFView: Bool {
-        window?.firstResponder === pdfView
+        guard let responder = window?.firstResponder as? NSView, !(responder is NSText) else { return false }
+        return responder === pdfView || responder.isDescendant(of: pdfView)
     }
 
     /// Scrolls `widget` into view and clicks its middle, so PDFKit starts editing it as for a real click.

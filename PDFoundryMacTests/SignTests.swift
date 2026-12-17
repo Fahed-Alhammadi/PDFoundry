@@ -227,12 +227,25 @@ struct SignTests {
         await sheet.open { [data = signaturePhoto()] in data }
         let shown = try #require(sheet.result)
 
+        // A refused pick doesn't drop a good one still decoding.
+        let pending = Task { await sheet.open { [data = signaturePhoto(width: 700)] in
+            try? await Task.sleep(for: .milliseconds(200))
+            return data
+        } }
+        try await Task.sleep(for: .milliseconds(20))
+        await sheet.open(size: 50 * 1024 * 1024 + 1) { Data() }
+        #expect(sheet.error == "This image is larger than 50 MB.")
+        await pending.value
+        let replaced = try #require(sheet.result)
+        #expect(replaced !== shown, "the earlier good pick still arrived")
+        let current = replaced
+
         // A dropped or chosen file over 50 MB: refused by its size, before it is read.
         let reads = ReadCounter()
         await sheet.open(size: 50 * 1024 * 1024 + 1) { reads.count(); return Data() }
         #expect(reads.value == 0)
         #expect(sheet.error == "This image is larger than 50 MB.")
-        #expect(sheet.screen == .preview && sheet.result === shown, "the sheet stays where it was")
+        #expect(sheet.screen == .preview && sheet.result === current, "the sheet stays where it was")
 
         // A real file: its size comes from the file system (a sparse file, so nothing big is written).
         let big = folder.appending(path: "Big.png")
@@ -243,13 +256,13 @@ struct SignTests {
         sheet.error = nil
         await sheet.open(file: big)
         #expect(sheet.error == "This image is larger than 50 MB.")
-        #expect(sheet.result === shown)
+        #expect(sheet.result === current)
 
         // Data whose size wasn't known beforehand is checked once read.
         sheet.error = nil
         await sheet.open { Data(count: 50 * 1024 * 1024 + 1) }
         #expect(sheet.error == "This image is larger than 50 MB.")
-        #expect(sheet.screen == .preview && sheet.result === shown)
+        #expect(sheet.screen == .preview && sheet.result === current)
         try? FileManager.default.removeItem(at: big)
     }
 
@@ -455,6 +468,11 @@ struct SignTests {
         let pdf = try #require(model.document)
         let page = try #require(pdf.page(at: 0))
         let name = try #require(FormFields.widgets(in: pdf).first { $0.fieldName == "name" })
+        // A third text field, low on the page, so Tab and Shift-Tab from "name" land on different fields.
+        let city = PDFAnnotation(bounds: CGRect(x: 72, y: 200, width: 300, height: 24), forType: .widget, withProperties: nil)
+        city.widgetFieldType = .text
+        city.fieldName = "city"
+        page.addAnnotation(city)
         canvas.focusField = { widget, _ in focused(widget.fieldName) }
         // The test window is never key; the real check is `isKeyWindow && NSApp.isActive`.
         canvas.isActiveWindow = { true }
@@ -475,15 +493,27 @@ struct SignTests {
         for _ in 0..<60 where focused.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         #expect(focused == ["notes"])
 
-        // Shift-Tab goes back (round to "notes" again from "name": there are two fields).
+        // Shift-Tab goes back: from "name", the first field, round to the last one.
         fixture.end(.backtab)
         for _ in 0..<60 where focused.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(focused == ["notes", "notes"])
+        #expect(focused == ["notes", "city"])
 
         // Return or a click elsewhere moves nowhere.
         fixture.end(.return)
         try await Task.sleep(for: .milliseconds(400))
         #expect(focused.count == 2)
+    }
+
+    @Test func tabWorksWhenPDFKitLeavesTheKeyboardOnItsDocumentView() async throws {
+        var focused: [String?] = []
+        let fixture = try tabFixture { focused.append($0) }
+        defer { fixture.close() }
+        let documentView = try #require(fixture.canvas.pdfView.documentView)
+        fixture.window.makeFirstResponder(documentView)
+        #expect(fixture.window.firstResponder === documentView)
+        fixture.end(.tab)
+        for _ in 0..<60 where focused.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(focused == ["notes"])
     }
 
     @Test func tabDoesNotClickInAWindowThatIsNotActive() async throws {
