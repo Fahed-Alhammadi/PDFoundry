@@ -8,3 +8,4 @@ Safer saving and new tools:
 • Pin documents to the top of the Documents list.
 • Crop pages in the page organizer.
 • A new About screen, with the license and these notes readable offline.
+• Fixed: title and author set in Document Info are kept when you save.

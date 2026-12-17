@@ -185,6 +185,15 @@ struct SmallFeatureTests {
         #expect(model.info.title == "Lease")
     }
 
+    /// PDFKit leaves title and author out when it writes a PDF that was read without an information dictionary.
+    @Test func infoIsKeptForAFileThatHadNoInformationDictionary() async throws {
+        let (model, _, url) = try await open()
+        model.setInfo(DocumentInfo.Editable(title: "Lease", author: "Fahed", subject: "", keywords: ""))
+        let saved = try #require(PDFDocument(url: url))
+        #expect(saved.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String == "Lease")
+        #expect(saved.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String == "Fahed")
+    }
+
     @Test func infoDescribesTheFile() async throws {
         let (model, _, _) = try await open()
         let info = model.info

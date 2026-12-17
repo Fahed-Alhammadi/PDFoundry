@@ -1110,7 +1110,8 @@ final class ReaderModel {
 
     /// The document's bytes as they are saved: with the password, if there is one.
     private var currentData: Data? {
-        document?.dataRepresentation(options: PDFOperations.writeOptions(password: password))
+        guard let document, let data = document.dataRepresentation(options: PDFOperations.writeOptions(password: password)) else { return nil }
+        return PDFOperations.keepingInfo(of: document, in: data, password: password)
     }
 
     /// The bytes a save writes: the document as it is now, with the password, if there is one. A host that saves

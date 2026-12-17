@@ -59,6 +59,30 @@ nonisolated final class ImageStampAnnotation: PDFAnnotation {
 }
 
 enum PDFOperations {
+    /// PDFKit leaves out the document's information (title, author, subject, keywords) when it writes a PDF that
+    /// was read without an information dictionary, so a Document Info change to such a file would be lost. Such
+    /// bytes are read once more (now with a dictionary) and written again with the information. Bytes that already
+    /// carry it are returned as they are. PDFKit gives an open document no way to gain the dictionary before the
+    /// first write (setting `documentAttributes`, or the Quartz Title/Author write options, both tried), so the second
+    /// write is unavoidable for such files; it happens only while the information is non-empty.
+    static func keepingInfo(of document: PDFDocument?, in data: Data, password: String?) -> Data {
+        guard let attributes = document?.documentAttributes else { return data }
+        let wanted = DocumentInfo.Editable(attributes)
+        guard wanted != DocumentInfo.Editable(), let written = PDFDocument(data: data) else { return data }
+        var writtenPassword: String?
+        if written.isEncrypted {
+            guard let password, written.isLocked ? written.unlock(withPassword: password) : true else { return data }
+            writtenPassword = password
+        }
+        let current = written.documentAttributes ?? [:]
+        guard DocumentInfo.Editable(current) != wanted else { return data }
+        // Reading back what PDFKit wrote loses checkbox and radio on-names (see `FormFields.repair`); they are put
+        // back, as the reader does after every read, before the bytes are written again.
+        FormFields.repair(written)
+        written.documentAttributes = DocumentInfo.attributes(current, setting: wanted)
+        return written.dataRepresentation(options: PDFOperations.writeOptions(password: writtenPassword)) ?? data
+    }
+
     /// Options for writing a document: with a password, it is encrypted, and the password is both the user (open)
     /// and the owner password, with every permission allowed. PDFKit chooses the cipher (AES-128). Without one,
     /// no options, so the file is written unencrypted.
