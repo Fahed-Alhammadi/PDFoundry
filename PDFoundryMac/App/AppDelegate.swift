@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.servicesMenu = menu.items.first?.submenu?.item(withTitle: "Services")?.submenu
         NSApp.windowsMenu = menu.item(withTitle: "Window")?.submenu
         NSApp.helpMenu = menu.item(withTitle: "Help")?.submenu
+        // Copies shared from documents with no file in an earlier run (the test host may be sharing right now).
+        if !Self.isTestHost { PDFoundryDocument.removeSharedCopies() }
     }
 
     // MARK: Start window

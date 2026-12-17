@@ -566,6 +566,8 @@ final class ReaderModel {
         #if os(macOS)
         /// Protect with Password… (the Mac asks about waiting boxes before Protect as well as Remove Password).
         case protect
+        /// File › Print… and Share: the boxes are not printed or shared before they are applied or discarded.
+        case print, share
         #endif
     }
 

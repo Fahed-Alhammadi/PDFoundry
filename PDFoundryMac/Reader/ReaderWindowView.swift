@@ -97,6 +97,11 @@ private struct ReaderContent: View {
                 await state.protect(password: password, warningOn: window)
             }
         }
+        .sheet(isPresented: $state.showInfo) {
+            if let info = state.documentInfo() {
+                InfoSheet(info: info, canEdit: model.canEdit) { state.saveInfo($0) }
+            }
+        }
         .confirmationDialog("Remove the password from “\(state.documentName())”?", isPresented: $state.askToRemovePassword) {
             Button("Remove Password", role: .destructive) { state.removePassword() }
             Button("Cancel", role: .cancel) {}

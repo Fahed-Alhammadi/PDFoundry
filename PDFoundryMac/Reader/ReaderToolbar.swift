@@ -2,7 +2,7 @@ import AppKit
 
 /// The document window's toolbar: sidebar, the modes (Markup, Fill & Sign, Pages), Undo and Redo, Find and
 /// Document Info. Customizable like any Mac toolbar; the arrangement is remembered.
-final class ReaderToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
+final class ReaderToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate, NSSharingServicePickerToolbarItemDelegate {
     static let sidebar = NSToolbarItem.Identifier("sidebar")
     static let markup = NSToolbarItem.Identifier("markup")
     static let fillSign = NSToolbarItem.Identifier("fillSign")
@@ -11,9 +11,10 @@ final class ReaderToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
     static let redo = NSToolbarItem.Identifier("redo")
     static let find = NSToolbarItem.Identifier("find")
     static let info = NSToolbarItem.Identifier("info")
+    static let share = NSToolbarItem.Identifier("share")
 
     /// The toolbar's own items, in their default order.
-    static let itemIdentifiers = [sidebar, markup, fillSign, pages, undo, redo, find, info]
+    static let itemIdentifiers = [sidebar, markup, fillSign, pages, undo, redo, find, share, info]
 
     let toolbar: NSToolbar
     private weak var controller: DocumentWindowController?
@@ -43,7 +44,7 @@ final class ReaderToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [Self.sidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.markup, Self.fillSign, Self.pages, .space,
-         Self.undo, Self.redo, .space, Self.find, Self.info]
+         Self.undo, Self.redo, .space, Self.find, Self.share, Self.info]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -89,6 +90,14 @@ final class ReaderToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
             item.searchField.target = self
             item.searchField.action = #selector(searchChanged(_:))
             item.preferredWidthForSearchField = 200
+            return item
+        case Self.share:
+            // The document is the only item, so the picker asks it to share itself (`PDFoundryDocument.share`).
+            let item = NSSharingServicePickerToolbarItem(itemIdentifier: identifier)
+            item.label = "Share"
+            item.paletteLabel = "Share"
+            item.toolTip = "Share this document"
+            item.delegate = self
             return item
         case Self.info:
             return button(identifier, "Info", symbol: "info.circle", help: "Document Info",
@@ -142,6 +151,13 @@ final class ReaderToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
             button.isEnabled = enabled
             if let on { button.state = on ? .on : .off }
         }
+    }
+
+    // MARK: Share
+
+    func items(for pickerToolbarItem: NSSharingServicePickerToolbarItem) -> [Any] {
+        guard let document = controller?.document as? PDFoundryDocument else { return [] }
+        return [document]
     }
 
     // MARK: Search

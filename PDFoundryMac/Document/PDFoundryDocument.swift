@@ -81,9 +81,16 @@ final class PDFoundryDocument: NSDocument {
         fileType = "com.adobe.pdf"
         self.password = password
         try load(data)
+        if let pdf = model?.document, pdf.isEncrypted, !(model?.canEdit ?? false) {
+            // Shared as these bytes: the open document can't be written again with its password.
+            untitledSource = data
+        }
         displayName = name
         updateChangeCount(.changeDone)
     }
+
+    /// The bytes a read-only protected document with no file was made from (see `makeSharedCopy`).
+    private var untitledSource: Data?
 
     /// The name of a new document that has no file yet, for its model's title.
     private var untitledName: String?
@@ -127,10 +134,35 @@ final class PDFoundryDocument: NSDocument {
     /// A form field still being typed in is taken first, so a save never misses the last value typed.
     override func data(ofType typeName: String) throws -> Data {
         model?.syncFields()
-        guard let data = model?.documentData() else {
+        guard let data = savedBytes() else {
             throw CocoaError(.fileWriteUnknown)
         }
         return data
+    }
+
+    /// What a save writes (and a shared copy holds): the model's bytes, with the document's information kept.
+    private func savedBytes() -> Data? {
+        guard let model, let data = model.documentData() else { return nil }
+        return Self.keepingInfo(of: model.document, in: data, password: password)
+    }
+
+    /// PDFKit leaves out the document's information (title, author, subject, keywords) when it writes a PDF that
+    /// was read without an information dictionary, so a Document Info change to such a file would be lost. Such
+    /// bytes are read once more (now with a dictionary) and written again with the information. Bytes that already
+    /// carry it are returned as they are.
+    static func keepingInfo(of document: PDFDocument?, in data: Data, password: String?) -> Data {
+        guard let attributes = document?.documentAttributes else { return data }
+        let wanted = DocumentInfo.Editable(attributes)
+        guard wanted != DocumentInfo.Editable(), let written = PDFDocument(data: data) else { return data }
+        var writtenPassword: String?
+        if written.isEncrypted {
+            guard let password, written.isLocked ? written.unlock(withPassword: password) : true else { return data }
+            writtenPassword = password
+        }
+        let current = written.documentAttributes ?? [:]
+        guard DocumentInfo.Editable(current) != wanted else { return data }
+        written.documentAttributes = DocumentInfo.attributes(current, setting: wanted)
+        return written.dataRepresentation(options: PDFOperations.writeOptions(password: writtenPassword)) ?? data
     }
 
     override func updateChangeCount(_ change: NSDocument.ChangeType) {
@@ -276,6 +308,7 @@ final class PDFoundryDocument: NSDocument {
         let running = toolTasks.values
         toolTasks = [:]
         for cancel in running { cancel() }
+        removeSharedCopy()
         super.close()
     }
 
@@ -361,11 +394,183 @@ final class PDFoundryDocument: NSDocument {
         }
     }
 
+    // MARK: Print
+
+    /// What Print… does once the redaction question is answered; NSDocument's own print flow unless a test sets it.
+    var printAfterQuestion: ((_ sender: Any?) -> Void)?
+
+    /// File › Print… (⌘P). With redaction boxes waiting, asks Apply / Discard / Cancel first, so nothing marked for
+    /// redaction is printed before the boxes are applied. A form field still being typed in is taken first.
+    override func printDocument(_ sender: Any?) {
+        model?.syncFields()
+        ask(before: .print) { [weak self] in
+            guard let self else { return }
+            if let printAfterQuestion { printAfterQuestion(sender) } else { superPrintDocument(sender) }
+        }
+    }
+
+    private func superPrintDocument(_ sender: Any?) {
+        super.printDocument(sender)
+    }
+
+    /// The open document as it is shown, marks and filled-in fields included, scaled to the paper and turned to fit
+    /// it. Printing never writes a file, so a protected document is never written without its password.
+    override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
+        guard let pdf = model?.document, !pdf.isLocked else { throw CocoaError(.fileReadUnknown) }
+        guard pdf.allowsPrinting else { throw OutputError.printingNotAllowed }
+        let info = printInfo.copy() as! NSPrintInfo
+        info.dictionary().addEntries(from: printSettings)
+        guard let operation = pdf.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true) else {
+            throw OutputError.printingNotAllowed
+        }
+        operation.jobTitle = displayName
+        return operation
+    }
+
+    /// The document can be printed: it is open and its owner allows printing.
+    var canPrint: Bool {
+        guard let pdf = model?.document, !pdf.isLocked else { return false }
+        return pdf.allowsPrinting
+    }
+
+    // MARK: Share
+
+    /// What Share does once the redaction question is answered, with the file to share (the document's own file, or
+    /// a copy for a document with no file yet). A test sets it; nil: the system share.
+    var shareAfterQuestion: ((_ service: NSSharingService, _ file: URL) -> Void)?
+
+    /// File › Share, and the toolbar's Share. With redaction boxes waiting, asks Apply / Discard / Cancel first.
+    /// A saved document shares its file: NSDocument saves the latest edits into it first, so the bytes are the
+    /// document as shown, with its password if it has one. A document with no file yet is shared as a copy named
+    /// after the window, in the app's temporary folder; the user's folders get no file they didn't ask for.
+    override func share(with sharingService: NSSharingService, completionHandler: ((Bool) -> Void)? = nil) {
+        model?.syncFields()
+        ask(before: .share, cancelled: { completionHandler?(false) }) { [weak self] in
+            self?.goOnSharing(sharingService, completionHandler: completionHandler)
+        }
+    }
+
+    private func goOnSharing(_ service: NSSharingService, completionHandler: ((Bool) -> Void)?) {
+        if let fileURL {
+            if let shareAfterQuestion { return shareAfterQuestion(service, fileURL) }
+            superShare(with: service, completionHandler: completionHandler)
+            return
+        }
+        let copy: URL
+        do {
+            copy = try makeSharedCopy()
+        } catch {
+            presentError(error)
+            completionHandler?(false)
+            return
+        }
+        if let shareAfterQuestion { return shareAfterQuestion(service, copy) }
+        let watcher = ShareWatcher(previous: service.delegate) { [weak self] success in
+            self?.shareWatcher = nil
+            completionHandler?(success)
+        }
+        shareWatcher = watcher
+        service.delegate = watcher
+        service.perform(withItems: [copy])
+    }
+
+    private func superShare(with service: NSSharingService, completionHandler: ((Bool) -> Void)?) {
+        super.share(with: service, completionHandler: completionHandler)
+    }
+
+    /// Keeps the delegate of a share in progress alive until it reports.
+    private var shareWatcher: ShareWatcher?
+
+    /// The folder of this document's last shared copy, removed by the next share and when the document closes.
+    private var sharedCopyFolder: URL?
+
+    /// Where shared copies of documents with no file go. Emptied when the app starts.
+    nonisolated static var sharedCopiesFolder: URL {
+        FileManager.default.temporaryDirectory.appending(path: "Shared Copies", directoryHint: .isDirectory)
+    }
+
+    /// Removes every shared copy left from an earlier run.
+    nonisolated static func removeSharedCopies() {
+        try? FileManager.default.removeItem(at: sharedCopiesFolder)
+    }
+
+    /// Writes the document's bytes as they are saved (with its password, if it has one) to a new temporary file
+    /// named after the window. A read-only protected document is shared as the bytes it was opened from, never
+    /// written again without its password.
+    private func makeSharedCopy() throws -> URL {
+        guard let model else { throw PDFoundryError.nothingToSave }
+        let data: Data
+        if let pdf = model.document, pdf.isEncrypted, !model.canEdit {
+            guard let untitledSource else { throw PDFoundryError.nothingToSave }
+            data = untitledSource
+        } else {
+            guard let bytes = savedBytes() else { throw PDFoundryError.nothingToSave }
+            data = bytes
+        }
+        removeSharedCopy()
+        let folder = Self.sharedCopiesFolder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: Self.shareFileName(for: displayName))
+        try data.write(to: url, options: .withoutOverwriting)
+        sharedCopyFolder = folder
+        return url
+    }
+
+    private func removeSharedCopy() {
+        if let sharedCopyFolder { try? FileManager.default.removeItem(at: sharedCopyFolder) }
+        sharedCopyFolder = nil
+    }
+
+    /// A file name from the window's title: no slashes or colons, no leading dot, ".pdf" at the end.
+    static func shareFileName(for title: String) -> String {
+        var name = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        while name.hasPrefix(".") { name.removeFirst() }
+        if name.isEmpty { name = "Untitled" }
+        return name.lowercased().hasSuffix(".pdf") ? name : name + ".pdf"
+    }
+
+    // MARK: Document Info
+
+    /// What Document Info shows: the file as the window names it now (it follows a rename or move), with its folder
+    /// as a path. A document with no file yet is "Not saved" and has no size.
+    var documentInfo: DocumentInfo? {
+        guard let model else { return nil }
+        guard let fileURL else {
+            var info = DocumentInfo(url: model.url, document: model.document, savedSize: nil)
+            info.fileName = displayName
+            info.location = "Not saved"
+            return info
+        }
+        let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        var info = DocumentInfo(url: fileURL, document: model.document, savedSize: size)
+        info.location = Self.folderPath(of: fileURL)
+        return info
+    }
+
+    /// The folder a file is in, as a path, with the home folder as "~".
+    static func folderPath(of url: URL) -> String {
+        let folder = url.deletingLastPathComponent().standardizedFileURL.path(percentEncoded: false)
+        let trimmed = folder.count > 1 && folder.hasSuffix("/") ? String(folder.dropLast()) : folder
+        let home = realHome
+        if trimmed == home { return "~" }
+        if trimmed.hasPrefix(home + "/") { return "~" + trimmed.dropFirst(home.count) }
+        return trimmed
+    }
+
+    /// The user's home folder. In the sandbox `NSHomeDirectory()` is the app's container, so it is read from the
+    /// user database.
+    static var realHome: String {
+        if let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir {
+            return String(cString: dir)
+        }
+        return NSHomeDirectory()
+    }
+
     // MARK: Menu items
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        // Print… is built in Task 11; until then NSDocument's default would only show an error.
-        if item.action == #selector(printDocument(_:)) { return false }
+        if item.action == #selector(printDocument(_:)) { return canPrint }
         return super.validateUserInterfaceItem(item)
     }
 
@@ -373,5 +578,44 @@ final class PDFoundryDocument: NSDocument {
 
     override func makeWindowControllers() {
         addWindowController(DocumentWindowController(document: self))
+    }
+}
+
+/// Why a document couldn't be printed.
+private enum OutputError: LocalizedError {
+    case printingNotAllowed
+
+    var errorDescription: String? {
+        switch self {
+        case .printingNotAllowed: "This document's owner doesn't allow printing."
+        }
+    }
+}
+
+/// The delegate of a share of a document with no file: reports how it ended, and passes every call on to the
+/// delegate the service had before.
+private final class ShareWatcher: NSObject, NSSharingServiceDelegate {
+    private weak var previous: (any NSSharingServiceDelegate)?
+    private var finish: ((Bool) -> Void)?
+
+    init(previous: (any NSSharingServiceDelegate)?, finish: @escaping (Bool) -> Void) {
+        self.previous = previous
+        self.finish = finish
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        previous?.sharingService?(sharingService, didShareItems: items)
+        done(true)
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error) {
+        previous?.sharingService?(sharingService, didFailToShareItems: items, error: error)
+        done(false)
+    }
+
+    private func done(_ success: Bool) {
+        let finish = finish
+        self.finish = nil
+        finish?(success)
     }
 }

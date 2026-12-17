@@ -47,6 +47,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             }
             return nil
         }
+        state.documentInfo = { [weak document] in document?.documentInfo }
         state.documentName = { [weak document] in
             guard let document else { return "Untitled" }
             return document.fileURL?.deletingPathExtension().lastPathComponent ?? document.displayName
@@ -119,8 +120,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         toolbarController.set(ReaderToolbar.markup, enabled: editable, on: toolMode == .markup || toolMode == .redact)
         toolbarController.set(ReaderToolbar.fillSign, enabled: editable, on: toolMode == .fillSign)
         toolbarController.set(ReaderToolbar.pages, enabled: editable)
-        // Document Info (Task 11) is not built yet.
-        toolbarController.set(ReaderToolbar.info, enabled: false)
+        toolbarController.set(ReaderToolbar.info, enabled: model?.document != nil)
         toolbarController.set(ReaderToolbar.undo, enabled: editable && (model?.canUndo ?? false))
         toolbarController.set(ReaderToolbar.redo, enabled: editable && (model?.canRedo ?? false))
         toolbarController.set(ReaderToolbar.sidebar, enabled: true)
@@ -183,7 +183,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         state.openOrganizer()
     }
 
-    @objc func showDocumentInfo(_ sender: Any?) {}
+    /// View › Document Info (⌘I) and the toolbar's Info: the sheet with the file's facts and its title, author,
+    /// subject and keywords (read-only when the document can't be changed).
+    @objc func showDocumentInfo(_ sender: Any?) {
+        guard state.model?.document != nil else { return }
+        state.model?.cancelMode()
+        state.showInfo = true
+    }
 
     /// Protect with Password… can be chosen: the document can be changed and has no password yet.
     var canProtect: Bool {
@@ -334,9 +340,8 @@ extension DocumentWindowController: NSMenuItemValidation {
             return canUndoEdit
         case #selector(redoEdit(_:)):
             return canRedoEdit
-        // Document Info is built in Task 11.
         case #selector(showDocumentInfo(_:)):
-            return false
+            return hasDocument
         default:
             return true
         }

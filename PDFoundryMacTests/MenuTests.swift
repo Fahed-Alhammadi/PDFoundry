@@ -295,7 +295,7 @@ struct MenuTests {
         #expect(enabled(#selector(DocumentWindowController.protectDocument(_:))))
         #expect(!enabled(#selector(DocumentWindowController.removeDocumentPassword(_:))), "no password yet")
         #expect(enabled(#selector(DocumentWindowController.focusSearch(_:))))
-        #expect(!enabled(#selector(DocumentWindowController.showDocumentInfo(_:))), "Document Info comes later")
+        #expect(enabled(#selector(DocumentWindowController.showDocumentInfo(_:))))
 
         // Protected: Remove Password, not Protect.
         #expect(try #require(document.model).protect(with: "secret"))
@@ -321,11 +321,11 @@ struct MenuTests {
         #expect(model.canUndo)
     }
 
-    @Test func printWaitsForItsTask() throws {
+    @Test func printIsAvailable() throws {
         let document = try open()
         defer { document.close() }
         let print = NSMenuItem(title: "Print…", action: #selector(NSDocument.printDocument(_:)), keyEquivalent: "p")
-        #expect(!document.validateUserInterfaceItem(print))
+        #expect(document.validateUserInterfaceItem(print))
     }
 
     // MARK: App-level commands

@@ -246,7 +246,7 @@ final class ReaderWindowState {
             organizerWaits = false
             if goOn, let reorder { movePages(from: reorder.source, to: reorder.destination) }
             if goOn, organizer { presentOrganizer() }
-        case .leaveDocument, .revert:
+        case .leaveDocument, .revert, .print, .share:
             resolveLeave(goOn)
         case .removePassword:
             if goOn { askToRemovePassword = true }
@@ -304,6 +304,20 @@ final class ReaderWindowState {
         askToRemovePassword = false
         model?.removePassword()
         contentTick &+= 1
+    }
+
+    // MARK: Document Info
+
+    /// The Document Info sheet (⌘I) is showing.
+    var showInfo = false
+
+    /// What the sheet shows: the document's information as the window names it (it follows a rename).
+    @ObservationIgnored var documentInfo: () -> DocumentInfo? = { nil }
+
+    /// Save in the sheet: the four entries, as one Undo step that marks the document edited (autosave saves it).
+    /// Nothing happens when nothing changed or the document can't be changed.
+    func saveInfo(_ editable: DocumentInfo.Editable) {
+        model?.setInfo(editable)
     }
 }
 

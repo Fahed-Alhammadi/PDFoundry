@@ -75,7 +75,7 @@ struct ReaderWindowTests {
         let controller = DocumentWindowController(document: document)
         let toolbar = try #require(controller.window?.toolbar)
         let delegate = try #require(toolbar.delegate)
-        let expected = ["sidebar", "markup", "fillSign", "pages", "undo", "redo", "find", "info"]
+        let expected = ["sidebar", "markup", "fillSign", "pages", "undo", "redo", "find", "share", "info"]
         #expect(ReaderToolbar.itemIdentifiers.map(\.rawValue) == expected)
         let shown = delegate.toolbarDefaultItemIdentifiers?(toolbar).map(\.rawValue).filter { expected.contains($0) }
         #expect(shown == expected, "in that order")
