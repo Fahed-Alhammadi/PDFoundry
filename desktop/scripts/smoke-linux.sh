@@ -7,7 +7,7 @@
 # What it proves, in order:
 #  1. the window "PDFoundry" appears, and the app keeps running;
 #  2. the app's setup ran: in a throwaway data folder it wrote settings.json (welcomed) and the welcome guide;
-#  3. the window's page loaded and drew: a picture of the window has many colours (the library with the welcome
+#  3. the window's page loaded and drew: a picture of the screen has many colours (the library with the welcome
 #     guide's card, its thumbnail and text). A window whose page did not load shows only its plain background;
 #  4. ten seconds later it still runs and nothing panicked;
 #  5. File > Quit (Ctrl+Q, typed into the window) ends it: the close request goes through the app's queue and, with
@@ -70,21 +70,28 @@ grep -Eq '"welcomed": *true' "$data/settings.json" 2>/dev/null || fail "no setti
 [ -s "$data/Documents/Welcome to PDFoundry.pdf" ] || fail "no welcome guide in $data/Documents"
 echo "data folder written: $data"
 
-# 3. The page drew.
+# 3. The page drew. The whole screen is pictured (no window manager: the window is the only thing on it, at the
+# top left), which needs no compositing support from the window itself.
+shot="$home/screen.png"
 colours=0
 for _ in $(seq 45); do
   alive
-  colours=$(import -window "$wid" png:- 2>/dev/null | identify -format '%k' - 2>/dev/null || true)
+  if import -window root "$shot" 2>"$home/import.log"; then
+    colours=$(identify -format '%k' "$shot" 2>>"$home/import.log" || true)
+  fi
   [[ $colours =~ ^[0-9]+$ ]] || colours=0
-  [ "${colours:-0}" -ge 64 ] && break
+  [ "$colours" -ge 64 ] && break
   sleep 2
 done
-if [ -n "$picture" ]; then
+if [ -n "$picture" ] && [ -s "$shot" ]; then
   mkdir -p "$(dirname "$picture")"
-  import -window "$wid" "$picture" 2>/dev/null || true
+  cp "$shot" "$picture"
 fi
-[ "${colours:-0}" -ge 64 ] || fail "the window shows ${colours:-0} colours: its page did not draw"
-echo "the window shows $colours colours"
+if [ "$colours" -lt 64 ]; then
+  cat "$home/import.log"
+  fail "the screen shows $colours colours: the window's page did not draw"
+fi
+echo "the screen shows $colours colours"
 
 # 4. Still running, no panic.
 sleep 10
