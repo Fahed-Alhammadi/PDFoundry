@@ -330,7 +330,7 @@ struct MenuTests {
 
     // MARK: App-level commands
 
-    /// Tools other than Password-protect go through `MacTools.run`, which is off until the tools are built.
+    /// Tools other than Password-protect go through `MacTools.run`, validated by `MacTools.isAvailable`.
     @Test func toolItemsGoThroughTheEntryPoint() {
         let delegate = AppDelegate()
         for tool in PDFTool.allCases {

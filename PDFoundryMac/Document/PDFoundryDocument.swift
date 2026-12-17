@@ -68,10 +68,18 @@ final class PDFoundryDocument: NSDocument {
     /// A new document made from `pdf` (Extract, Merge…), not saved anywhere yet: it is titled `name`, marked edited
     /// (closing it asks to save, ⌘S asks where), and has no file until the user saves it.
     convenience init(untitled pdf: PDFDocument, name: String) throws {
-        self.init()
         guard let data = pdf.dataRepresentation() else { throw PDFoundryError.nothingToSave }
+        try self.init(untitled: data, name: name, password: nil)
+    }
+
+    /// The same from a PDF's bytes. A protected PDF (a part or a compressed copy of a protected file) opens with
+    /// `password`, without asking, and keeps it when it is saved.
+    init(untitled data: Data, name: String, password: String?) throws {
+        super.init()
+        hasUndoManager = false
         untitledName = name
         fileType = "com.adobe.pdf"
+        self.password = password
         try load(data)
         displayName = name
         updateChangeCount(.changeDone)
@@ -186,11 +194,18 @@ final class PDFoundryDocument: NSDocument {
         guard let model, model.canEdit else { return .failed("This document can't be changed.") }
         guard !model.isProtected else { return .failed("This document already has a password.") }
         guard !newPassword.isEmpty else { return .failed("Enter a password.") }
-        return await hideRemovingVersions(warningOn: window ?? windowForSheet) {
+        return await hideRemovingVersions(warningOn: window ?? Self.warningParent(of: windowForSheet)) {
             guard model.protect(with: newPassword) else { return "The document couldn't be protected." }
             password = newPassword
             return nil
         }
+    }
+
+    /// Where the Protect warning goes when the caller didn't say: on top of the sheet the document window shows (the
+    /// Protect sheet that asked, which stays open until this returns; a second sheet on the window itself would
+    /// wait behind it, and the flow would hang), else on the window.
+    static func warningParent(of window: NSWindow?) -> NSWindow? {
+        window?.attachedSheet ?? window
     }
 
     /// Warns, runs `change` (which returns a message when it didn't work), saves and deletes the older versions.
@@ -231,6 +246,37 @@ final class PDFoundryDocument: NSDocument {
             }
         }
         try result.get()
+    }
+
+    // MARK: Tools that take a while
+
+    /// Tools running on this document (Make Searchable, Compress…). Closing the document cancels them, so none
+    /// finishes into a closed document.
+    private var toolTasks: [UUID: () -> Void] = [:]
+
+    /// The document was closed: no new tool starts.
+    private(set) var isClosed = false
+
+    /// Runs `work` as a task that closing the document cancels. Nil when the document is closed already.
+    func runTool<T: Sendable>(_ work: @escaping @MainActor () async throws -> T) -> Task<T, any Error>? {
+        guard !isClosed else { return nil }
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+            defer { self?.toolTasks[id] = nil }
+            return try await work()
+        }
+        toolTasks[id] = { task.cancel() }
+        return task
+    }
+
+    var hasRunningTools: Bool { !toolTasks.isEmpty }
+
+    override func close() {
+        isClosed = true
+        let running = toolTasks.values
+        toolTasks = [:]
+        for cancel in running { cancel() }
+        super.close()
     }
 
     // MARK: Waiting redaction boxes

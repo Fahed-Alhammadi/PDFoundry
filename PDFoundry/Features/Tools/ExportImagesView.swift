@@ -1,41 +1,6 @@
 import PDFKit
 import SwiftUI
 
-/// What Export as Images makes: which pages, the format and the resolution.
-struct ExportPlan {
-    enum Pages: Hashable { case all, custom }
-
-    let pageCount: Int
-    var pages = Pages.all
-    var ranges = ""
-    var png = true
-    var print = false
-
-    var dpi: CGFloat { print ? ExportImages.printDPI : ExportImages.screenDPI }
-
-    /// The chosen pages (zero-based, in order, each once), or why the ranges can't be used.
-    var chosen: Result<[Int], RangeError> {
-        switch pages {
-        case .all: return .success(Array(0..<pageCount))
-        case .custom:
-            return PageRanges.parse(ranges, pageCount: pageCount).map { parts in
-                var seen = Set<Int>()
-                return parts.flatMap { $0 }.filter { seen.insert($0).inserted }
-            }
-        }
-    }
-
-    var error: String? {
-        if case .failure(let error) = chosen { return error.localizedDescription }
-        return nil
-    }
-
-    var summary: String? {
-        guard case .success(let pages) = chosen, !pages.isEmpty else { return nil }
-        return pages.count == 1 ? "Makes 1 picture." : "Makes \(pages.count) pictures."
-    }
-}
-
 /// Export as Images from the Tools tab: the pictures go to the share sheet (Save to Files, Save Image, AirDrop…).
 /// Saving to Photos is the share sheet's own action; the system asks for permission then, not before.
 struct ExportImagesView: View {

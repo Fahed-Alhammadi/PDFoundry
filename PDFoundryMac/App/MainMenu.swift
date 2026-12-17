@@ -132,7 +132,7 @@ enum MainMenu {
         menu.addItem(tool(.extract))
         menu.addItem(tool(.split))
         menu.addItem(.separator())
-        // These two work on the open document now (Task 8).
+        // These two work on the open document (DocumentWindowController), or on a chosen file (AppDelegate).
         menu.addItem(item("Password-protect…", #selector(DocumentWindowController.protectDocument(_:))))
         menu.addItem(item("Remove Password", #selector(DocumentWindowController.removeDocumentPassword(_:))))
         menu.addItem(tool(.compress))
@@ -148,6 +148,9 @@ enum MainMenu {
         let menu = NSMenu(title: "Window")
         menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
         menu.addItem(item("Zoom", #selector(NSWindow.performZoom(_:))))
+        menu.addItem(.separator())
+        // The start window (recent and pinned files, Tools).
+        menu.addItem(item(AppInfo.name, #selector(AppDelegate.showStartWindow(_:))))
         menu.addItem(.separator())
         menu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))))
         return menu

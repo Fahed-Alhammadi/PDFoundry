@@ -21,6 +21,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.helpMenu = menu.item(withTitle: "Help")?.submenu
     }
 
+    // MARK: Start window
+
+    /// Whether this run hosts the tests: no start window then (it would cover the test run's windows).
+    private static var isTestHost: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// At launch with no document to open, and when the Dock icon is clicked with no window open, the start window
+    /// shows instead of a new empty document (PDFoundry makes no blank PDFs).
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        guard !Self.isTestHost else { return true }
+        StartWindowController.shared.showStart()
+        return true
+    }
+
+    /// Window › PDFoundry.
+    @objc func showStartWindow(_ sender: Any?) {
+        StartWindowController.shared.showStart()
+    }
+
     // MARK: Quit
 
     /// Redaction boxes waiting in a document are not an edit (nothing has changed yet), so NSDocument's review of
@@ -76,6 +96,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let document = Self.frontDocument
         guard MacTools.isAvailable(tool, in: document) else { return }
         MacTools.run(tool, from: document)
+    }
+
+    /// Tools › Password-protect… and Remove Password with no document window in front (the window's controller
+    /// answers them when one is): the chosen file opens first, then the question is asked in its window.
+    @objc func protectDocument(_ sender: Any?) {
+        Task { await MacTools.runInPlace(.protect, on: nil) }
+    }
+
+    @objc func removeDocumentPassword(_ sender: Any?) {
+        Task { await MacTools.runInPlace(.removePassword, on: nil) }
     }
 
     /// Help menu: opens the item's page in the browser.

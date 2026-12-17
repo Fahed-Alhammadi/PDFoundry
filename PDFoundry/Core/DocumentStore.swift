@@ -433,7 +433,7 @@ final class DocumentStore {
     /// The work is done away from the main thread. If a part can't be made, the parts already written are removed.
     func split(_ url: URL, into parts: [[Int]], password: String?) async throws -> [PDFItem] {
         let name = url.deletingPathExtension().lastPathComponent
-        let destinations = uniqueURLs(named: parts.indices.map { "\(name) (part \($0 + 1))" })
+        let destinations = uniqueURLs(named: parts.indices.map { FileNaming.splitPart(of: name, index: $0) })
         let data = await Self.readCoordinated(url)
         do {
             let result = try await Self.writeParts(of: data, named: name, password: password, parts: parts, to: destinations)
@@ -618,13 +618,7 @@ final class DocumentStore {
 
     func uniqueURL(named rawName: String) -> URL {
         let base = Self.sanitized(rawName).isEmpty ? "Untitled" : Self.sanitized(rawName)
-        var candidate = directory.appending(path: base + ".pdf")
-        var counter = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = directory.appending(path: "\(base) \(counter).pdf")
-            counter += 1
-        }
-        return candidate
+        return FileNaming.freeURL(base: base, extension: "pdf", in: directory)
     }
 
     static func sanitized(_ name: String) -> String {
