@@ -96,9 +96,12 @@ enum MacTools {
             }
         case .merge:
             var inputs: [ToolInput] = []
-            if let document, let input = ToolInput(document: document) {
-                inputs.append(input)
-            } else {
+            if let document {
+                // Waiting redaction boxes are applied or discarded first (or the tool stops).
+                guard await document.askBeforeCopying() else { return }
+                if let input = ToolInput(document: document) { inputs.append(input) }
+            }
+            if inputs.isEmpty {
                 let urls = await panels.choosePDFs(title: tool.title, multiple: true)
                 guard !urls.isEmpty else { return }
                 let loaded = loadMergeInputs(urls)
@@ -123,6 +126,8 @@ enum MacTools {
     /// The open document's contents, or one PDF the user picks (asking for its password). Nil: nothing to work on.
     private static func input(for tool: PDFTool, from document: PDFoundryDocument?) async -> ToolInput? {
         if let document {
+            // Waiting redaction boxes are applied or discarded first (or the tool stops).
+            guard await document.askBeforeCopying() else { return nil }
             guard let input = ToolInput(document: document) else {
                 report("“\(document.displayName ?? "This document")” couldn't be read.", document)
                 return nil

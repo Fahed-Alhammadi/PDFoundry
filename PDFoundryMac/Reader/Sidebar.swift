@@ -246,7 +246,7 @@ final class ReaderWindowState {
             organizerWaits = false
             if goOn, let reorder { movePages(from: reorder.source, to: reorder.destination) }
             if goOn, organizer { presentOrganizer() }
-        case .leaveDocument, .revert, .print, .share:
+        case .leaveDocument, .revert, .print, .share, .tool:
             resolveLeave(goOn)
         case .removePassword:
             if goOn { askToRemovePassword = true }

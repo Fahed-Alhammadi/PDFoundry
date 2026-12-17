@@ -385,6 +385,112 @@ struct ToolsTests {
         }
     }
 
+    // MARK: Waiting redaction boxes
+
+    /// Boxes the word "Secret" on the first page of `document`.
+    private func boxSecret(in model: ReaderModel) throws {
+        let page = try #require(model.document?.page(at: 0))
+        let text = page.string ?? ""
+        let range = try #require(text.range(of: "Secret"))
+        let bounds = try #require(page.selection(for: NSRange(range, in: text))).bounds(for: page)
+        model.addRedaction(bounds.insetBy(dx: -2, dy: -2), page: 0)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<150 where !condition() {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// The data a recorded tool sheet works on.
+    private func inputData(_ sheet: ToolSheet) -> Data? {
+        switch sheet {
+        case .merge(let inputs): inputs.first?.data
+        case .extract(let input), .split(let input), .compress(let input), .exportImages(let input): input.data
+        default: nil
+        }
+    }
+
+    /// Like Print and Share: a tool that copies the open document asks Apply / Discard / Cancel about waiting boxes
+    /// first, goes on only after Apply (fully done) or Discard, and never copies text a box covers after Apply.
+    @Test(arguments: [ReaderWindowState.LeaveAnswer.apply, .discard, .cancel])
+    func toolsThatCopyTheDocumentAskAboutWaitingBoxes(_ answer: ReaderWindowState.LeaveAnswer) async throws {
+        for tool in [PDFTool.merge, .extract, .split, .compress, .exportImages] {
+            let url = try file(["Secret plan here", "Second"], named: "Boxes \(tool) \(answer).pdf")
+            let document = try open(url)
+            let controller = DocumentWindowController(document: document)
+            document.addWindowController(controller)
+            defer {
+                try? NSFileVersion.removeOtherVersionsOfItem(at: url)
+                controller.close()
+                document.close()
+            }
+            document.versionWarning = ScriptedVersionWarning(true)
+            let model = try #require(document.model)
+            try boxSecret(in: model)
+
+            try await withSeams { recorder in
+                let running = Task { await MacTools.perform(tool, from: document) }
+                await waitUntil { model.leaveRequest != nil }
+                #expect(model.leaveRequest == .tool, "\(tool): the window asks first")
+                #expect(recorder.sheets.isEmpty, "\(tool): nothing is copied before the answer")
+                controller.state.answerLeave(answer)
+                await running.value
+                switch answer {
+                case .cancel:
+                    #expect(recorder.sheets.isEmpty, "\(tool): Cancel stops the tool")
+                    #expect(model.pendingRedactionCount == 1, "\(tool): the boxes stay")
+                case .apply:
+                    #expect(recorder.sheets.count == 1, "\(tool)")
+                    let data = try #require(recorder.sheets.first.flatMap { inputData($0.0) })
+                    let text = PDFDocument(data: data)?.string ?? ""
+                    #expect(!text.contains("Secret"), "\(tool): the copy has no text a box covered")
+                    #expect(model.pendingRedactionCount == 0)
+                case .discard:
+                    #expect(recorder.sheets.count == 1, "\(tool)")
+                    #expect(model.pendingRedactionCount == 0)
+                }
+            }
+        }
+    }
+
+    /// Apply that doesn't fully work (Cancel in the Versions warning) stops the tool, like Cancel.
+    @Test func toolStopsWhenApplyIsCancelledInTheVersionsWarning() async throws {
+        let url = try file(["Secret plan here"], named: "Boxes warning.pdf")
+        let document = try open(url)
+        let controller = DocumentWindowController(document: document)
+        document.addWindowController(controller)
+        defer { controller.close(); document.close() }
+        document.versionWarning = ScriptedVersionWarning(false)
+        let model = try #require(document.model)
+        try boxSecret(in: model)
+        try await withSeams { recorder in
+            let running = Task { await MacTools.perform(.extract, from: document) }
+            await waitUntil { model.leaveRequest != nil }
+            controller.state.answerLeave(.apply)
+            await running.value
+            #expect(recorder.sheets.isEmpty)
+            #expect(model.pendingRedactionCount == 1)
+        }
+    }
+
+    /// Closing the document while the question waits ends the tool (it never waits forever).
+    @Test func closingWhileToolAsksEndsTheTool() async throws {
+        let document = try open(try file(["Secret plan here"], named: "Boxes close.pdf"))
+        let controller = DocumentWindowController(document: document)
+        document.addWindowController(controller)
+        defer { controller.close() }
+        let model = try #require(document.model)
+        try boxSecret(in: model)
+        try await withSeams { recorder in
+            let running = Task { await MacTools.perform(.split, from: document) }
+            await waitUntil { model.leaveRequest != nil }
+            document.close()
+            await running.value
+            #expect(recorder.sheets.isEmpty)
+        }
+    }
+
     @Test func fromTheStartWindowToolsAskForAFile() async throws {
         let url = try file(["One"], named: "Picked.pdf")
         let panels = FakePanels(pdfs: [url])

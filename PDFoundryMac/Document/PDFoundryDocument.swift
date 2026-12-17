@@ -310,6 +310,8 @@ final class PDFoundryDocument: NSDocument {
 
     override func close() {
         isClosed = true
+        // A redaction question still waiting is answered "no": what asked for it never goes on.
+        resolveLeave(proceed: false)
         let running = toolTasks.values
         toolTasks = [:]
         for cancel in running { cancel() }
@@ -363,6 +365,17 @@ final class PDFoundryDocument: NSDocument {
         typealias Callback = @convention(c) (AnyObject, Selector, NSDocument, ObjCBool, UnsafeMutableRawPointer?) -> Void
         guard target.responds(to: selector), let method = target.method(for: selector) else { return }
         unsafeBitCast(method, to: Callback.self)(target, selector, document, ObjCBool(shouldClose), contextInfo)
+    }
+
+    /// Before a tool copies the document (Merge, Extract Pages, Split, Compress, Export as Images): with redaction
+    /// boxes waiting, asks Apply / Discard / Cancel, as Print and Share do, so no copy holds what a box covers. True:
+    /// go on (no boxes, Discard, or Apply that fully worked). False: Cancel, an Apply that didn't fully work, or the
+    /// document closed while asking.
+    func askBeforeCopying() async -> Bool {
+        await withCheckedContinuation { continuation in
+            ask(before: .tool, cancelled: { continuation.resume(returning: false) },
+                then: { continuation.resume(returning: true) })
+        }
     }
 
     /// Redaction boxes wait in the document (not applied, not an edit yet).

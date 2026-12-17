@@ -568,6 +568,9 @@ final class ReaderModel {
         case protect
         /// File › Print… and Share: the boxes are not printed or shared before they are applied or discarded.
         case print, share
+        /// A tool that copies the open document (Merge, Extract Pages, Split, Compress, Export as Images): the copy
+        /// is made only after the boxes are applied or discarded.
+        case tool
         #endif
     }
 
