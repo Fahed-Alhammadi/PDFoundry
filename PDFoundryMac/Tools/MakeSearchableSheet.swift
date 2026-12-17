@@ -21,6 +21,7 @@ struct MakeSearchableSheet: View {
             Image(systemName: "text.viewfinder")
                 .font(.system(size: 36, weight: .medium))
                 .foregroundStyle(.tint)
+                .accessibilityHidden(true)
             Text(headline)
                 .font(.headline)
                 .multilineTextAlignment(.center)

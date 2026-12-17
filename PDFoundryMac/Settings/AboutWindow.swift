@@ -171,6 +171,7 @@ struct AboutPage: Identifiable {
 /// The one bold element on About: the app's own icon on its dark brand colours.
 private struct BrandPanel: View {
     @State private var copied = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 6) {
@@ -230,10 +231,10 @@ private struct BrandPanel: View {
         AboutContent.copyVersion()
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: "Version copied", .priority: NSAccessibilityPriorityLevel.high.rawValue])
-        withAnimation { copied = true }
+        withAnimation(reduceMotion ? nil : .default) { copied = true }
         Task {
             try? await Task.sleep(for: .seconds(1.5))
-            withAnimation { copied = false }
+            withAnimation(reduceMotion ? nil : .default) { copied = false }
         }
     }
 }

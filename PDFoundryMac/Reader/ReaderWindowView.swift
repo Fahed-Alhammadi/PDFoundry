@@ -50,6 +50,12 @@ private struct ReaderContent: View {
             }
         }
         .frame(minWidth: 420, minHeight: 320)
+        // A hint is shown for a moment over the page: VoiceOver reads it out too.
+        .onChange(of: model.hint) { _, hint in
+            guard let hint else { return }
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: hint, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
         .sheet(isPresented: Binding(get: { state.textPrompt != nil }, set: { if !$0 { state.textPrompt = nil } })) {
             TextPromptSheet(title: state.textPromptTitle, text: state.textPrompt ?? "") { text in model.beginPlacing(text: text) }
         }
@@ -276,6 +282,7 @@ struct MarkupRow: View {
         .fixedSize()
         .background(model.mode == .shaping ? Color.accentColor.opacity(0.18) : .clear, in: .rect(cornerRadius: 6))
         .help("Draw a rectangle, ellipse, line or arrow")
+        .accessibilityAddTraits(model.mode == .shaping ? .isSelected : [])
     }
 
     private func tool(_ title: String, symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
@@ -287,6 +294,8 @@ struct MarkupRow: View {
         .background(on ? Color.accentColor.opacity(0.18) : .clear, in: .rect(cornerRadius: 6))
         .help(title)
         .accessibilityLabel(title)
+        // The tint is not the only sign: VoiceOver says the tool is on.
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// Text markup over the selected text. Without a selection, a hint says what to do.

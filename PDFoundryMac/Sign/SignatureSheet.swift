@@ -452,10 +452,9 @@ private struct SignaturePadView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 16)
                 .allowsHitTesting(false)
-                PadCanvas(ink: pad.ink)
+                // The pad (an AppKit view) names itself to VoiceOver: see `PadCanvas`.
+                PadCanvas(ink: pad.ink, name: model.kind == .initials ? "Initials pad" : "Signature pad")
                     .clipShape(.rect(cornerRadius: 14))
-                    .accessibilityLabel(model.kind == .initials ? "Initials pad" : "Signature pad")
-                    .accessibilityHint("Draw with the mouse or trackpad")
             }
             .frame(height: 200)
             .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary) }
@@ -481,9 +480,16 @@ private struct SignaturePadView: View {
 
 private struct PadCanvas: NSViewRepresentable {
     let ink: InkView
+    let name: String
 
-    func makeNSView(context: Context) -> InkView { ink }
-    func updateNSView(_ view: InkView, context: Context) {}
+    func makeNSView(context: Context) -> InkView {
+        ink.accessibilityName = name
+        return ink
+    }
+
+    func updateNSView(_ view: InkView, context: Context) {
+        view.accessibilityName = name
+    }
 }
 
 // MARK: Preview

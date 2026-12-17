@@ -336,6 +336,7 @@ struct ReaderSidebar: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .accessibilityLabel("Sidebar")
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
 
@@ -350,6 +351,16 @@ struct ReaderSidebar: View {
             }
         }
         .frame(minWidth: 160)
+    }
+
+    /// What VoiceOver says for a page thumbnail.
+    static func pageLabel(_ number: Int) -> String {
+        "Page \(number)"
+    }
+
+    /// What VoiceOver says for a Contents entry: its title and, as on iOS, the page it goes to.
+    static func contentsLabel(_ entry: ReaderModel.OutlineEntry) -> String {
+        entry.pageIndex.map { "\(entry.label), page \($0 + 1)" } ?? entry.label
     }
 }
 
@@ -416,7 +427,7 @@ private struct Thumbnail: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Page \(number)")
+        .accessibilityLabel(ReaderSidebar.pageLabel(number))
         .task(id: "\(ObjectIdentifier(page).hashValue)-\(tick)") {
             image = page.thumbnail(of: CGSize(width: 220, height: 280), for: .cropBox)
         }
@@ -450,6 +461,7 @@ private struct ContentsList: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(entry.page == nil)
+                .accessibilityLabel(ReaderSidebar.contentsLabel(entry))
             }
             .listStyle(.sidebar)
         }
@@ -475,6 +487,7 @@ private struct SearchResultsList: View {
                                 .lineLimit(2)
                         }
                         .padding(.vertical, 2)
+                        .accessibilityElement(children: .combine)
                         .tag(index)
                     }
                 }

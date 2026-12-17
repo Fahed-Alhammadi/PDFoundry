@@ -62,6 +62,7 @@ struct ExtractSheet: View {
             PageThumbnail(page: document?.page(at: index), height: 110)
                 .padding(4)
                 .background(selected ? Color.accentColor.opacity(0.25) : .clear, in: .rect(cornerRadius: 6))
+                .overlay(alignment: .topTrailing) { if selected { SelectedBadge() } }
             Text("\(index + 1)")
                 .font(.caption)
                 .padding(.horizontal, 6)
@@ -75,6 +76,9 @@ struct ExtractSheet: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Page \(index + 1)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction {
+            if selected { selection.remove(index) } else { selection.insert(index) }
+        }
     }
 
     private func extract() {

@@ -366,6 +366,7 @@ struct OrganizerView: View {
                     RoundedRectangle(cornerRadius: 6)
                         .strokeBorder(dropTarget == index ? Color.accentColor : Color.clear, lineWidth: 2)
                 }
+                .overlay(alignment: .topTrailing) { if selected { SelectedBadge() } }
             Text("\(index + 1)")
                 .font(.caption.weight(.medium).monospacedDigit())
                 .padding(.horizontal, 7)
@@ -418,5 +419,18 @@ private struct OrganizerThumbnail: View {
         .task(id: "\(ObjectIdentifier(page).hashValue)-\(version)") {
             image = page.thumbnail(of: CGSize(width: 360, height: 400), for: .cropBox)
         }
+    }
+}
+
+/// A checkmark on a selected page, so a selection never shows by colour alone (Increase Contrast, Differentiate
+/// Without Color). VoiceOver hears the selection from the cell itself.
+struct SelectedBadge: View {
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, Color.accentColor)
+            .font(.title3)
+            .padding(6)
+            .accessibilityHidden(true)
     }
 }

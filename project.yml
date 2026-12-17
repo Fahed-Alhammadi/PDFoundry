@@ -75,6 +75,8 @@ targets:
     platform: macOS
     deploymentTarget: "26.0"
     sources:
+      # Includes Resources/PrivacyInfo.xcprivacy, copied into the app as a resource (same reasons as iOS plus
+      # system boot time; Sparkle 2.11 ships no manifest of its own).
       - path: PDFoundryMac
         excludes:
           - Resources/Info.plist

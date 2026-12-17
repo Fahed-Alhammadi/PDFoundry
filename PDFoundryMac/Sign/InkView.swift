@@ -38,6 +38,25 @@ final class InkView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // MARK: Accessibility
+
+    /// What VoiceOver calls this view. The signature pad names itself; the reader's Draw keeps this one.
+    var accessibilityName = "Drawing area"
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .layoutArea }
+    override func accessibilityLabel() -> String? { accessibilityName }
+    override func accessibilityHelp() -> String? { "Draw with the mouse or trackpad" }
+
+    /// How much is drawn, so VoiceOver can tell an empty pad from a signed one.
+    override func accessibilityValue() -> Any? {
+        switch drawing.strokes.count {
+        case 0: "Empty"
+        case 1: "1 stroke"
+        case let count: "\(count) strokes"
+        }
+    }
+
     /// Removes every stroke.
     func clear() {
         points = []

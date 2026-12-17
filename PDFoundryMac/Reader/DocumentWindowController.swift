@@ -153,7 +153,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     func setSidebar(visible: Bool) {
         guard sidebarItem.isCollapsed == visible else { return }
-        sidebarItem.animator().isCollapsed = !visible
+        // Slides open or shut, unless Reduce Motion is on.
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            sidebarItem.isCollapsed = !visible
+        } else {
+            sidebarItem.animator().isCollapsed = !visible
+        }
     }
 
     @objc func toggleMarkup(_ sender: Any?) {

@@ -281,6 +281,7 @@ private struct ToolTile: View {
                 .foregroundStyle(.white)
                 .frame(width: 32, height: 32)
                 .background(tint.gradient, in: .rect(cornerRadius: 8))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(tool.macTitle)
                     .font(.callout.weight(.semibold))

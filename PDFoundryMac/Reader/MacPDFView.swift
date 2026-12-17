@@ -93,6 +93,7 @@ final class ReaderCanvasView: NSView {
         ink.show(model.drawing)
         overlay.prepare()
         overlay.needsDisplay = true
+        overlay.announceChange()
     }
 
     /// Redraws whenever something the layers show changes.
@@ -532,6 +533,82 @@ final class MarkupOverlayView: NSView {
             super.keyDown(with: event)
         }
         needsDisplay = true
+    }
+
+    // MARK: Accessibility
+
+    /// What VoiceOver says about the overlay, as the iPhone app does: the item being placed, the selected mark by
+    /// its kind, or the redaction boxes waiting to be applied. Nil when the overlay shows nothing of its own.
+    static func accessibilityText(for model: ReaderModel) -> String? {
+        if model.mode == .placing, model.placement != nil {
+            return "Item to place"
+        }
+        if let selected = model.selectedAnnotation {
+            return "Selected \(selected.title)"
+        }
+        if model.toolMode == .redact, model.pendingRedactionCount > 0 {
+            let count = model.pendingRedactionCount
+            return count == 1 ? "1 redaction box" : "\(count) redaction boxes"
+        }
+        return nil
+    }
+
+    /// How to use what the overlay shows, from the keyboard too.
+    static func accessibilityHint(for model: ReaderModel) -> String? {
+        if model.mode == .placing, model.placement != nil {
+            return "Drag to move. Press Return to place it, or Escape to cancel."
+        }
+        if let selected = model.selectedAnnotation {
+            return selected.isMovable ? "Drag or use the arrow keys to move. Press Delete to remove it."
+                                      : "Press Delete to remove it."
+        }
+        if model.toolMode == .redact, model.pendingRedactionCount > 0 {
+            return "Boxes are blacked out only when you apply them."
+        }
+        return nil
+    }
+
+    override func isAccessibilityElement() -> Bool { Self.accessibilityText(for: model) != nil }
+    override func accessibilityRole() -> NSAccessibility.Role? { .layoutItem }
+    override func accessibilityLabel() -> String? { Self.accessibilityText(for: model) }
+    override func accessibilityHelp() -> String? { Self.accessibilityHint(for: model) }
+
+    /// The frame VoiceOver outlines: the selected mark or the item being placed, else the whole view.
+    override func accessibilityFrame() -> NSRect {
+        let box: CGRect? = if model.mode == .placing, let rect = model.placement?.rect, !rect.isEmpty {
+            fromPDF(rect)
+        } else {
+            selectionBox
+        }
+        guard let box, let window else { return super.accessibilityFrame() }
+        return window.convertToScreen(convert(box, to: nil))
+    }
+
+    override func accessibilityPerformDelete() -> Bool {
+        guard model.mode == .reading, model.selectedAnnotation != nil, model.canEdit else { return false }
+        model.deleteSelectedAnnotation()
+        needsDisplay = true
+        return true
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard model.mode == .placing, model.placement != nil else { return false }
+        model.commitPlacement()
+        return true
+    }
+
+    /// The last thing announced, so each change is said once.
+    private var lastAnnounced: String?
+
+    /// Tells VoiceOver when what the overlay shows changes (a mark selected, an item to place).
+    func announceChange() {
+        let text = Self.accessibilityText(for: model)
+        guard text != lastAnnounced else { return }
+        lastAnnounced = text
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+        guard let text else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     // MARK: Drawing

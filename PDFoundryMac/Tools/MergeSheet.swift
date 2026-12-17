@@ -20,6 +20,7 @@ struct MergeSheet: View {
                     HStack {
                         Image(systemName: "doc.richtext")
                             .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                         Text(input.name).lineLimit(1)
                         Spacer()
                         Text(input.pageCount == 1 ? "1 page" : "\(input.pageCount) pages")
