@@ -133,13 +133,24 @@ struct SaveSafetyReviewTests {
     }
     #endif
 
+    /// Signs inside the first page wherever the view shows it, `at` of the way down it. Fixed view positions land
+    /// beside the page on the Mac now and then (its y axis points up and the page is not always laid out the same).
+    private func signOnFirstPage(_ model: ReaderModel, at fraction: CGFloat) throws {
+        let view = try #require(model.pdfView)
+        let page = try #require(model.document?.page(at: 0))
+        let shown = view.convert(page.bounds(for: view.displayBox), from: page)
+        let rect = CGRect(x: shown.minX + shown.width * 0.15, y: shown.minY + (shown.height - 40) * fraction, width: 90, height: 36)
+        MarkupFixture.place(MarkupFixture.signature, in: model, at: rect)
+    }
+
     @Test func backgroundSavesStillCheckForOutsideChanges() async throws {
         let (model, url) = try await openInBackground()
-        sign(model)
+        try signOnFirstPage(model, at: 0.2)
         await model.saved()
+        #expect(PDFDocument(url: url)?.page(at: 0)?.annotations.count == 1)
         let outside = try changeOutside(url)
-        sign(model, y: 380)
-        sign(model, y: 440)
+        try signOnFirstPage(model, at: 0.5)
+        try signOnFirstPage(model, at: 0.8)
         await model.saved()
         #expect(try Data(contentsOf: url) == outside)
         #expect(model.saveProblem == .changedElsewhere)
