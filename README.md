@@ -77,7 +77,7 @@ PDFoundry is a small PDF app that does a few jobs well: reading, merging and spl
 
 <p align="center"><a href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="70"></a></p>
 
-Install PDFoundry from [Google Play](https://play.google.com/store/apps/details?id=io.pdfoundry.app). It runs on Android 8 or later and asks for no permissions. Version 1.3.0.
+Install PDFoundry from [Google Play](https://play.google.com/store/apps/details?id=io.pdfoundry.app). It runs on Android 8 or later and asks for no permissions. Version 1.3.1.
 
 ### iPhone and iPad
 
@@ -107,7 +107,7 @@ Version 1.1.0 is in App Store review. It needs iOS 26 or later; the App Store li
 
 A native Mac app, written in Swift with SwiftUI and AppKit and built from the iPhone and iPad code. It has the same tools, and it works like other Mac apps: a window per document, window tabs, the menu bar with keyboard shortcuts, automatic saving with Versions, Print and Share. Each screenshot also has a dark version in `screenshots/desktop/`.
 
-Download `PDFoundry-X.Y.Z.dmg` from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 2.0.0), open it and drag PDFoundry to Applications. It runs on macOS 26 or later, on Apple silicon and Intel. It is signed and notarized by Apple, so it opens without warnings. If you have the Electron PDFoundry 1.x, choose **Replace** when you drag the new app to Applications; 1.x does not update itself to 2.0.0.
+Download `PDFoundry-X.Y.Z.dmg` from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 2.0.1), open it and drag PDFoundry to Applications. It runs on macOS 26 or later, on Apple silicon and Intel. It is signed and notarized by Apple, so it opens without warnings. If you have the Electron PDFoundry 1.x, choose **Replace** when you drag the new app to Applications; 1.x does not update itself to 2.0.0.
 
 The app checks for updates once a day and downloads them in the background (see [Updating](#updating)).
 
@@ -122,7 +122,7 @@ The app checks for updates once a day and downloads them in the background (see 
 
 The Windows and Linux app is built with [Tauri](https://tauri.app): a small Rust app that shows the interface in the web view the system already has (WebView2 on Windows, WebKitGTK on Linux). More screenshots, including dark mode, are in `screenshots/desktop/windows/` and `screenshots/desktop/linux/`.
 
-Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 2.0.0):
+Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 2.0.1):
 
 - **Windows 10 or 11:** `PDFoundry-X.Y.Z-windows-x64.exe`, or `-windows-arm64.exe` for an ARM computer. The installer is not code-signed, so Windows SmartScreen may say it protected your PC the first time: choose **More info**, then **Run anyway**. It installs for your user account only and needs no administrator rights.
 - **Linux:** `PDFoundry-X.Y.Z-linux-x64.AppImage` or `.deb`, also for arm64. They need glibc 2.35 or later and WebKitGTK 4.1 (built on Ubuntu 22.04 and self-tested on Ubuntu 24.04; other distributions are not tested). Make the AppImage executable (`chmod +x`) and run it; install the `.deb` with `sudo apt install ./PDFoundry-X.Y.Z-linux-x64.deb`.

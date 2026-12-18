@@ -133,7 +133,7 @@ targets:
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
     settings:
       base:
-        MARKETING_VERSION: "2.0.0"
+        MARKETING_VERSION: "2.0.1"
         PRODUCT_NAME: PDFoundry
         PRODUCT_BUNDLE_IDENTIFIER: io.pdfoundry.desktop
         ENABLE_HARDENED_RUNTIME: YES

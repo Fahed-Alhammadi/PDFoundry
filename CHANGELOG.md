@@ -4,6 +4,12 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 ## Unreleased
 
+iPhone and iPad
+
+- A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.
+
+## Desktop 2.0.1, Android 1.3.1 (2026-12-19)
+
 **Fixes from a project review.**
 
 Windows and Linux
@@ -16,10 +22,6 @@ Windows and Linux
 Mac
 
 - Tab and Shift-Tab follow form fields row by row in a steady order. Fields set slightly lower and lower across a row could make Tab jump back and forth.
-
-iPhone and iPad
-
-- A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.
 
 Android
 

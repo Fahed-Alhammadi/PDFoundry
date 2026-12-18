@@ -1,4 +1,10 @@
-PDFoundry 2.0.0 for Windows and Linux is built with Tauri instead of Electron. It uses the web view your system already has, so the Windows download is much smaller. The tools and the way you work stay the same.
+PDFoundry 2.0.1 for Windows and Linux:
+• Save checks the file's contents before writing over it, so a change made in another app is never replaced without asking.
+• Undo uses far less memory on large scans.
+• The side bar's Files is now Recent. Organize pages keeps its actions on one line, with less used ones under More.
+
+From 2.0.0:
+PDFoundry for Windows and Linux is built with Tauri instead of Electron. It uses the web view your system already has, so the Windows download is much smaller. The tools and the way you work stay the same.
 • Windows: a new installer for arm64 computers, next to the x64 one.
 • Linux: AppImage and .deb for x86_64 and arm64.
 • Updates are still checked once a day, downloaded in the background and signed. You choose when to restart.
