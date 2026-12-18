@@ -53,7 +53,8 @@ alive() {
 wid=
 for _ in $(seq 90); do
   alive
-  wid=$(xdotool search --name '^PDFoundry$' 2>/dev/null | head -n 1 || true)
+  # Only a mapped window (GTK also makes an unmapped one with the same name).
+  wid=$(xdotool search --onlyvisible --name '^PDFoundry$' 2>/dev/null | head -n 1 || true)
   [ -n "$wid" ] && break
   sleep 1
 done
@@ -100,8 +101,11 @@ if grep -q 'panicked' "$log"; then
   fail "the app panicked"
 fi
 
-# 5. Quit.
-xdotool windowfocus --sync "$wid" 2>/dev/null || xdotool windowfocus "$wid"
+# 5. Quit. With no window manager the keyboard follows the pointer: it is put on the window, which also gets the
+# focus, and Ctrl+Q is typed as real (XTEST) input.
+xdotool mousemove --window "$wid" 200 200 || true
+xdotool windowfocus "$wid" 2>/dev/null || true
+sleep 1
 xdotool key --clearmodifiers ctrl+q
 for _ in $(seq 20); do
   kill -0 "$pid" 2>/dev/null || break
