@@ -98,6 +98,15 @@ struct LibraryView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .alert(
+            "Couldn't Open “\(store.openFailure?.name ?? "")”",
+            isPresented: Binding(get: { store.openFailure != nil }, set: { if !$0 { store.openFailure = nil } })
+        ) {
+            Button("Open from Files") { showImporter = true }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text((store.openFailure?.reason ?? "") + " You can try opening it from the Files app instead.")
+        }
         .onChange(of: store.pendingOpen) { _, url in
             guard let url else { return }
             store.pendingOpen = nil

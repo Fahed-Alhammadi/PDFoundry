@@ -1,7 +1,6 @@
 package io.pdfoundry.app.ui
 
 import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import io.pdfoundry.app.app
 import io.pdfoundry.app.data.ExportImages
 import io.pdfoundry.app.data.ExportQuality
+import io.pdfoundry.app.data.FolderExport
+import io.pdfoundry.app.data.TreeImageFolder
 import io.pdfoundry.app.data.ImageFormat
 import io.pdfoundry.app.data.PageRanges
 import io.pdfoundry.app.data.PdfEngine
@@ -50,6 +51,9 @@ import java.io.File
 
 /** Where Export as Images puts its pictures: the share sheet, or a folder the user picks. */
 private enum class ExportTarget { Share, Folder }
+
+/** Pictures that could not be written into the picked folder, kept (with the rendered files) for Retry. */
+private class FailedSave(val folder: File, val tree: Uri, val files: List<File>, val pages: List<Int>, val total: Int, val saved: Int)
 
 /**
  * Export as Images from the Tools tab: All pages or Custom ranges, PNG or JPEG, Screen (150 dpi) or
@@ -70,12 +74,48 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
     var quality by remember { mutableStateOf(ExportQuality.Screen) }
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    val sheet = remember { object { var gone = false; var cancelled = false } }
+    var failedSave by remember { mutableStateOf<FailedSave?>(null) }
+    val sheet = remember { object { var gone = false; var cancelled = false; var kept: File? = null } }
     DisposableEffect(document) {
         onDispose {
             sheet.gone = true
             sheet.cancelled = true
+            sheet.kept?.let { kept -> app.scope.launch(Dispatchers.IO) { kept.deleteRecursively() } }
             store.release(listOf(document))
+        }
+    }
+
+    /** Writes [files] (pictures of [pageNumbers]) into [tree]; keeps the ones that failed for Retry and says which. */
+    suspend fun saveToFolder(folder: File, tree: Uri, files: List<File>, pageNumbers: List<Int>, total: Int, savedBefore: Int) {
+        val result = withContext(Dispatchers.IO) { FolderExport.write(TreeImageFolder(context.contentResolver, tree), files, format.mime) }
+        val saved = savedBefore + result.saved
+        if (result.failed.isEmpty()) {
+            failedSave = null
+            sheet.kept = null
+            withContext(Dispatchers.IO) { folder.deleteRecursively() }
+            onMessage(FolderExport.summary(saved, total, emptyList()))
+            if (!sheet.gone) onDismiss()
+        } else {
+            val pagesLeft = result.failed.map { pageNumbers[it] }
+            failedSave = FailedSave(folder, tree, result.failed.map { files[it] }, pagesLeft, total, saved)
+            sheet.kept = folder
+            problem = FolderExport.summary(saved, total, pagesLeft)
+        }
+    }
+
+    fun retry() {
+        val failed = failedSave ?: return
+        if (progress != null) return
+        problem = null
+        progress = 0 to failed.files.size
+        app.scope.launch {
+            try {
+                saveToFolder(failed.folder, failed.tree, failed.files, failed.pages, failed.total, failed.saved)
+            } catch (e: Exception) {
+                problem = e.message ?: "The pictures could not be saved."
+            } finally {
+                progress = null
+            }
         }
     }
     val pageCount by produceState<Int?>(null, file) {
@@ -96,8 +136,11 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
     fun export(target: ExportTarget, tree: Uri? = null) {
         if (pages.isEmpty() || progress != null) return
         problem = null
+        failedSave = null
+        sheet.kept = null
         progress = 0 to pages.size
         sheet.cancelled = false
+        val pageNumbers = pages.map { it + 1 }
         app.scope.launch {
             val folder = File(context.cacheDir, "exports/${System.nanoTime()}")
             try {
@@ -106,14 +149,15 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
                     ExportImages.run(file, pages, format, quality.dpi, folder, document.item.name, password, progress = { done, total -> progress = done to total }, isCancelled = { sheet.cancelled })
                 }
                 when (target) {
-                    ExportTarget.Share -> context.shareImages(made, format.mime)
+                    ExportTarget.Share -> {
+                        context.shareImages(made, format.mime)
+                        if (!sheet.gone) onDismiss()
+                    }
                     ExportTarget.Folder -> {
-                        val saved = withContext(Dispatchers.IO) { tree?.let { saveToTree(context, it, made, format.mime) } ?: 0 }
-                        onMessage(if (saved == 1) "Saved 1 picture." else "Saved $saved pictures.")
-                        folder.deleteRecursively()
+                        if (tree == null) folder.deleteRecursively()
+                        else saveToFolder(folder, tree, made, pageNumbers, made.size, 0)
                     }
                 }
-                if (!sheet.gone) onDismiss()
             } catch (e: InterruptedException) {
                 folder.deleteRecursively()
             } catch (e: Exception) {
@@ -171,6 +215,12 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
                     Text("Page ${minOf(running.first + 1, running.second)} of ${running.second}…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     OutlinedButton(onClick = { sheet.cancelled = true }) { Text("Cancel") }
                 }
+            } else if (failedSave != null) {
+                Row {
+                    Button(onClick = { retry() }, modifier = Modifier.weight(1f)) { Text("Retry") }
+                    Spacer(Modifier.width(10.dp))
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Done") }
+                }
             } else {
                 Row {
                     Button(enabled = pages.isNotEmpty(), onClick = { export(ExportTarget.Share) }, modifier = Modifier.weight(1f)) { Text("Share") }
@@ -180,18 +230,4 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
             }
         }
     }
-}
-
-/** Writes [files] into the folder [tree] picked by the user; returns how many were saved. */
-private fun saveToTree(context: android.content.Context, tree: Uri, files: List<File>, mime: String): Int {
-    val resolver = context.contentResolver
-    val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-    var saved = 0
-    for (file in files) {
-        // The provider adds " (1)" itself when the name is taken.
-        val target = DocumentsContract.createDocument(resolver, parent, mime, file.name) ?: continue
-        resolver.openOutputStream(target)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: continue
-        saved++
-    }
-    return saved
 }

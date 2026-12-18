@@ -33,8 +33,8 @@ import { addPageNumbers, addWatermark } from '../core/pagestamps.ts';
 import { ocrSheet, pageNumbersSheet, watermarkPng, watermarkSheet } from './pagetools.ts';
 import { addInvisibleText, pagesWithoutText } from '../core/ocrtext.ts';
 import type { TextDirection } from '../core/rects.ts';
+import { trimHistory } from '../core/history.ts';
 
-const UNDO_STEPS = 10;
 /** Unsaved changes are kept in Recovery this long after the last edit. */
 const RECOVERY_DELAY = 2000;
 const PENS = [
@@ -776,9 +776,9 @@ export class Reader {
       const before = this.bytes;
       const after = await action(before);
       if (after !== before) {
-        this.undoStack.push(before);
-        if (this.undoStack.length > UNDO_STEPS) this.undoStack.shift();
         this.redoStack = []; // a new edit: what was undone can no longer be redone
+        this.undoStack.push(before);
+        trimHistory(this.undoStack);
         if (quiet) {
           this.bytes = after;
           this.stale = true;
@@ -848,7 +848,7 @@ export class Reader {
       await this.show(target);
       from.pop();
       to.push(current);
-      if (to.length > UNDO_STEPS) to.shift();
+      trimHistory(to, from);
     } catch (e) {
       toast(message(e), true);
     } finally {

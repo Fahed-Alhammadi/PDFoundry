@@ -251,6 +251,24 @@ fn the_same_contents_with_a_new_date_is_no_conflict_new_contents_of_the_same_siz
 }
 
 #[test]
+fn an_edit_elsewhere_that_keeps_the_size_and_the_date_is_still_a_conflict() {
+    let mut t = Setup::new();
+    let report = t.file("Report.pdf", "original");
+    t.store.remember(&report).unwrap();
+    t.store.open(&report).unwrap();
+    let date = fs::metadata(&report).unwrap().modified().unwrap();
+    // Another program writes contents of the same length and puts the old date back.
+    fs::write(&report, pdf("ORIGINAL")).unwrap();
+    set_modified(&report, date);
+    assert_eq!(t.store.check(&report), FileState::Changed);
+    assert_eq!(
+        t.store.save(&report, pdf("mine").as_bytes(), false).unwrap(),
+        SaveResult::Changed
+    );
+    assert_eq!(text(Path::new(&report)), pdf("ORIGINAL"), "the other version is kept");
+}
+
+#[test]
 fn after_a_save_the_new_contents_are_the_baseline_so_the_next_save_goes_through() {
     let mut t = Setup::new();
     let report = t.file("Report.pdf", "original");

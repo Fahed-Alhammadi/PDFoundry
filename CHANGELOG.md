@@ -4,7 +4,24 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 ## Unreleased
 
-Nothing yet.
+**Fixes from a project review.**
+
+Windows and Linux
+
+- Save now always compares the file's contents before writing over it. A change made in another app that kept the file's size and date (or one on a network share or USB drive, where dates are rough) was written over without asking. Now it brings up the same choice as any other outside change.
+- Undo and Redo use at most 256 MB together, besides the limit of ten steps, so long editing of a large scan no longer fills the computer's memory. The last step can always be undone.
+
+Mac
+
+- Tab and Shift-Tab follow form fields row by row in a steady order. Fields set slightly lower and lower across a row could make Tab jump back and forth.
+
+iPhone and iPad
+
+- A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.
+
+Android
+
+- **Export as Images › Save to Folder** reports each picture the folder refused ("Saved 2 of 3 pictures. Page 2 couldn't be saved.") and offers **Retry** for just those. A picture cut off while writing is removed instead of being left half written.
 
 ## Desktop 2.0.0, iOS 1.1.0 TestFlight build (2026-12-18)
 

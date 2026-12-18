@@ -47,6 +47,12 @@ enum LibrarySort: String, CaseIterable, Identifiable {
     }
 }
 
+/// A file handed to the app that could not be opened: its name and what went wrong.
+struct OpenFailure: Equatable {
+    let name: String
+    let reason: String
+}
+
 /// The library: every PDF in the app's Documents folder (also visible in the Files app), plus files that were
 /// opened where they live (iCloud Drive, another folder) and are edited in place without being copied.
 @Observable
@@ -55,6 +61,8 @@ final class DocumentStore {
     private(set) var isLoaded = false
     /// A document opened from outside the app, waiting to be shown by the library.
     var pendingOpen: URL?
+    /// A file handed over by another app that could not be opened, for the library to explain.
+    var openFailure: OpenFailure?
     /// The tool to open on top of `pendingOpen` (Page Numbers, Watermark, Make Searchable, Redact from Tools).
     @ObservationIgnored private var pendingTool: (url: URL, tool: ReaderTool)?
 
@@ -370,10 +378,22 @@ final class DocumentStore {
 
     /// Handles a PDF handed to the app by Files, Mail, Safari or the share sheet.
     func openExternal(_ url: URL) {
-        Task {
-            if let first = try? await open([url]).first {
+        Task { await receive(url) }
+    }
+
+    /// Opens a PDF handed over by another app. When that fails (the other app denied access, the file is not a PDF),
+    /// `openFailure` says which file and why, instead of nothing happening.
+    func receive(_ url: URL) async {
+        let name = url.deletingPathExtension().lastPathComponent
+        do {
+            if let first = try await open([url]).first {
+                openFailure = nil
                 pendingOpen = first
+            } else {
+                openFailure = OpenFailure(name: name, reason: PDFoundryError.unreadable(name).localizedDescription)
             }
+        } catch {
+            openFailure = OpenFailure(name: name, reason: error.localizedDescription)
         }
     }
 
