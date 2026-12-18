@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Extract Pages on the Tools tab copies pages into a new document and never touches the source.
@@ -18,15 +22,17 @@ struct ExtractPagesTests {
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
     }
 
+    #if os(iOS)
     private func makeStore() -> DocumentStore {
         DocumentStore(directory: library, linksFile: folder.appending(path: "opened.json"), copyRoots: [])
     }
+    #endif
 
     private func makePDF(named name: String, pages: Int, in directory: URL) throws -> URL {
-        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+        let data = TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
             for index in 0..<pages {
                 context.beginPage()
-                ("\(name) page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+                ("\(name) page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: PlatformFont.systemFont(ofSize: 24)])
             }
         }
         let url = directory.appending(path: "\(name).pdf")
@@ -34,6 +40,7 @@ struct ExtractPagesTests {
         return url
     }
 
+    #if os(iOS)
     @Test func extractingFromAFileOpenedInPlaceLeavesItUnchanged() async throws {
         let store = makeStore()
         let contract = try makePDF(named: "Contract", pages: 4, in: elsewhere)
@@ -107,4 +114,5 @@ struct ExtractPagesTests {
         #expect(extracted.unlock(withPassword: "pw"))
         #expect(extracted.pageCount == 2)
     }
+    #endif
 }

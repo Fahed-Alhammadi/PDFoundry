@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Form fields: filled values are saved as field values (never flattened), can be undone, and read-only fields
@@ -227,8 +231,8 @@ struct FormFieldTests {
         let url = try formURL()
         let model = try await open(url)
         let field = try #require(widgets(model.document)["signature"]?.first)
-        let wide = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 50)).image { context in
-            UIColor.black.setFill()
+        let wide = TestImageRenderer(size: CGSize(width: 400, height: 50)).image { context in
+            PlatformColor.black.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 400, height: 50))
         }
 

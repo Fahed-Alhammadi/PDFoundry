@@ -45,7 +45,12 @@ struct DocumentInfo {
     init(url: URL, document: PDFDocument?, savedSize: Int?) {
         let attributes = document?.documentAttributes ?? [:]
         fileName = url.lastPathComponent
+        #if os(iOS)
         location = PDFOperations.isInsideFolder(url, URL.documentsDirectory) ? "PDFoundry" : DocumentStore.location(of: url)
+        #else
+        // The Mac has no library: the folder the file is in, as Finder names it.
+        location = FileManager.default.displayName(atPath: url.deletingLastPathComponent().path(percentEncoded: false))
+        #endif
         fileSize = savedSize ?? 0
         pageCount = document?.pageCount ?? 0
         if let page = document?.page(at: 0) {

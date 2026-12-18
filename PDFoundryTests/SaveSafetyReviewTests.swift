@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Fixes from the review of the save-safety work: Protect from Tools, the launch question, saves off the main
@@ -26,6 +30,7 @@ struct SaveSafetyReviewTests {
         return data
     }
 
+    #if os(iOS)
     private func makeStore() throws -> (DocumentStore, URL, URL) {
         let library = folder.appending(path: "Library")
         let elsewhere = folder.appending(path: "Elsewhere")
@@ -35,9 +40,11 @@ struct SaveSafetyReviewTests {
                                   pinsFile: folder.appending(path: "pins.json"))
         return (store, library, elsewhere)
     }
+    #endif
 
     // MARK: 1. Protect from Tools goes through the open reader
 
+    #if os(iOS)
     @Test func protectWithAnOpenReaderNeverOverwritesAnOutsideChange() async throws {
         let (store, _, elsewhere) = try makeStore()
         let lease = try MarkupFixture.write(MarkupFixture.textPDF(["Lease"]), named: "Lease.pdf", in: elsewhere)
@@ -76,6 +83,7 @@ struct SaveSafetyReviewTests {
         sign(model, y: 450)
         #expect(model.saveProblem == nil)
     }
+    #endif
 
     // MARK: 2. The question at launch
 
@@ -108,6 +116,7 @@ struct SaveSafetyReviewTests {
         return (model, url)
     }
 
+    #if os(iOS) // view positions: on the Mac the PDFView's y axis points up, so these land elsewhere
     @Test func backgroundSavesLandInOrder() async throws {
         let (model, url) = try await openInBackground()
         sign(model, y: 120)
@@ -122,14 +131,26 @@ struct SaveSafetyReviewTests {
         await model.saved()
         #expect(PDFDocument(url: url)?.page(at: 0)?.annotations.count == 3)
     }
+    #endif
+
+    /// Signs inside the first page wherever the view shows it, `at` of the way down it. Fixed view positions land
+    /// beside the page on the Mac now and then (its y axis points up and the page is not always laid out the same).
+    private func signOnFirstPage(_ model: ReaderModel, at fraction: CGFloat) throws {
+        let view = try #require(model.pdfView)
+        let page = try #require(model.document?.page(at: 0))
+        let shown = view.convert(page.bounds(for: view.displayBox), from: page)
+        let rect = CGRect(x: shown.minX + shown.width * 0.15, y: shown.minY + (shown.height - 40) * fraction, width: 90, height: 36)
+        MarkupFixture.place(MarkupFixture.signature, in: model, at: rect)
+    }
 
     @Test func backgroundSavesStillCheckForOutsideChanges() async throws {
         let (model, url) = try await openInBackground()
-        sign(model)
+        try signOnFirstPage(model, at: 0.2)
         await model.saved()
+        #expect(PDFDocument(url: url)?.page(at: 0)?.annotations.count == 1)
         let outside = try changeOutside(url)
-        sign(model, y: 380)
-        sign(model, y: 440)
+        try signOnFirstPage(model, at: 0.5)
+        try signOnFirstPage(model, at: 0.8)
         await model.saved()
         #expect(try Data(contentsOf: url) == outside)
         #expect(model.saveProblem == .changedElsewhere)
@@ -156,6 +177,7 @@ struct SaveSafetyReviewTests {
 
     // MARK: 6. Pins of files opened in place follow the file
 
+    #if os(iOS)
     @Test func aPinnedFileOpenedInPlaceStaysPinnedWhenRenamed() async throws {
         let (store, _, elsewhere) = try makeStore()
         let out = try MarkupFixture.write(MarkupFixture.textPDF(["Out"]), named: "Out.pdf", in: elsewhere)
@@ -170,6 +192,7 @@ struct SaveSafetyReviewTests {
         await store.forget(store.items)
         #expect(store.pinned.isEmpty, "removing the file from PDFoundry drops its pin")
     }
+    #endif
 }
 
 /// Background saves keep the app alive until they are on disk, stop starting new writes when time runs out, and
@@ -211,6 +234,7 @@ struct BackgroundSaveTests {
 
     private func saved(_ url: URL) -> Int { PDFDocument(url: url)?.page(at: 0)?.annotations.count ?? -1 }
 
+    #if os(iOS) // view positions: on the Mac the PDFView's y axis points up, so these land elsewhere
     @Test func everyBackgroundWriteRunsInsideABackgroundTask() async throws {
         let (model, url, fake) = try await open()
         sign(model, y: 150)
@@ -220,7 +244,9 @@ struct BackgroundSaveTests {
         #expect(fake.begun >= 1)
         #expect(fake.begun == fake.ended, "every task is ended")
     }
+    #endif
 
+    #if os(iOS) // view positions: on the Mac the PDFView's y axis points up, so these land elsewhere
     @Test func whenTimeRunsOutNoNewWriteStartsAndForegroundCarriesOn() async throws {
         let (model, url, fake) = try await open()
         fake.expireAtBegin = true
@@ -235,7 +261,9 @@ struct BackgroundSaveTests {
         #expect(saved(url) == 1, "the waiting edit is written")
         #expect(fake.begun == fake.ended)
     }
+    #endif
 
+    #if os(iOS) // view positions: on the Mac the PDFView's y axis points up, so these land elsewhere
     @Test func aFailedBackgroundWriteShowsTheErrorAndTheNextEditRetries() async throws {
         let (model, url, fake) = try await open()
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
@@ -253,6 +281,7 @@ struct BackgroundSaveTests {
         #expect(model.errorMessage == nil)
         #expect(fake.begun == fake.ended)
     }
+    #endif
 
     @Test func aConflictInTheBackgroundShowsTheDialog() async throws {
         let (model, url, _) = try await open()

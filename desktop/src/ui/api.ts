@@ -1,7 +1,8 @@
-// The window's typed view of the main process (handlers in src/main/main.ts).
-import type { InkKind, PartExtension, RecentFile, RecoveryRecord, SaveResult, Settings } from '../main/store.ts';
-import type { UpdateState } from '../main/updater.ts';
-import type { OcrWord } from '../main/ocr.ts';
+// The window's typed view of the app side (commands in src-tauri/src/commands.rs), over bridge.ts. Make Searchable
+// stays in the window (ocr.ts).
+import { bridge } from './bridge.ts';
+import { Recognizer, appFiles } from './ocr.ts';
+import type { InkKind, OcrWord, PartExtension, RecentFile, RecoveryRecord, SaveResult, Settings, UpdateState } from './types.ts';
 
 export type { InkKind, RecentFile, RecoveryRecord, Settings, UpdateState };
 
@@ -32,15 +33,6 @@ export type PickedPdf = { path: string; name: string; bytes: Uint8Array };
 export type PickedImage = { name: string; type: 'png' | 'jpeg'; bytes: Uint8Array };
 export type LinkName = 'website' | 'privacy' | 'help' | 'feedback' | 'releases' | 'license' | 'source';
 
-type Bridge = {
-  call(name: string, ...args: unknown[]): Promise<any>;
-  on(fn: (event: string, data: unknown) => void): void;
-  ready(): void;
-  pathOf(file: File): string;
-  platform: string;
-};
-const bridge = (window as unknown as { pdfoundry: Bridge }).pdfoundry;
-
 export const api = {
   info: (): Promise<AppInfo> => bridge.call('info'),
   open: (link: LinkName): Promise<void> => bridge.call('open', link),
@@ -50,7 +42,6 @@ export const api = {
 
   recent: (): Promise<RecentFile[]> => bridge.call('recent'),
   openDialog: (): Promise<Opened> => bridge.call('openDialog'),
-  openPaths: (paths: string[]): Promise<Opened> => bridge.call('openPaths', paths),
   read: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('read', file)),
   /** Reads a file to edit it: the main process keeps its baseline, so a later Save can tell whether it changed. */
   openDocument: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('openDocument', file)),
@@ -96,11 +87,13 @@ export const api = {
   setDocument: (file: string | null, edited: boolean, redactions = 0): Promise<void> => bridge.call('setDocument', file, edited, redactions),
   /** Closes the window (asking again about unsaved changes, as closing it does). */
   closeWindow: (): Promise<void> => bridge.call('closeWindow'),
-  /** Make Searchable: the words on one page drawn as a PNG (recognised in the main process, offline). */
-  ocrPage: (png: Uint8Array): Promise<OcrWord[]> => bridge.call('ocrPage', png),
+  /** Make Searchable: the words on one page drawn as a PNG (recognised in a worker of this window, offline). */
+  ocrPage: (png: Uint8Array): Promise<OcrWord[]> => recognizer().read(png),
   /** Stops a page being read (it then fails) and frees the recogniser's memory. */
-  ocrStop: (): Promise<void> => bridge.call('ocrStop'),
+  ocrStop: (): Promise<void> => ocr?.stop() ?? Promise.resolve(),
   closeNow: (): Promise<void> => bridge.call('closeNow'),
+  /** The window stays after the close question (its save or redaction step did not happen). */
+  closeCancelled: (): Promise<void> => bridge.call('closeCancelled'),
 
   /** Saved signatures, or saved initials (kept apart). */
   signatures: async (kind: InkKind = 'signature'): Promise<{ id: string; png: Uint8Array }[]> =>
@@ -123,8 +116,11 @@ export const api = {
 
   on: bridge.on,
   ready: bridge.ready,
-  pathOf: bridge.pathOf,
 };
+
+/** Make Searchable's engine: made the first time it is used, with the app's own files only (src/ui/ocr.ts). */
+let ocr: Recognizer | null = null;
+const recognizer = (): Recognizer => (ocr ??= new Recognizer(appFiles(location.href), location.href));
 
 /** A file's name without its folder and without ".pdf". */
 export function title(file: string): string {

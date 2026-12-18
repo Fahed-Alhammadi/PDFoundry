@@ -33,28 +33,6 @@ nonisolated struct PDFItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Keeps a file from the Files app readable and writable for as long as this object is alive.
-nonisolated final class FileAccess: Sendable {
-    private let url: URL
-    private let granted: Bool
-
-    init(_ url: URL) {
-        self.url = url
-        granted = url.startAccessingSecurityScopedResource()
-    }
-
-    deinit {
-        if granted { url.stopAccessingSecurityScopedResource() }
-    }
-
-    /// Runs `work` with access to `url`.
-    static func with<T>(_ url: URL, _ work: () throws -> T) rethrows -> T {
-        let access = FileAccess(url)
-        defer { withExtendedLifetime(access) {} }
-        return try work()
-    }
-}
-
 enum LibrarySort: String, CaseIterable, Identifiable {
     case recent, name, size
 
@@ -455,7 +433,7 @@ final class DocumentStore {
     /// The work is done away from the main thread. If a part can't be made, the parts already written are removed.
     func split(_ url: URL, into parts: [[Int]], password: String?) async throws -> [PDFItem] {
         let name = url.deletingPathExtension().lastPathComponent
-        let destinations = uniqueURLs(named: parts.indices.map { "\(name) (part \($0 + 1))" })
+        let destinations = uniqueURLs(named: parts.indices.map { FileNaming.splitPart(of: name, index: $0) })
         let data = await Self.readCoordinated(url)
         do {
             let result = try await Self.writeParts(of: data, named: name, password: password, parts: parts, to: destinations)
@@ -551,12 +529,7 @@ final class DocumentStore {
     /// if it was picked in Files.
     @concurrent
     nonisolated static func readCoordinated(_ url: URL) async -> Data? {
-        FileAccess.with(url) {
-            var data: Data?
-            var error: NSError?
-            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { data = try? Data(contentsOf: $0) }
-            return data
-        }
+        await FileAccess.readCoordinated(url)
     }
 
     // MARK: Changing
@@ -645,13 +618,7 @@ final class DocumentStore {
 
     func uniqueURL(named rawName: String) -> URL {
         let base = Self.sanitized(rawName).isEmpty ? "Untitled" : Self.sanitized(rawName)
-        var candidate = directory.appending(path: base + ".pdf")
-        var counter = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = directory.appending(path: "\(base) \(counter).pdf")
-            counter += 1
-        }
-        return candidate
+        return FileNaming.freeURL(base: base, extension: "pdf", in: directory)
     }
 
     static func sanitized(_ name: String) -> String {

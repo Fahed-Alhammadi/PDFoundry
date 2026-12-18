@@ -1,5 +1,9 @@
 import PDFKit
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 nonisolated enum PDFoundryError: LocalizedError, Equatable {
     case unreadable(String)
@@ -55,6 +59,30 @@ nonisolated final class ImageStampAnnotation: PDFAnnotation {
 }
 
 enum PDFOperations {
+    /// PDFKit leaves out the document's information (title, author, subject, keywords) when it writes a PDF that
+    /// was read without an information dictionary, so a Document Info change to such a file would be lost. Such
+    /// bytes are read once more (now with a dictionary) and written again with the information. Bytes that already
+    /// carry it are returned as they are. PDFKit gives an open document no way to gain the dictionary before the
+    /// first write (setting `documentAttributes`, or the Quartz Title/Author write options, both tried), so the second
+    /// write is unavoidable for such files; it happens only while the information is non-empty.
+    static func keepingInfo(of document: PDFDocument?, in data: Data, password: String?) -> Data {
+        guard let attributes = document?.documentAttributes else { return data }
+        let wanted = DocumentInfo.Editable(attributes)
+        guard wanted != DocumentInfo.Editable(), let written = PDFDocument(data: data) else { return data }
+        var writtenPassword: String?
+        if written.isEncrypted {
+            guard let password, written.isLocked ? written.unlock(withPassword: password) : true else { return data }
+            writtenPassword = password
+        }
+        let current = written.documentAttributes ?? [:]
+        guard DocumentInfo.Editable(current) != wanted else { return data }
+        // Reading back what PDFKit wrote loses checkbox and radio on-names (see `FormFields.repair`); they are put
+        // back, as the reader does after every read, before the bytes are written again.
+        FormFields.repair(written)
+        written.documentAttributes = DocumentInfo.attributes(current, setting: wanted)
+        return written.dataRepresentation(options: PDFOperations.writeOptions(password: writtenPassword)) ?? data
+    }
+
     /// Options for writing a document: with a password, it is encrypted, and the password is both the user (open)
     /// and the owner password, with every permission allowed. PDFKit chooses the cipher (AES-128). Without one,
     /// no options, so the file is written unencrypted.
@@ -232,7 +260,7 @@ enum PDFOperations {
     }
 
     /// Builds a document with one page per image (scans or photos).
-    static func document(from images: [UIImage]) throws -> PDFDocument {
+    static func document(from images: [PlatformImage]) throws -> PDFDocument {
         let result = PDFDocument()
         for image in images {
             guard let page = PDFPage(image: image) else { continue }
@@ -245,9 +273,9 @@ enum PDFOperations {
     /// Stamps `image` onto `page`. `bounds` is in page space; the image is counter-rotated
     /// so it appears upright on pages that carry a rotation.
     @discardableResult
-    static func stamp(_ image: UIImage, on page: PDFPage, bounds: CGRect) -> PDFAnnotation? {
+    static func stamp(_ image: PlatformImage, on page: PDFPage, bounds: CGRect) -> PDFAnnotation? {
         let upright = image.rotatedCounterClockwise(degrees: page.rotation)
-        guard let original = upright.cgImage else { return nil }
+        guard let original = upright.cgImageValue else { return nil }
         // PDF viewers (PDFView included) scale a stamp's picture with little smoothing, so a picture many times
         // larger than it is shown looks jagged. It is scaled down here, smoothly, to 4 pixels per point.
         let cgImage = smoothlySized(original, pixelsPerPoint: 4, for: bounds.size) ?? original
@@ -271,7 +299,8 @@ enum PDFOperations {
         return context.makeImage()
     }
 
-    /// The short guide placed in the library on first launch.
+    #if os(iOS)
+    /// The short guide placed in the library on first launch (the iPhone and iPad library only).
     static func welcomeGuide() -> Data {
         let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792)
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
@@ -328,23 +357,20 @@ enum PDFOperations {
             draw("Date", font: .systemFont(ofSize: 12), color: UIColor(white: 0.45, alpha: 1), in: CGRect(x: 396, y: 568, width: 160, height: 18))
         }
     }
+    #endif
 }
 
-extension UIImage {
+extension PlatformImage {
     /// Returns the image turned counter-clockwise by a multiple of 90 degrees.
-    func rotatedCounterClockwise(degrees: Int) -> UIImage {
+    func rotatedCounterClockwise(degrees: Int) -> PlatformImage {
         let normalized = ((degrees % 360) + 360) % 360
         guard normalized != 0 else { return self }
         let swapsSides = normalized == 90 || normalized == 270
         let newSize = swapsSides ? CGSize(width: size.height, height: size.width) : size
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = false
-        return UIGraphicsImageRenderer(size: newSize, format: format).image { context in
-            let cg = context.cgContext
+        return ImageRenderer.image(size: newSize, scale: scale, opaque: false) { cg in
             cg.translateBy(x: newSize.width / 2, y: newSize.height / 2)
             cg.rotate(by: -CGFloat(normalized) * .pi / 180)
-            draw(in: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height))
+            platformDraw(in: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height))
         }
     }
 }

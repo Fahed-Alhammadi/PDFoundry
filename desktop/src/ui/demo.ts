@@ -25,6 +25,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function runDemo(info: AppInfo, app: App): Promise<void> {
   const result: { checks: { name: string; pass: boolean; detail?: string }[]; error?: string } = { checks: [] };
+  window.addEventListener('error', noteWindowError);
   try {
     if (info.selfTest) await selfTest(result.checks);
     if (info.selfTest && !info.shots) await interfaceTest(result.checks, app);
@@ -223,12 +224,39 @@ function clickButton(scope: ParentNode, label: string): void {
   found.click();
 }
 
+/** Drags organizer page `from` onto page `to` with pointer events, the way a mouse does (press, move, release). */
+async function dragPage(from: number, to: number): Promise<void> {
+  const centre = (i: number) => {
+    const r = document.querySelectorAll('.organizer-page')[i].getBoundingClientRect();
+    return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+  };
+  const pointer = (type: string, target: Element, at: { clientX: number; clientY: number }) =>
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, ...at }));
+  const pages = () => document.querySelectorAll('.organizer-page');
+  const start = centre(from);
+  pointer('pointerdown', pages()[from], start);
+  await wait(50);
+  pointer('pointermove', pages()[from], { clientX: start.clientX + 10, clientY: start.clientY });
+  await wait(50);
+  pointer('pointermove', pages()[to], centre(to));
+  await wait(50);
+  pointer('pointerup', pages()[to], centre(to));
+}
+
+/** The last error the window threw outside the checks (a click handler, say), named when a wait times out. */
+let lastWindowError = '';
+function noteWindowError(e: ErrorEvent): void {
+  lastWindowError = e.error instanceof Error ? `${e.error.name}: ${e.error.message}` : String(e.message);
+}
+
 async function until(test: () => boolean, what: string, seconds = 5): Promise<void> {
+  const before = lastWindowError;
   for (let i = 0; i < seconds * 20; i++) {
     if (test()) return;
     await wait(50);
   }
-  throw new Error(`Timed out waiting for ${what}`);
+  const thrown = lastWindowError !== before ? ` (the window threw ${lastWindowError})` : '';
+  throw new Error(`Timed out waiting for ${what}${thrown}`);
 }
 
 async function interfaceTest(checks: { name: string; pass: boolean; detail?: string }[], app: App): Promise<void> {
@@ -299,7 +327,8 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   check('undo removes the last change only', isWhite(px.at(centre.x, centre.y)) && px.at(0.5, 0.5)[2] < 200);
   check('undoing back to the saved state clears the unsaved mark', !app.reader.dirty && same(await onDisk(), afterHighlight));
 
-  // Organize pages (the reading bar's Pages button): rotate page 2, then delete page 1. Still nothing on disk until Save.
+  // Organize pages (the reading bar's Pages button): rotate page 2, drag it in front of page 1 with the pointer, then
+  // delete the other page. Still nothing on disk until Save.
   clickButton(dock, 'Close Markup');
   clickButton(dock, 'Pages');
   await until(() => document.querySelectorAll('.organizer-page').length === 2, 'the organizer');
@@ -308,8 +337,12 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   clickButton(organizerEl, 'Rotate right');
   await until(() => !document.querySelector('.reader.busy') && document.querySelectorAll('.organizer-page.selected').length === 1, 'the rotation');
   await wait(300);
-  (document.querySelectorAll('.organizer-page')[1] as HTMLElement).click(); // deselect page 2
-  (document.querySelectorAll('.organizer-page')[0] as HTMLElement).click();
+  await dragPage(1, 0);
+  await until(() => !document.querySelector('.reader.busy') && document.querySelectorAll('.organizer-page')[0]?.classList.contains('selected'), 'the move');
+  await wait(300);
+  check('dragging a page with the pointer moves it', (await PDFDocument.load(app.reader.data)).getPage(0).getRotation().angle === 90);
+  (document.querySelectorAll('.organizer-page')[0] as HTMLElement).click(); // deselect the moved page
+  (document.querySelectorAll('.organizer-page')[1] as HTMLElement).click();
   clickButton(organizerEl, 'Delete');
   await until(() => document.querySelectorAll('.dialog').length === 2, 'the delete question');
   clickButton([...document.querySelectorAll('.dialog')].pop()!, 'Delete');
@@ -2039,7 +2072,7 @@ async function aboutTest(check: Check, app: App): Promise<void> {
   };
   check('Software license opens the bundled MIT text', (await open('Software license')).includes('MIT License'));
   const notices = await open('Third-party licenses');
-  check('Third-party licenses list the shipped libraries', ['pdfjs-dist', '@cantoo/pdf-lib', 'tesseract.js', 'Electron'].every((n) => notices.includes(n)));
+  check('Third-party licenses list the shipped libraries', ['pdfjs-dist', '@cantoo/pdf-lib', 'tesseract.js', '@tauri-apps/api'].every((n) => notices.includes(n)));
   check("What's new opens the release notes", (await open("What's new")).length > 20);
   app.settings.showSettings();
 }

@@ -17,12 +17,12 @@
 
 <main class="policy">
   <h1>Privacy policy</h1>
-  <p class="updated">Last updated: 8 December 2026</p>
+  <p class="updated">Last updated: 18 December 2026</p>
 
   <p>PDFoundry does not collect, store or share any personal data. The app works entirely on your device. This policy covers PDFoundry for iPhone, iPad, Android, Mac, Windows and Linux.</p>
 
   <h2>Your documents</h2>
-  <p>PDFs you import, scan or create are stored only on your device: in PDFoundry's folder in the Files app on iPhone and iPad, and in the app's own storage on Android. On iPhone and iPad, a PDF you open with Open from Files stays where you keep it (for example On My iPhone or iCloud Drive) and changes are saved back to the same file; the app keeps only a link to it. On Android, a PDF you open with Open PDF stays where you keep it and changes are saved back to the same file; the app keeps a working copy in its own storage. On a computer, PDFoundry opens your files where you keep them and saves changes back to the same file; it keeps only a list of recently opened files. Nothing is ever uploaded. A document leaves the app only when you choose to share or print it.</p>
+  <p>PDFs you import, scan or create are stored only on your device: in PDFoundry's folder in the Files app on iPhone and iPad, and in the app's own storage on Android. On iPhone and iPad, a PDF you open with Open from Files stays where you keep it (for example On My iPhone or iCloud Drive) and changes are saved back to the same file; the app keeps only a link to it. On Android, a PDF you open with Open PDF stays where you keep it and changes are saved back to the same file; the app keeps a working copy in its own storage. On a computer, PDFoundry opens your files where you keep them and saves changes back to the same file; it keeps only a list of recently opened and pinned files. On a Mac, macOS also keeps older versions of a file you edit, on the same disk as the file, which you can see with File &gt; Revert To; PDFoundry deletes them when you apply a redaction or a password, so the hidden content can't be recovered from them. Nothing is ever uploaded. A document leaves the app only when you choose to share or print it.</p>
 
   <h2>Your signatures</h2>
   <p>Signatures you save are stored only on your device, in the app's private storage, and are protected by the device's file encryption. You can delete them at any time in Settings &gt; Signatures.</p>
@@ -30,6 +30,7 @@
   <h2>Camera</h2>
   <p>On iPhone and iPad, PDFoundry asks for camera access only when you tap Scan Document. The camera is used to scan paper into a PDF. Scans stay on your device.</p>
   <p>On Android, PDFoundry has no camera permission. Scanning is done by the document scanner that is part of Google Play services on your phone, which hands the finished scan to PDFoundry. Google's own privacy policy applies to that scanner.</p>
+  <p>On a Mac, PDFoundry has no camera access. File &gt; Import from iPhone uses Continuity Camera: the scan or photo is taken on your iPhone or iPad and macOS hands it to PDFoundry.</p>
 
   <h2>Photos</h2>
   <p>When you create a PDF from photos, you choose the photos in the system picker. PDFoundry receives only the photos you select and has no access to the rest of your library.</p>
@@ -39,7 +40,8 @@
   <p>There are none. PDFoundry contains no analytics and no advertising. Everything stays on your device: text recognition (Make Searchable) runs offline, and the phone apps make no network requests. The Android app does not have the internet permission, so it cannot connect to the network at all.</p>
 
   <h2>Updates on Mac, Windows and Linux</h2>
-  <p>The desktop app checks for a new version about once a day, and when you ask it to in Settings. To do that it contacts GitHub, where PDFoundry's releases are published, and downloads the update from there. As with any website, GitHub sees your IP address when this happens; <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a> applies to that. PDFoundry sends nothing about you or your documents. This is the only time the desktop app uses the internet, and you can switch the daily check off in Settings under Automatic updates.</p>
+  <p>The Mac app checks for a new version about once a day, and when you choose Check for Updates. It uses Sparkle, a standard update tool for Mac apps, to read a small file (appcast.xml) from the latest release on GitHub, where PDFoundry's releases are published, and to download the update from there. Every update is signed, and the app checks the signature before installing it. This is the only time the Mac app uses the internet. With Automatic updates switched off in Settings &gt; Updates, it goes online only when you ask it to.</p>
+  <p>On Windows and Linux, the desktop app checks for a new version about once a day, and when you ask it to in Settings. To do that it reads a small file (latest.json) from the latest release on GitHub, where PDFoundry's releases are published, and downloads the update from there. Every update is signed, and the app checks the signature before installing it. As with any website, GitHub sees your IP address when any of these apps does this; <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a> applies to that. On every computer, PDFoundry sends nothing about you or your documents. This is the only time the Windows and Linux app uses the internet, and you can switch the daily check off in Settings under Automatic updates.</p>
 
   <h2>Deleting your data</h2>
   <p>Delete a document or signature in the app to remove it. Deleting the app removes everything it stored.</p>

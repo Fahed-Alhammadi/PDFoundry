@@ -1,6 +1,10 @@
 import CoreText
 import PDFKit
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// How Page Numbers numbers the pages.
 struct PageNumberStyle: Equatable {
@@ -56,13 +60,13 @@ struct PageNumberStyle: Equatable {
 /// How Watermark stamps text across the pages.
 struct WatermarkStyle: Equatable {
     static let quickTexts = ["CONFIDENTIAL", "DRAFT", "COPY"]
-    static let colors: [(name: String, color: UIColor)] = [("Graphite", Mark.ink), ("Ember", Brand.emberColor)]
+    static let colors: [(name: String, color: PlatformColor)] = [("Graphite", Mark.ink), ("Ember", Brand.emberColor)]
 
     var text = "CONFIDENTIAL"
     var opacity: CGFloat = 0.25
     /// Bottom left to top right; otherwise straight across.
     var diagonal = true
-    var color: UIColor = Mark.ink
+    var color: PlatformColor = Mark.ink
 }
 
 /// An annotation that draws a page number or a watermark. Its picture is written into the file's appearance stream
@@ -189,7 +193,7 @@ enum PageStamps {
     }
 
     /// One line of text, shaped by Core Text (Arabic joins and reads right to left; fonts fall back as needed).
-    private static func line(_ text: String, size: CGFloat, color: UIColor) -> CTLine {
+    private static func line(_ text: String, size: CGFloat, color: PlatformColor) -> CTLine {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: CTFontCreateWithName(font as CFString, size, nil),
             .foregroundColor: color.cgColor,

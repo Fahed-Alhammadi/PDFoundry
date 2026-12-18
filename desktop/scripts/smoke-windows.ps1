@@ -1,0 +1,141 @@
+# Installs a built Windows installer (NSIS) the way a user does, silently and for the current user, starts the
+# installed app (a release build, so it has none of the self-test's hooks) and checks that it really came up, then
+# uninstalls it again. CI: pwsh scripts/smoke-windows.ps1 -Installer <PDFoundry-X.Y.Z-windows-x64.exe> [-Picture <png>]
+#
+# What it proves, in order:
+#  1. the installer runs silently and puts PDFoundry.exe and its uninstaller in %LOCALAPPDATA%\PDFoundry;
+#  2. the app opens its window "PDFoundry" and keeps running;
+#  3. the app's setup ran: in its data folder it wrote settings.json (welcomed) and the welcome guide;
+#  4. the window's page loaded and drew: in a picture of the window (PrintWindow, which WebView2 content reaches) the
+#     web view below the title and menu bars has many colours (the library with the welcome guide's card and text);
+#     a page that did not load leaves it one colour;
+#  5. ten seconds later it still runs;
+#  6. closing its window (WM_CLOSE, as the close button does) ends it: the close request goes through the app's queue
+#     and, with nothing unsaved, closes the window without a question.
+# If it is still running at the end (a failed check), it is stopped by its process id. Then the uninstaller removes
+# it. Any failure ends with an error.
+param(
+  [Parameter(Mandatory)] [string] $Installer,
+  [string] $Picture = ''
+)
+$ErrorActionPreference = 'Stop'
+
+Add-Type -AssemblyName System.Drawing
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class Win {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+}
+'@
+
+function Fail([string] $message) {
+  Write-Output "::error::$message"
+  throw $message
+}
+
+# The window as a picture, and how many colours its web view has: the window below its title bar and menu bar (the
+# system draws those, so their text says nothing about the page) and inside its border. Every fourth pixel is enough
+# to tell content from an empty web view, which is one colour.
+function Colours([IntPtr] $hwnd, [string] $save) {
+  $rect = New-Object Win+Rect
+  if (-not [Win]::GetWindowRect($hwnd, [ref] $rect)) { return 0 }
+  $width = $rect.Right - $rect.Left
+  $height = $rect.Bottom - $rect.Top
+  if ($width -le 0 -or $height -le 0) { return 0 }
+  $bitmap = New-Object System.Drawing.Bitmap $width, $height
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  try {
+    $hdc = $graphics.GetHdc()
+    # 2 = PW_RENDERFULLCONTENT: includes content drawn by DirectComposition (WebView2).
+    $null = [Win]::PrintWindow($hwnd, $hdc, 2)
+    $graphics.ReleaseHdc($hdc)
+    if ($save) { $bitmap.Save($save, [System.Drawing.Imaging.ImageFormat]::Png) }
+    $seen = New-Object 'System.Collections.Generic.HashSet[int]'
+    $top = [Math]::Min(100, [int]($height / 2))
+    for ($y = $top; $y -lt $height - 12; $y += 4) {
+      for ($x = 12; $x -lt $width - 12; $x += 4) { $null = $seen.Add($bitmap.GetPixel($x, $y).ToArgb()) }
+    }
+    return $seen.Count
+  } finally {
+    $graphics.Dispose()
+    $bitmap.Dispose()
+  }
+}
+
+# 1. Install.
+$folder = Join-Path $env:LOCALAPPDATA 'PDFoundry'
+$exe = Join-Path $folder 'PDFoundry.exe'
+$uninstaller = Join-Path $folder 'uninstall.exe'
+$setup = Start-Process -FilePath (Resolve-Path $Installer) -ArgumentList '/S' -Wait -PassThru
+if ($setup.ExitCode -ne 0) { Fail "the installer ended with $($setup.ExitCode)" }
+if (-not (Test-Path $exe)) {
+  Get-ChildItem $folder -ErrorAction SilentlyContinue | Format-Table Name, Length
+  Fail "the installer did not put PDFoundry.exe in $folder"
+}
+if (-not (Test-Path $uninstaller)) { Fail "no uninstaller in $folder" }
+Write-Output "installed: $exe"
+
+$data = Join-Path $env:APPDATA 'io.pdfoundry.desktop'
+$app = Start-Process -FilePath $exe -PassThru
+try {
+  # 2. The window.
+  $hwnd = [IntPtr]::Zero
+  for ($i = 0; $i -lt 90; $i++) {
+    $app.Refresh()
+    if ($app.HasExited) { Fail "the app ended by itself ($($app.ExitCode))" }
+    if ($app.MainWindowTitle -eq 'PDFoundry') { $hwnd = $app.MainWindowHandle; break }
+    Start-Sleep -Seconds 1
+  }
+  if ($hwnd -eq [IntPtr]::Zero) { Fail 'no PDFoundry window after 90 seconds' }
+  Write-Output "window $hwnd (process $($app.Id))"
+
+  # 3. The app's setup.
+  $settings = Join-Path $data 'settings.json'
+  for ($i = 0; $i -lt 30 -and -not (Test-Path $settings); $i++) { Start-Sleep -Seconds 1 }
+  if (-not (Test-Path $settings) -or -not ((Get-Content -Raw $settings) -match '"welcomed":\s*true')) {
+    Fail "no settings.json with welcomed in $data"
+  }
+  if (-not (Test-Path (Join-Path $data 'Documents\Welcome to PDFoundry.pdf'))) { Fail "no welcome guide in $data" }
+  Write-Output "data folder written: $data"
+
+  # 4. The page drew.
+  $colours = 0
+  for ($i = 0; $i -lt 45; $i++) {
+    $app.Refresh()
+    if ($app.HasExited) { Fail "the app ended by itself ($($app.ExitCode))" }
+    $colours = Colours $hwnd ''
+    if ($colours -ge 64) { break }
+    Start-Sleep -Seconds 2
+  }
+  if ($Picture) {
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Picture)
+    $null = Colours $hwnd $Picture
+  }
+  if ($colours -lt 64) { Fail "the web view shows $colours colours: its page did not draw" }
+  Write-Output "the web view shows $colours colours"
+
+  # 5. Still running.
+  Start-Sleep -Seconds 10
+  $app.Refresh()
+  if ($app.HasExited) { Fail "the app ended by itself ($($app.ExitCode))" }
+
+  # 6. Close the window.
+  if (-not $app.CloseMainWindow()) { Fail 'the window did not take the close request' }
+  if (-not $app.WaitForExit(20000)) { Fail 'closing the window did not end the app within 20 seconds' }
+  Write-Output 'closed by its window'
+} finally {
+  if (-not $app.HasExited) {
+    Stop-Process -Id $app.Id -Force
+    $app.WaitForExit(30000) | Out-Null
+  }
+}
+
+# Uninstall. The NSIS uninstaller copies itself to a temporary folder and returns at once: wait for the app to go.
+$remove = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+if ($remove.ExitCode -ne 0) { Fail "the uninstaller ended with $($remove.ExitCode)" }
+for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
+if (Test-Path $exe) { Fail "PDFoundry.exe is still there after uninstalling" }
+Write-Output "uninstalled; ok: $Installer"

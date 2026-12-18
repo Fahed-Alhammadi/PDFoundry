@@ -4,10 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDict, PDFDocument, PDFName, StandardFonts } from '@cantoo/pdf-lib';
 import type { EncryptionAlgorithm } from '@cantoo/pdf-lib';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Store } from '../src/main/store.ts';
 import * as pdf from '../src/core/pdf.ts';
 
 async function sample(pages = 2): Promise<Uint8Array> {
@@ -112,9 +111,10 @@ test('Review focus 1 and 3: every write of a protected document keeps its passwo
   // The reader's write path, step by step: decrypted bytes in memory (undo steps too), `protect` on every save.
   const root = mkdtempSync(join(tmpdir(), 'pdfoundry-focus-'));
   try {
-    const store = new Store(join(root, 'data'));
-    const file = store.saveNew(join(root, 'Doc.pdf'), await sample(3));
-    const save = async (plain: Uint8Array, password: string) => store.save(file, await pdf.protect(plain, password));
+    // The app writes the bytes it is given as they are (src-tauri/src/store.rs), so a plain write stands in for it.
+    const file = join(root, 'Doc.pdf');
+    writeFileSync(file, await sample(3));
+    const save = async (plain: Uint8Array, password: string) => writeFileSync(file, await pdf.protect(plain, password));
     const needs = async (password: string, pages: number) => {
       const disk = readFileSync(file);
       assert.equal(await pdf.isProtected(disk), true);

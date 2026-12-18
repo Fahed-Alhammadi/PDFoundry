@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Password-protected files: who may edit them, and that every write keeps (or, when asked, removes) the password.
@@ -14,10 +18,10 @@ struct PasswordTests {
     }
 
     private func plainData(pages: Int = 1) -> Data {
-        UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+        TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
             for index in 0..<pages {
                 context.beginPage()
-                ("Page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+                ("Page \(index + 1)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: PlatformFont.systemFont(ofSize: 24)])
             }
         }
     }
@@ -55,8 +59,8 @@ struct PasswordTests {
     }
 
     private func placeStamp(_ model: ReaderModel, y: CGFloat = 300) {
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
-            UIColor.black.setFill()
+        let image = TestImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
+            PlatformColor.black.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
         }
         model.beginPlacing(signature: image)
@@ -128,6 +132,7 @@ struct PasswordTests {
         #expect(stamps(try reopen(url, password: "open-me")) == 1)
     }
 
+    #if os(iOS)
     @Test func protectWhileOpenThenEditStaysProtected() async throws {
         let url = folder.appending(path: "Plain.pdf")
         try plainData().write(to: url)
@@ -144,6 +149,7 @@ struct PasswordTests {
         let shared = try #require(model.temporaryCopy())
         #expect(PDFDocument(url: shared)?.isLocked == true, "a shared copy keeps the password too")
     }
+    #endif
 
     @Test func removePasswordWritesPlainFile() async throws {
         let url = try makeProtected()
@@ -160,6 +166,7 @@ struct PasswordTests {
         #expect(stamps(edited) == 1)
     }
 
+    #if os(iOS)
     @Test func protectRefusesAlreadyProtected() async throws {
         let store = DocumentStore(directory: folder.appending(path: "Library"), linksFile: folder.appending(path: "opened.json"), copyRoots: [])
         let protected = try makeProtected()
@@ -203,4 +210,5 @@ struct PasswordTests {
         #expect(store.items.map(\.name) == ["Lease"], "still listed after a later refresh")
         #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path) == ["Lease.pdf"])
     }
+    #endif
 }

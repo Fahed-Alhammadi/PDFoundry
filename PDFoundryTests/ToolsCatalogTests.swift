@@ -44,6 +44,7 @@ struct ToolsCatalogTests {
         #expect(ToolSection.shown(scanAvailable: false) == [.create, .combine, .protect, .enhance])
     }
 
+    #if os(iOS)
     @Test func theStoreHandsTheToolToTheReaderOnce() {
         let store = DocumentStore(directory: FileManager.default.temporaryDirectory, copyRoots: [])
         let url = URL(filePath: "/tmp/Lease.pdf")
@@ -54,6 +55,7 @@ struct ToolsCatalogTests {
         #expect(store.takeReaderTool(for: url) == nil)
     }
 
+    // The iPhone/iPad Info.plist and the Split and Protect sheets' models are iOS-only.
     @Test func photoLibraryPermissionIsTheOnlyNewOne() throws {
         let info = try #require(Bundle.main.infoDictionary)
         #expect(info["NSPhotoLibraryAddUsageDescription"] as? String == "PDFoundry saves the pages you export to your photo library.")
@@ -88,6 +90,7 @@ struct ToolsCatalogTests {
         #expect(ProtectForm(password: "secret", confirm: "secret").canProtect)
         #expect(ProtectForm.warning == "If you forget the password, the file can't be opened, and it can't be recovered.")
     }
+    #endif
 
     @Test func mergeRefusesAProtectedSourceAndSaysWhatToDo() {
         #expect(PDFoundryError.protectedSource("Lease").localizedDescription.hasSuffix("Use More › Remove Password first."))

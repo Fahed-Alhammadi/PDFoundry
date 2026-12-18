@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Redo, Contents (outline), Document Info, pinned files and cropping.
@@ -181,6 +185,15 @@ struct SmallFeatureTests {
         #expect(model.info.title == "Lease")
     }
 
+    /// PDFKit leaves title and author out when it writes a PDF that was read without an information dictionary.
+    @Test func infoIsKeptForAFileThatHadNoInformationDictionary() async throws {
+        let (model, _, url) = try await open()
+        model.setInfo(DocumentInfo.Editable(title: "Lease", author: "Fahed", subject: "", keywords: ""))
+        let saved = try #require(PDFDocument(url: url))
+        #expect(saved.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String == "Lease")
+        #expect(saved.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String == "Fahed")
+    }
+
     @Test func infoDescribesTheFile() async throws {
         let (model, _, _) = try await open()
         let info = model.info
@@ -250,6 +263,7 @@ struct SmallFeatureTests {
 
     // MARK: Pins
 
+    #if os(iOS)
     private func makeStore() throws -> (DocumentStore, URL, URL) {
         let library = folder.appending(path: "Library")
         let elsewhere = folder.appending(path: "Elsewhere")
@@ -303,5 +317,6 @@ struct SmallFeatureTests {
         await store.refresh()
         #expect(store.pinned.isEmpty)
     }
+    #endif
 }
 

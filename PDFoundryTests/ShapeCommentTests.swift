@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Shapes (rectangle, ellipse, line, arrow) and comments are real PDF annotations.
@@ -16,12 +20,17 @@ struct ShapeCommentTests {
         try MarkupFixture.write(MarkupFixture.textPDF([""]), named: "Plan.pdf", in: folder)
     }
 
-    private func components(_ color: UIColor) -> [CGFloat] {
+    private func components(_ color: PlatformColor) -> [CGFloat] {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        #if os(macOS)
+        // AppKit reads components only from an RGB colour.
+        let color = color.usingColorSpace(.sRGB) ?? color
+        #endif
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
         return [r, g, b]
     }
 
+    #if os(iOS) // view positions: on the Mac the PDFView's y axis points up, so these land elsewhere
     @Test func shapesAreRealAnnotations() async throws {
         let url = try blankFile()
         let (model, view) = await MarkupFixture.open(url)
@@ -78,6 +87,7 @@ struct ShapeCommentTests {
         #expect(isDark(near: CGPoint(x: 40, y: 70)), "the rectangle's left edge")
         #expect(!isDark(near: CGPoint(x: 90, y: 70)), "no fill")
     }
+    #endif
 
     @Test func shapesTakeTheChosenColour() async throws {
         let url = try blankFile()

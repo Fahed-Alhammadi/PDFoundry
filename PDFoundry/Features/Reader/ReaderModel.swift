@@ -1,12 +1,16 @@
 import Observation
 import PDFKit
 import PencilKit
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// Something waiting to be positioned on a page: a signature, or a line of typed text.
 struct Placement {
     enum Content {
-        case image(UIImage)
+        case image(PlatformImage)
         case text(String)
     }
 
@@ -106,6 +110,11 @@ final class ReaderModel {
         case cropped([(PDFPage, CGRect)])
         /// The document's information (title, author…) changed, with all of it from before.
         case info([AnyHashable: Any])
+        #if os(macOS)
+        /// Pages moved, added, deleted or rotated by the Mac's page organizer: every page as it was before, in order,
+        /// with its rotation. The page objects (and their marks) are kept, so Undo puts the same pages back.
+        case pages([(PDFPage, Int)])
+        #endif
     }
 
     /// A page put in place of another one. `moved` are annotations carried over from the old page to the new one,
@@ -156,12 +165,49 @@ final class ReaderModel {
         return !document.isEncrypted || (!document.isLocked && document.permissionsStatus == .owner)
     }
 
+    /// Who writes the edits to disk.
+    enum SaveTarget {
+        /// The model writes the file it was opened from after every change (iPhone and iPad).
+        case file
+        /// The host saves (the Mac's NSDocument, with autosave and Versions): every change calls `onEdit`, and the
+        /// model never writes the file itself. The host reads the bytes to write from `documentData()`.
+        /// Revert, Reload, Replace, Save a Copy and recovery copies are the host's business, not the model's.
+        case host(onEdit: () -> Void)
+    }
+
+    @ObservationIgnored private let target: SaveTarget
+
+    /// The host is told about each change.
+    private var hostOnEdit: (() -> Void)? {
+        if case .host(let onEdit) = target { return onEdit }
+        return nil
+    }
+
     /// Does no work: SwiftUI may create a model more than once for the same screen. `load` reads the file.
     /// `savesInBackground`: autosaves write the file away from the main thread, one after another (the app). Tests
     /// that read the file straight after an edit pass false, so each save is finished when the edit returns.
-    init(url: URL, savesInBackground: Bool = true) {
+    init(url: URL, savesInBackground: Bool = true, target: SaveTarget = .file) {
         self.url = url
         self.savesInBackground = savesInBackground
+        self.target = target
+    }
+
+    /// A document its host has already read (the Mac's NSDocument): it is shown at once, with no `load()`.
+    /// `password`: the one it was (or is to be) unlocked with; with full access every save keeps it.
+    /// Host-only: `target` must be `.host`. A model that saves the file itself reads it with `load()`.
+    init(document: PDFDocument, url: URL, password: String?, target: SaveTarget) {
+        guard case .host = target else { preconditionFailure("init(document:) is for a host that saves") }
+        self.url = url
+        self.savesInBackground = true
+        self.target = target
+        didLoad = true
+        if document.isLocked, let password { _ = document.unlock(withPassword: password) }
+        adopt(document)
+        if let password, document.isEncrypted, !document.isLocked, document.permissionsStatus == .owner {
+            setPassword(password)
+            openedPassword = password
+        }
+        isLoading = false
     }
 
     /// Reads the file, away from the main thread, and shows it. Only the first call does anything.
@@ -285,7 +331,7 @@ final class ReaderModel {
 
     // MARK: Text markup
 
-    func markup(_ type: PDFAnnotationSubtype, color: UIColor) {
+    func markup(_ type: PDFAnnotationSubtype, color: PlatformColor) {
         guard let selection = pdfView?.currentSelection, !(selection.string ?? "").isEmpty else {
             show(hint: "Press and hold text to select it first.")
             return
@@ -308,7 +354,7 @@ final class ReaderModel {
 
     // MARK: Placement (signatures and text)
 
-    func beginPlacing(signature image: UIImage) {
+    func beginPlacing(signature image: PlatformImage) {
         guard image.size.height > 0 else { return }
         placement = Placement(content: .image(image), aspect: image.size.width / image.size.height)
         mode = .placing
@@ -317,7 +363,7 @@ final class ReaderModel {
     func beginPlacing(text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let size = (trimmed as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+        let size = (trimmed as NSString).size(withAttributes: [.font: PlatformFont.systemFont(ofSize: 20)])
         placement = Placement(content: .text(trimmed), aspect: max(1, (size.width + 16) / (size.height + 8)))
         mode = .placing
     }
@@ -356,7 +402,7 @@ final class ReaderModel {
         case .text(let text):
             let annotation = PDFAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
             annotation.contents = text
-            annotation.font = UIFont(name: "Helvetica", size: max(6, bounds.height * 0.62)) ?? .systemFont(ofSize: max(6, bounds.height * 0.62))
+            annotation.font = PlatformFont(name: "Helvetica", size: max(6, bounds.height * 0.62)) ?? .systemFont(ofSize: max(6, bounds.height * 0.62))
             annotation.fontColor = .black
             annotation.color = .clear
             page.addAnnotation(annotation)
@@ -376,12 +422,22 @@ final class ReaderModel {
         guard let pdfView, !drawing.strokes.isEmpty else { return }
         let rect = drawing.bounds.insetBy(dx: -4, dy: -4)
         guard let page = pdfView.page(for: CGPoint(x: rect.midX, y: rect.midY), nearest: true) else { return }
-        var image = UIImage()
+        var image = PlatformImage()
         let captured = drawing
         // Render with light traits so black ink stays black on the white page in Dark Mode.
+        #if os(iOS)
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
             image = captured.image(from: rect, scale: 3)
         }
+        #else
+        // The Mac's ink view keeps strokes in the PDFView's space, where y points up; PencilKit renders with y
+        // pointing down. Mirrored first, so the stamp comes out the right way up (as `InkView.uprightImage` does).
+        let mirrored = captured.transformed(using: CGAffineTransform(scaleX: 1, y: -1))
+        let source = CGRect(x: rect.minX, y: -rect.maxY, width: rect.width, height: rect.height)
+        (NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance {
+            image = mirrored.image(from: source, scale: 3)
+        }
+        #endif
         if let annotation = PDFOperations.stamp(image, on: page, bounds: pdfView.convert(rect, to: page)) {
             commit([(page, annotation)])
         }
@@ -397,7 +453,7 @@ final class ReaderModel {
     // MARK: Shapes
 
     private(set) var shapeKind = ShapeKind.rectangle
-    var shapeColor: UIColor = Mark.ink
+    var shapeColor: PlatformColor = Mark.ink
     /// The box or line being dragged right now, in the page view: from where the finger went down to where it is.
     var boxDraft: (from: CGPoint, to: CGPoint)?
 
@@ -415,7 +471,7 @@ final class ReaderModel {
     }
 
     /// One finger now drags `kind` onto the page, until Done.
-    func beginShape(_ kind: ShapeKind, color: UIColor) {
+    func beginShape(_ kind: ShapeKind, color: PlatformColor) {
         selectedAnnotation = nil
         shapeKind = kind
         shapeColor = color
@@ -505,7 +561,18 @@ final class ReaderModel {
     }
 
     /// What was asked for while redaction boxes are waiting: closing Redact, or leaving the document.
-    enum LeaveRequest { case closeRedact, leaveDocument, revert, removePassword, undo, redo, organizePages }
+    enum LeaveRequest {
+        case closeRedact, leaveDocument, revert, removePassword, undo, redo, organizePages
+        #if os(macOS)
+        /// Protect with Password… (the Mac asks about waiting boxes before Protect as well as Remove Password).
+        case protect
+        /// File › Print… and Share: the boxes are not printed or shared before they are applied or discarded.
+        case print, share
+        /// A tool that copies the open document (Merge, Extract Pages, Split, Compress, Export as Images): the copy
+        /// is made only after the boxes are applied or discarded.
+        case tool
+        #endif
+    }
 
     /// Before something that changes or swaps pages while redaction boxes wait: asks "Apply the redactions?" and
     /// returns true (the caller stops; the reader carries on once the question is answered). False when no boxes wait.
@@ -582,7 +649,7 @@ final class ReaderModel {
         return annotation
     }
 
-    static let commentColor = UIColor(red: 1, green: 0.8, blue: 0.2, alpha: 1)
+    static let commentColor = PlatformColor(red: 1, green: 0.8, blue: 0.2, alpha: 1)
 
     /// A comment being written (a new one at `point`) or opened (`comment`), shown in the comment sheet.
     struct CommentDraft: Identifiable {
@@ -782,6 +849,14 @@ final class ReaderModel {
             let now = document?.documentAttributes ?? [:]
             document?.documentAttributes = attributes
             return .info(now)
+        #if os(macOS)
+        case .pages(let layout):
+            // As `changePages`: nothing being drawn or placed while the pages change under it.
+            cancelMode()
+            let now = pageLayout
+            arrangePages { document in Self.arrange(document, as: layout) }
+            return .pages(now)
+        #endif
         case .fields(let changed):
             let now = changed.map { ($0.0, FormFields.value(of: $0.0) ?? $0.1) }
             // Back to front, so a radio group ends as it was.
@@ -857,7 +932,7 @@ final class ReaderModel {
 
     /// Puts a signature into a signature field: as large as fits, its shape kept, centred. The field itself stays
     /// an (unsigned) field; the signature is a stamp on top of it, like any placed signature.
-    func sign(_ field: PDFAnnotation, with image: UIImage) {
+    func sign(_ field: PDFAnnotation, with image: PlatformImage) {
         signingField = nil
         guard canEdit, let page = field.page, image.size.height > 0 else { return }
         let bounds = FormFields.fit(aspect: image.size.width / image.size.height, in: field.bounds, rotation: page.rotation)
@@ -1015,6 +1090,8 @@ final class ReaderModel {
     /// Writes now, on the calling thread, after any write in progress (explicit actions that need the result:
     /// Protect, Remove Password, Revert, Replace). Anything queued is dropped: this write holds the newest state.
     private func writeNow(_ data: Data, force: Bool = false) -> SaveChannel.Outcome {
+        // The host writes the file; the model never does.
+        guard hostOnEdit == nil else { return .failed }
         queuedData = nil
         let task = backgroundGuard.begin {}
         defer { task.finish() }
@@ -1033,7 +1110,14 @@ final class ReaderModel {
 
     /// The document's bytes as they are saved: with the password, if there is one.
     private var currentData: Data? {
-        document?.dataRepresentation(options: PDFOperations.writeOptions(password: password))
+        guard let document, let data = document.dataRepresentation(options: PDFOperations.writeOptions(password: password)) else { return nil }
+        return PDFOperations.keepingInfo(of: document, in: data, password: password)
+    }
+
+    /// The bytes a save writes: the document as it is now, with the password, if there is one. A host that saves
+    /// (`.host`) writes these.
+    func documentData() -> Data? {
+        currentData
     }
 
     /// Applies a write's result. Returns whether the file was written.
@@ -1064,6 +1148,10 @@ final class ReaderModel {
     @discardableResult
     func save() -> Bool {
         guard document != nil, canEdit else { return true }
+        if let hostOnEdit {
+            hostOnEdit()
+            return true
+        }
         guard saveProblem == nil else { return false }
         // Made here: the document is only touched on the main thread.
         guard let data = currentData else {
@@ -1098,6 +1186,10 @@ final class ReaderModel {
     @discardableResult
     func saveNow() -> Bool {
         guard document != nil, canEdit else { return true }
+        if let hostOnEdit {
+            hostOnEdit()
+            return true
+        }
         guard saveProblem == nil else { return false }
         guard let data = currentData else {
             errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
@@ -1337,6 +1429,7 @@ final class ReaderModel {
         record(.cropped(before))
     }
 
+    #if os(iOS)
     /// The document as it is now, in a temporary file for sharing (a file opened in place can't be shared by its own address).
     func temporaryCopy() -> URL? {
         guard let document else { return nil }
@@ -1355,6 +1448,7 @@ final class ReaderModel {
         }
         return document.write(to: copy) ? copy : nil
     }
+    #endif
 
     func show(hint text: String, for duration: Duration = .seconds(2.5)) {
         hint = text
@@ -1367,6 +1461,7 @@ final class ReaderModel {
 
     // MARK: Output
 
+    #if os(iOS)
     func printDocument() {
         guard UIPrintInteractionController.isPrintingAvailable else { return }
         let controller = UIPrintInteractionController.shared
@@ -1382,4 +1477,82 @@ final class ReaderModel {
     func showSearch() {
         pdfView?.findInteraction.presentFindNavigator(showingReplace: false)
     }
+    #endif
 }
+
+#if os(macOS)
+// MARK: Page organizer (Mac)
+
+extension ReaderModel {
+    /// Every page in order, with its rotation.
+    fileprivate var pageLayout: [(PDFPage, Int)] {
+        guard let document else { return [] }
+        return (0..<document.pageCount).compactMap { document.page(at: $0) }.map { ($0, $0.rotation) }
+    }
+
+    /// Puts exactly `layout`'s pages in `document`, in that order, with those rotations.
+    fileprivate static func arrange(_ document: PDFDocument, as layout: [(PDFPage, Int)]) {
+        for (index, (page, _)) in layout.enumerated() {
+            let current = document.index(for: page)
+            guard current != index else { continue }
+            if current != NSNotFound, current < document.pageCount { document.removePage(at: current) }
+            document.insert(page, at: min(index, document.pageCount))
+        }
+        while document.pageCount > layout.count { document.removePage(at: document.pageCount - 1) }
+        for (page, rotation) in layout where page.rotation != rotation { page.rotation = rotation }
+    }
+
+    /// Runs `change` with the document out of the page view (PDFView can crash in its layout when pages change
+    /// under it after a search; search highlights point at the old pages, so they go), then shows the same page
+    /// again, or the one now in its place, and reads the fields and the outline again.
+    fileprivate func arrangePages(_ change: (PDFDocument) -> Void) {
+        guard let document else { return }
+        let view = pdfView
+        let shownPage = view?.currentPage
+        let shownIndex = pageIndex
+        view?.highlightedSelections = nil
+        view?.clearSelection()
+        view?.document = nil
+        change(document)
+        if let view {
+            view.document = document
+            if let shownPage, document.index(for: shownPage) != NSNotFound {
+                view.go(to: shownPage)
+            } else if let page = document.page(at: min(shownIndex, max(0, document.pageCount - 1))) {
+                view.go(to: page)
+            }
+        }
+        prepareFields()
+        readOutline()
+        pageCount = document.pageCount
+        pdfView?.layoutDocumentView()
+        syncPage()
+    }
+
+    /// Changes the pages (their order, which pages there are, their rotation) as one Undo step, and saves. Returns
+    /// false when nothing changed, or when it can't be done: the document can't be edited, the change would leave
+    /// no page, or redaction boxes are waiting (they are kept by page number, so the caller asks about them first).
+    @discardableResult
+    func changePages(_ change: (PDFDocument) -> Void) -> Bool {
+        guard canEdit, let document, pendingRedactionCount == 0, mode == .reading else { return false }
+        syncFields()
+        selectedAnnotation = nil
+        let before = pageLayout
+        var changed = false
+        arrangePages { document in
+            change(document)
+            if document.pageCount == 0 {
+                Self.arrange(document, as: before)
+                return
+            }
+            let after = (0..<document.pageCount).compactMap { document.page(at: $0) }
+            changed = after.count != before.count
+                || zip(after, before).contains { $0 !== $1.0 || $0.rotation != $1.1 }
+        }
+        guard changed, document.pageCount > 0 else { return false }
+        record(.pages(before))
+        return true
+    }
+}
+#endif
+

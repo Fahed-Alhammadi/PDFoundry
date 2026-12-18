@@ -1,5 +1,5 @@
 # - Push to main / pull request: unit tests on the simulator (unsigned).
-# - Push a tag ios-X.Y.Z (must match MARKETING_VERSION in project.yml): archives the signed app
+# - Push a tag ios-X.Y.Z (must match the iOS target's MARKETING_VERSION in project.yml): archives the signed app
 #   and uploads it to App Store Connect (TestFlight).
 # - "Run workflow" (manual): archives only; tick "upload" to also send it to TestFlight.
 # Every upload reaches the internal group automatically, with the notes in
@@ -66,13 +66,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the version matches the tag
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          tag="${GITHUB_REF_NAME#ios-}"
-          app="$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml)"
-          [ "$tag" = "$app" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match MARKETING_VERSION $app"; exit 1; }
-
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: "^27.0"
@@ -81,6 +74,17 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
+
+      # The iOS target's own version (project.yml also holds the Mac target's), read from the generated project.
+      - name: Check the version matches the tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          tag="${GITHUB_REF_NAME#ios-}"
+          app="$(xcodebuild -project PDFoundry.xcodeproj -target PDFoundry -configuration Release -showBuildSettings 2>/dev/null |
+            awk '$1 == "MARKETING_VERSION" { print $3 }')"
+          [[ $app =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+            { echo "::error::Could not read one X.Y.Z MARKETING_VERSION for the iOS target, got: $app"; exit 1; }
+          [ "$tag" = "$app" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match MARKETING_VERSION $app"; exit 1; }
 
       - name: API key
         env:

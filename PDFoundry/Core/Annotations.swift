@@ -1,5 +1,9 @@
 import PDFKit
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// Which annotations PDFoundry made, and what the reader lets the user do with each one.
 ///
@@ -116,7 +120,7 @@ enum PageImage {
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.setFillColor(UIColor.white.cgColor)
+        context.setFillColor(PlatformColor.white.cgColor)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.interpolationQuality = .high
         context.scaleBy(x: CGFloat(width) / size.width, y: CGFloat(height) / size.height)

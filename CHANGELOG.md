@@ -6,6 +6,38 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 Nothing yet.
 
+## Desktop 2.0.0, iOS 1.1.0 TestFlight build (2026-12-18)
+
+**A native Mac app, and Windows and Linux apps without Electron.**
+
+**Before you update:** PDFoundry 1.x on a computer does not update itself to 2.0.0. It keeps saying it is up to date. Download 2.0.0 once from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest); after that, updates arrive by themselves again.
+
+- **Mac:** open `PDFoundry-2.0.0.dmg` and drag PDFoundry to Applications. Choose **Replace** to remove the old app.
+- **Windows:** uninstall PDFoundry 1.x first (**Settings › Apps › Installed apps**). The 2.0.0 installer puts the app in a different folder and does not remove the old one, so you would otherwise have two copies.
+- **Linux:** delete the old `.AppImage`, or remove the old package (`sudo apt remove pdfoundry-desktop`) before you install the new `.deb`.
+- Settings, saved signatures and initials, and the list of recent and pinned files are not carried over from 1.x. Your PDFs are not touched. Add your signature again after updating. The old app's data folder stays on disk until you delete it.
+
+Mac
+
+- PDFoundry for Mac is now a native app, written in Swift with SwiftUI and AppKit and built from the iPhone and iPad code. It needs macOS 26 or later and runs on Apple silicon and Intel.
+- Same tools as before: Markup, Fill & Sign (with signatures from an image), Pages and every tool in the Tools menu.
+- Saving works like Apple's own apps: files open where they are and are saved automatically. **File › Revert To** goes back to the file as you opened it or to an older version, and **Duplicate** makes a copy. Apply Redaction and Password-protect first warn that older versions of the file will be deleted, so the hidden content can't be recovered from them.
+- Text on scanned pages is found after **Tools › Make Searchable**. PDFoundry does not read scanned pages in the background.
+- **File › Import from iPhone** scans a page or takes a photo with a nearby iPhone or iPad and opens it as a new PDF.
+- Window tabs, full screen, the menu bar with keyboard shortcuts, the system Share menu and printing.
+- Updates come through Sparkle, from the same GitHub releases. The app checks once a day, downloads in the background and installs when you quit or choose to; it never restarts by itself. **Settings › Updates** has the Automatic updates switch. The Mac app goes online for nothing else.
+
+Windows and Linux
+
+- The app is now built with Tauri: a small Rust app around the system's own web view (WebView2 on Windows, WebKitGTK on Linux) instead of a bundled copy of Chromium. The Windows download is about 13 MB instead of 119 MB. The window, the tools and the PDF engine are the same as in 1.7.1.
+- Windows: an installer for x64 and, new, for arm64. It is still not code-signed.
+- Linux: `.AppImage` and `.deb` for x86_64 and arm64. They need glibc 2.35 or later (Ubuntu 22.04, Debian 12 and later).
+- Updates are checked once a day, downloaded in the background and installed when you choose **Restart to update**. Each update is signed and checked before it is installed. The `.deb` does not update itself: the app links to the releases page instead.
+
+iPhone and iPad (TestFlight build of 1.1.0)
+
+- Saving a PDF that had no document information before no longer drops the title and author you set in Document Info.
+
 ## Desktop 1.7.1 (2026-12-16)
 
 **Security fix in the update check.**

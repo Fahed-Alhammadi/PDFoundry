@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Waiting redaction boxes are never left over content they weren't drawn on, and a drag that never finished
@@ -68,6 +72,7 @@ struct ReaderSafetyTests {
         #expect(model.document?.page(at: 0)?.annotations.isEmpty == true)
     }
 
+    #if os(iOS) // view positions: on the Mac the PDFView's y axis points up, so these land on other pages
     @Test func anUnfinishedDragDoesNotLeakIntoTheNextMark() async throws {
         let (model, view, _) = try await open()
         let page = try #require(model.document?.page(at: 0))
@@ -110,4 +115,5 @@ struct ReaderSafetyTests {
         model.undo()
         #expect(second.bounds == secondStart)
     }
+    #endif
 }

@@ -1,5 +1,9 @@
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Signature from an image: background removal, trimming, decoding and saving (spec 2026-12-16).
@@ -116,16 +120,26 @@ struct SignatureImageTests {
 
     // MARK: Decoding
 
+    #if os(iOS)
     private func uiImage(width: Int, height: Int, orientation: UIImage.Orientation = .up) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
+        UIImage(cgImage: inkTopLeft(width: width, height: height).cgImage!, scale: 1, orientation: orientation)
+    }
+    #else
+    private func uiImage(width: Int, height: Int) -> PlatformImage {
+        inkTopLeft(width: width, height: height)
+    }
+    #endif
+
+    /// White, with black ink in the top left quarter.
+    private func inkTopLeft(width: Int, height: Int) -> PlatformImage {
+        let format = TestImageRendererFormat()
         format.scale = 1
-        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
-            UIColor.white.setFill()
+        return TestImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
+            PlatformColor.white.setFill()
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            UIColor.black.setFill()
+            PlatformColor.black.setFill()
             context.fill(CGRect(x: 0, y: 0, width: width / 4, height: height / 4))
         }
-        return UIImage(cgImage: image.cgImage!, scale: 1, orientation: orientation)
     }
 
     @Test func largeImagesAreScaledDownToSixteenHundredPixels() throws {
@@ -138,6 +152,7 @@ struct SignatureImageTests {
         #expect(result.width == 300 && result.height == 120)
     }
 
+    #if os(iOS)
     @Test func orientationIsApplied() throws {
         // Stored 40 x 20 with the ink top left, shown rotated a quarter turn clockwise: upright it is 20 x 40,
         // with the ink in the top right corner.
@@ -146,9 +161,10 @@ struct SignatureImageTests {
         #expect(result.pixel(x: 18, y: 1).r < 50)
         #expect(result.pixel(x: 1, y: 1).r > 200)
     }
+    #endif
 
     @Test func decodedPNGDataIsDownscaledAndUnreadableDataIsRefused() throws {
-        let data = try #require(uiImage(width: 2000, height: 800).pngData())
+        let data = try #require(uiImage(width: 2000, height: 800).pngBytes)
         let result = try #require(SignatureImage.decode(data))
         #expect(result.width == 1600 && result.height == 640)
         #expect(SignatureImage.decode(Data("not an image".utf8)) == nil)
@@ -167,7 +183,7 @@ struct SignatureImageTests {
         let store = SignatureStore(kind: .signature, root: root)
         store.add(image)
         #expect(store.signatures.count == 1)
-        let saved = try #require(store.signatures.first?.image.cgImage)
+        let saved = try #require(store.signatures.first?.image.cgImageValue)
         #expect(saved.width == cleaned.width && saved.height == cleaned.height)
         #expect(SignatureStore(kind: .signature, root: root).signatures.count == 1)
     }

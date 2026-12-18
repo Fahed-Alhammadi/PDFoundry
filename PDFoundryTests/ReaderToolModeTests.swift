@@ -1,7 +1,11 @@
 import PDFKit
 import PencilKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// The reader's bottom bar shows a tool mode (Markup, Fill & Sign) that stays open while the user works in it.
@@ -15,7 +19,7 @@ struct ReaderToolModeTests {
     }
 
     private func makePDF(pages: Int = 1) throws -> URL {
-        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+        let data = TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
             for _ in 0..<pages { context.beginPage() }
         }
         let url = folder.appending(path: "Contract.pdf")
@@ -35,9 +39,9 @@ struct ReaderToolModeTests {
         return (model, view)
     }
 
-    private var signature: UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
-            UIColor.black.setFill()
+    private var signature: PlatformImage {
+        TestImageRenderer(size: CGSize(width: 200, height: 80)).image { context in
+            PlatformColor.black.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
         }
     }

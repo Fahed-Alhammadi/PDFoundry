@@ -41,7 +41,7 @@ nonisolated enum Compress {
     @concurrent
     static func run(_ url: URL, password: String?, level: Level = .smaller) async throws -> Data? {
         let name = url.deletingPathExtension().lastPathComponent
-        guard let data = await DocumentStore.readCoordinated(url) else { throw PDFoundryError.unreadable(name) }
+        guard let data = await FileAccess.readCoordinated(url) else { throw PDFoundryError.unreadable(name) }
         return try compress(data, password: password, level: level, name: name)
     }
 

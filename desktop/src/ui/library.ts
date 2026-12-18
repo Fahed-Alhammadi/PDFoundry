@@ -66,7 +66,6 @@ export class Library {
       this.bar,
       this.grid,
     );
-    this.dropZone();
   }
 
   // Loading and drawing
@@ -272,32 +271,16 @@ export class Library {
     ], [button('Cancel', () => d.close()), merge]);
   }
 
-  /** PDFs dropped anywhere on the window are opened. */
-  private dropZone(): void {
-    const veil = h('div.drop-veil', h('div', icon('import', 36), h('p', 'Drop PDFs to open them')));
-    let depth = 0;
-    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-    window.addEventListener('dragenter', (e) => {
-      if (!hasFiles(e)) return;
-      if (depth++ === 0) document.body.append(veil);
-    });
-    window.addEventListener('dragleave', (e) => {
-      if (hasFiles(e) && --depth <= 0) {
-        depth = 0;
-        veil.remove();
-      }
-    });
-    window.addEventListener('dragover', (e) => {
-      if (hasFiles(e)) e.preventDefault();
-    });
-    window.addEventListener('drop', (e) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      depth = 0;
-      veil.remove();
-      const paths = [...(e.dataTransfer?.files ?? [])].map((f) => api.pathOf(f)).filter(Boolean);
-      if (paths.length) void this.run(async () => this.opened(await api.openPaths(paths)));
-    });
+  private readonly veil = h('div.drop-veil', h('div', icon('import', 36), h('p', 'Drop PDFs to open them')));
+
+  /**
+   * PDFs dropped anywhere on the window are opened. The system hands the drop to the app side, which lists the
+   * files and sends them as `opened` (the window never sees their paths); while files are dragged over the window
+   * it sends `dragging`, which shows this veil.
+   */
+  dragging(on: boolean): void {
+    if (on) document.body.append(this.veil);
+    else this.veil.remove();
   }
 }
 

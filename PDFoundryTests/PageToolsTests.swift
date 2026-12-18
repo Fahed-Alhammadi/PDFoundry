@@ -1,7 +1,11 @@
 import CryptoKit
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Page Numbers, Watermark, Compress and Export as Images.
@@ -179,10 +183,10 @@ struct PageToolsTests {
         let photo = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)!
-        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+        let data = TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
             context.beginPage()
-            UIImage(cgImage: photo).draw(in: CGRect(x: 56, y: 150, width: 500, height: 500))
-            ("Holiday photos" as NSString).draw(at: CGPoint(x: 56, y: 80), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+            PlatformImage(cgImage: photo, scale: 1).platformDraw(in: CGRect(x: 56, y: 150, width: 500, height: 500))
+            ("Holiday photos" as NSString).draw(at: CGPoint(x: 56, y: 80), withAttributes: [.font: PlatformFont.systemFont(ofSize: 24)])
         }
         return try MarkupFixture.write(data, named: name, in: folder)
     }
@@ -231,6 +235,7 @@ struct PageToolsTests {
         #expect(compressed.unlock(withPassword: "zip-it"))
     }
 
+    #if os(iOS)
     @Test func compressedCopyIsSavedInTheLibrary() async throws {
         let library = folder.appending(path: "Library", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
@@ -239,6 +244,7 @@ struct PageToolsTests {
         #expect(item.name == "Holiday (compressed)")
         #expect(FileManager.default.fileExists(atPath: library.appending(path: "Holiday (compressed).pdf").path))
     }
+    #endif
 
     // MARK: Export as images
 
@@ -248,13 +254,13 @@ struct PageToolsTests {
         let files = try await ExportImages.run(document, pages: Array(0..<12), png: true, dpi: 300, baseName: "Report")
         defer { ExportImages.cleanUp(files) }
         #expect(files.map(\.lastPathComponent) == (1...12).map { String(format: "Report page %02d.png", $0) })
-        let image = try #require(UIImage(contentsOfFile: files[0].path)?.cgImage)
+        let image = try #require(PlatformImage(contentsOfFile: files[0].path)?.cgImageValue)
         #expect(image.width == 2550 && image.height == 3300)
 
         let some = try await ExportImages.run(document, pages: [1, 4], png: false, dpi: 150, baseName: "Report")
         defer { ExportImages.cleanUp(some) }
         #expect(some.map(\.lastPathComponent) == ["Report page 02.jpg", "Report page 05.jpg"])
-        let jpeg = try #require(UIImage(contentsOfFile: some[0].path)?.cgImage)
+        let jpeg = try #require(PlatformImage(contentsOfFile: some[0].path)?.cgImageValue)
         #expect(jpeg.width == 1275 && jpeg.height == 1650)
     }
 
@@ -264,7 +270,7 @@ struct PageToolsTests {
         let files = try await ExportImages.run(document, pages: [0], png: true, dpi: 150, baseName: "Short")
         defer { ExportImages.cleanUp(files) }
         #expect(files.map(\.lastPathComponent) == ["Short page 1.png"])
-        let image = try #require(UIImage(contentsOfFile: files[0].path)?.cgImage)
+        let image = try #require(PlatformImage(contentsOfFile: files[0].path)?.cgImageValue)
         #expect(image.width == 1650 && image.height == 1275, "as the reader sees it: turned")
     }
 }

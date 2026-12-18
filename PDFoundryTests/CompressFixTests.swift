@@ -1,6 +1,10 @@
 import PDFKit
 import Testing
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 @testable import PDFoundry
 
 /// Compress never changes how a picture looks beyond JPEG loss: images it can't re-encode exactly are left alone.

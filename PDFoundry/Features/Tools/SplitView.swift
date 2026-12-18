@@ -1,50 +1,6 @@
 import PDFKit
 import SwiftUI
 
-/// How Split PDF divides a document, and whether the choice can be used.
-struct SplitPlan {
-    enum Mode: Hashable, CaseIterable {
-        case everyPage, everyN, custom
-
-        var title: String {
-            switch self {
-            case .everyPage: "Every page"
-            case .everyN: "Every N pages"
-            case .custom: "Custom ranges"
-            }
-        }
-    }
-
-    let pageCount: Int
-    var mode = Mode.everyN
-    var n = 2
-    var ranges = ""
-
-    var parts: Result<[[Int]], RangeError> {
-        switch mode {
-        case .everyPage: .success(PageRanges.every(1, pageCount: pageCount))
-        case .everyN: .success(PageRanges.every(n, pageCount: pageCount))
-        case .custom: PageRanges.parse(ranges, pageCount: pageCount)
-        }
-    }
-
-    var error: String? {
-        if case .failure(let error) = parts { return error.localizedDescription }
-        return nil
-    }
-
-    var canSplit: Bool {
-        if case .success(let parts) = parts { return !parts.isEmpty }
-        return false
-    }
-
-    /// "Makes 3 files.", or nil while the ranges can't be used.
-    var summary: String? {
-        guard case .success(let parts) = parts, !parts.isEmpty else { return nil }
-        return parts.count == 1 ? "Makes 1 file." : "Makes \(parts.count) files."
-    }
-}
-
 /// Split PDF from the Tools tab: choose how, then Split writes the parts as new documents in the library.
 /// The source is only read, never written, and it is not added to the library.
 struct SplitView: View {

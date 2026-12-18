@@ -1,9 +1,13 @@
 import Observation
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 struct SavedSignature: Identifiable {
     let url: URL
-    let image: UIImage
+    let image: PlatformImage
 
     var id: URL { url }
 }
@@ -34,8 +38,8 @@ final class SignatureStore {
         load()
     }
 
-    func add(_ image: UIImage) {
-        guard let data = image.pngData() else { return }
+    func add(_ image: PlatformImage) {
+        guard let data = image.pngBytes else { return }
         let url = directory.appending(path: "\(Int(Date.now.timeIntervalSince1970 * 1000)).png")
         do {
             try data.write(to: url, options: [.atomic, .completeFileProtection])
@@ -56,7 +60,7 @@ final class SignatureStore {
             .filter { $0.pathExtension == "png" }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
             .compactMap { url in
-                guard let data = try? Data(contentsOf: url), let image = UIImage(data: data, scale: 3) else { return nil }
+                guard let data = try? Data(contentsOf: url), let image = PlatformImage(data: data, scale: 3) else { return nil }
                 return SavedSignature(url: url, image: image)
             }
     }

@@ -4,6 +4,14 @@ options:
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
+packages:
+  # Updates for the Mac app (global rule §15). The iOS app has no dependencies.
+  # Pinned to the commit of tag 2.11.0, not the tag name: the release job hands the update key to Sparkle's tools
+  # (scripts/mac-package.sh checks their SHA-256 too). To update, take the new tag's commit from
+  # `git ls-remote https://github.com/sparkle-project/Sparkle refs/tags/<version>` and the tools' new hashes.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    revision: bef2743ccad93e1c04e70c44cd80252d90d2637f # 2.11.0
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -65,6 +73,118 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: io.pdfoundry.app.tests
+  PDFoundryMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      # Includes Resources/PrivacyInfo.xcprivacy, copied into the app as a resource (same reasons as iOS plus
+      # system boot time; Sparkle 2.11 ships no manifest of its own).
+      - path: PDFoundryMac
+        excludes:
+          - Resources/Info.plist
+      # Shown by About › Software license.
+      - path: LICENSE
+        buildPhase: resources
+      # The shared Core, made portable by Core/Platform.swift. The iPhone/iPad library stays iOS-only.
+      - path: PDFoundry/Core
+        excludes:
+          - DocumentStore.swift
+      # The reader's model (its host saves on the Mac) and the list of tools.
+      - PDFoundry/Features/Reader/ReaderModel.swift
+      - PDFoundry/Features/Tools/PDFTool.swift
+      - PDFoundry/Features/Tools/ProtectForm.swift
+      - PDFoundry/Features/Tools/ToolPlans.swift
+    dependencies:
+      - package: Sparkle
+    info:
+      path: PDFoundryMac/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: PDFoundry
+        NSPrincipalClass: NSApplication
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        # Sparkle: the newest release's feed, the project's update key, and the sandboxed installer. The app starts
+        # the updater itself, so the Automatic updates switch decides (SUEnableAutomaticChecks only stops Sparkle
+        # asking its own question).
+        SUFeedURL: https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest/download/appcast.xml
+        SUPublicEDKey: orsNL/e99n2fJRLpsCiYOP05T28I/pAJxw0if9Vgrr0=
+        SUEnableAutomaticChecks: false
+        SUScheduledCheckInterval: 86400
+        SUEnableInstallerLauncherService: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF Document
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            NSDocumentClass: $(PRODUCT_MODULE_NAME).PDFoundryDocument
+            LSItemContentTypes:
+              - com.adobe.pdf
+    entitlements:
+      path: PDFoundryMac/Resources/PDFoundryMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.files.bookmarks.app-scope: true
+        com.apple.security.network.client: true
+        # Sparkle 2 in the sandbox: lets the app talk to its installer (Sparkle's sandboxing guide).
+        com.apple.security.temporary-exception.mach-lookup.global-name:
+          - $(PRODUCT_BUNDLE_IDENTIFIER)-spks
+          - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
+    settings:
+      base:
+        MARKETING_VERSION: "2.0.0"
+        PRODUCT_NAME: PDFoundry
+        PRODUCT_BUNDLE_IDENTIFIER: io.pdfoundry.desktop
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: io.pdfoundry.desktop.debug
+  PDFoundryMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - PDFoundryMacTests
+      # Shared with the iOS tests: the ones that need only Core run on the Mac too.
+      - PDFoundryTests/PlatformTests.swift
+      - PDFoundryTests/TestDrawing.swift
+      - PDFoundryTests/RawPDF.swift
+      - PDFoundryTests/FormFixture.swift
+      - PDFoundryTests/MarkupFixture.swift
+      - PDFoundryTests/PDFOperationsTests.swift
+      - PDFoundryTests/CompressFixTests.swift
+      - PDFoundryTests/ExtractPagesTests.swift
+      - PDFoundryTests/FormFieldTests.swift
+      - PDFoundryTests/OCRTests.swift
+      - PDFoundryTests/PasswordTests.swift
+      - PDFoundryTests/RedactionTests.swift
+      - PDFoundryTests/SignatureImageTests.swift
+      - PDFoundryTests/SplitTests.swift
+      - PDFoundryTests/PageToolsTests.swift
+      - PDFoundryTests/HostSaveTests.swift
+      - PDFoundryTests/SaveSafetyTests.swift
+      - PDFoundryTests/SaveSafetyReviewTests.swift
+      - PDFoundryTests/ReaderSafetyTests.swift
+      - PDFoundryTests/ReviewFixTests.swift
+      - PDFoundryTests/SelectionTests.swift
+      - PDFoundryTests/ShapeCommentTests.swift
+      - PDFoundryTests/FillSignMarksTests.swift
+      - PDFoundryTests/ReaderToolModeTests.swift
+      - PDFoundryTests/SmallFeatureTests.swift
+      - PDFoundryTests/ToolsCatalogTests.swift
+    dependencies:
+      - target: PDFoundryMac
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.pdfoundry.desktop.tests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/PDFoundry.app/Contents/MacOS/PDFoundry
+        BUNDLE_LOADER: $(TEST_HOST)
 schemes:
   PDFoundry:
     build:
@@ -76,3 +196,13 @@ schemes:
       config: Debug
       targets:
         - PDFoundryTests
+  PDFoundryMac:
+    build:
+      targets:
+        PDFoundryMac: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - PDFoundryMacTests
