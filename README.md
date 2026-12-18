@@ -63,8 +63,8 @@ PDFoundry is a small PDF app that does a few jobs well: reading, merging and spl
 |---|---|---|
 | Android (8 or later) | Read, mark up, fill in, sign and organize PDFs; scan paper with Google's document scanner; every tool in the Tools tab | <a href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
 | iPhone and iPad (iOS 26 or later) | The same, with Apple Pencil, the document camera and Files integration | In App Store review; the link will be added here once it is approved |
-| Mac (macOS 26 or later) | A native Mac app with the same tools; files open in place, save automatically and keep older versions | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
-| Windows and Linux | The same tools on a computer; files open in place and are written when you choose Save | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
+| Mac (macOS 26 or later) | A native Swift app with the same tools; files open in place, save automatically and keep older versions | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
+| Windows and Linux | The same tools on a computer, in a [Tauri](https://tauri.app) app; files open in place and are written when you choose Save | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
 
 ### Android
 
