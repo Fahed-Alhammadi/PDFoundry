@@ -872,7 +872,7 @@ mod tests {
         let context = crate::context();
         let version = context.package_info().version.to_string();
         let info = app_info(&version, &Settings::default(), true, |_| None);
-        assert_eq!(info["version"], "2.0.0");
+        assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(info["platform"], platform());
         assert!(["win32", "linux", "darwin"].contains(&platform()));
         assert_eq!(info["packaged"], !cfg!(debug_assertions));
