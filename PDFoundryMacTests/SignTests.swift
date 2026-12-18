@@ -433,6 +433,30 @@ struct SignTests {
         #expect(FormTabbing.next(after: name, in: pdf, backwards: true)?.widget === notes)
     }
 
+    @Test func tabOrderOfStaggeredFieldsIsTheSameHoweverTheyAreListed() {
+        // Each field 3 points lower and further left than the last: compared two by two, a and b share a row, b and c
+        // share a row, but a and c don't, so the old comparison had no consistent order.
+        let a = CGRect(x: 300, y: 700, width: 80, height: 20)
+        let b = CGRect(x: 200, y: 697, width: 80, height: 20)
+        let c = CGRect(x: 100, y: 694, width: 80, height: 20)
+        let below = CGRect(x: 50, y: 600, width: 80, height: 20)
+        let boxes = [a, b, c, below]
+        let expected = [b, a, c, below] // row of a (a, b within 4 pt), then c, then the field below
+        for permutation in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1], [1, 3, 0, 2]] {
+            let given = permutation.map { boxes[$0] }
+            #expect(FormTabbing.order(given).map { given[$0] } == expected)
+        }
+    }
+
+    @Test func tabOrderReadsTwoColumnFormsRowByRow() {
+        let leftTop = CGRect(x: 50, y: 700, width: 200, height: 20)
+        let rightTop = CGRect(x: 320, y: 702, width: 200, height: 20)
+        let leftNext = CGRect(x: 50, y: 660, width: 200, height: 20)
+        let rightNext = CGRect(x: 320, y: 659, width: 200, height: 20)
+        let boxes = [rightNext, leftNext, rightTop, leftTop]
+        #expect(FormTabbing.order(boxes).map { boxes[$0] } == [leftTop, rightTop, leftNext, rightNext])
+    }
+
     /// A form open in a canvas, the keyboard with the PDFView, and a stand-in for PDFKit's field editor over "name".
     private struct TabFixture {
         let document: PDFoundryDocument

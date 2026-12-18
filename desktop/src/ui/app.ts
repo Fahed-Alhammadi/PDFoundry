@@ -1,4 +1,4 @@
-// The window: a side rail (Files, Tools, Settings) and the view beside it. Opening a document replaces the library
+// The window: a side rail (Recent, Tools, Settings) and the view beside it. Opening a document replaces the library
 // with the reader until the user goes back.
 import { api } from './api.ts';
 import type { Opened, UpdateState } from './api.ts';
@@ -59,7 +59,7 @@ async function start(): Promise<void> {
   const updatePill = h('button.update-pill', { type: 'button', hidden: true, onclick: () => void api.installUpdate() });
   const rail = h('nav.rail', { 'aria-label': 'PDFoundry' },
     h('div.rail-brand', h('img', { src: 'logo.png', alt: '', width: 30, height: 30 }), h('span', 'PDFoundry')),
-    nav('documents', 'documents', 'Files'),
+    nav('documents', 'documents', 'Recent'),
     nav('tools', 'grid', 'Tools'),
     nav('settings', 'settings', 'Settings'),
     h('span.spacer'),

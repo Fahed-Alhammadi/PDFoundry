@@ -94,7 +94,8 @@ val MarkRed: Int = android.graphics.Color.rgb(255, 59, 48)
 /**
  * The reader's bottom bar. Reading: Markup, Fill & Sign, Pages, Undo and Redo. In a mode: close (×), that
  * mode's tools, and Undo and Redo, always at the right end. Fill & Sign: Signature, Initials, Text, Date, ✓, ✗;
- * where the bar is too narrow for all of them (most phones, or large text), ✓ and ✗ share one "Mark" menu.
+ * where the bar is too narrow for all of them (most phones, or large text), ✓ and ✗ share one "Mark" menu, and on
+ * the smallest phones Initials, Date, ✓ and ✗ share one "More" menu, so Signature and Text keep whole labels.
  */
 @Composable
 fun ModeBar(
@@ -119,6 +120,8 @@ fun ModeBar(
     Surface(tonalElevation = 3.dp) {
       BoxWithConstraints {
         val foldMarks = maxWidth < 480.dp || largeText()
+        // A 320 dp phone has room for six buttons with readable labels: ×, Signature, Text, More, Undo, Redo.
+        val foldFillSign = maxWidth < FillSignFoldWidth
         // Markup has eight tools: on a phone (or with large text) Underline, Strikethrough, Comment and
         // Redact fold under "More".
         val foldMarkup = maxWidth < 720.dp || largeText()
@@ -158,14 +161,19 @@ fun ModeBar(
                 ToolMode.FillSign -> {
                     CloseButton("Close Fill & Sign") { onMode(ToolMode.None) }
                     ToolButton(SignatureIcon, "Signature", onClick = onSignature)
-                    ToolButton(Icons.Filled.Abc, "Initials", onClick = onInitials)
-                    ToolButton(Icons.Filled.TextFields, "Text", onClick = onText)
-                    ToolButton(Icons.Filled.CalendarToday, "Date", onClick = onDate)
-                    if (foldMarks) {
-                        MarkButton(onMark)
+                    if (foldFillSign) {
+                        ToolButton(Icons.Filled.TextFields, "Text", onClick = onText)
+                        MoreFillSignButton(onInitials = onInitials, onDate = onDate, onMark = onMark)
                     } else {
-                        ToolButton(Icons.Filled.Check, Mark.Check.label) { onMark(Mark.Check) }
-                        ToolButton(Icons.Filled.Close, Mark.Cross.label) { onMark(Mark.Cross) }
+                        ToolButton(Icons.Filled.Abc, "Initials", onClick = onInitials)
+                        ToolButton(Icons.Filled.TextFields, "Text", onClick = onText)
+                        ToolButton(Icons.Filled.CalendarToday, "Date", onClick = onDate)
+                        if (foldMarks) {
+                            MarkButton(onMark)
+                        } else {
+                            ToolButton(Icons.Filled.Check, Mark.Check.label) { onMark(Mark.Check) }
+                            ToolButton(Icons.Filled.Close, Mark.Cross.label) { onMark(Mark.Cross) }
+                        }
                     }
                 }
             }
@@ -223,6 +231,24 @@ private fun RowScope.MoreMarkupButton(onUnderline: () -> Unit, onStrikethrough: 
             DropdownMenuItem(text = { Text("Strikethrough") }, leadingIcon = { Icon(Icons.Filled.FormatStrikethrough, null) }, onClick = { open = false; onStrikethrough() })
             DropdownMenuItem(text = { Text("Comment") }, leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) }, onClick = { open = false; onComment() })
             if (onRedact != null) DropdownMenuItem(text = { Text("Redact") }, leadingIcon = { Icon(Icons.Filled.FormatColorFill, null) }, onClick = { open = false; onRedact() })
+        }
+    }
+}
+
+/** Below this width Fill & Sign keeps Signature and Text and puts Initials, Date, ✓ and ✗ under More. */
+val FillSignFoldWidth = 400.dp
+
+/** Fill & Sign's less used tools on the smallest phones. */
+@Composable
+private fun RowScope.MoreFillSignButton(onInitials: () -> Unit, onDate: () -> Unit, onMark: (Mark) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.weight(1f)) {
+        Row { ToolButton(Icons.Filled.MoreHoriz, "More", trailing = Icons.Filled.ArrowDropDown) { open = true } }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Initials") }, leadingIcon = { Icon(Icons.Filled.Abc, null) }, onClick = { open = false; onInitials() })
+            DropdownMenuItem(text = { Text("Date") }, leadingIcon = { Icon(Icons.Filled.CalendarToday, null) }, onClick = { open = false; onDate() })
+            DropdownMenuItem(text = { Text(Mark.Check.label) }, leadingIcon = { Icon(Icons.Filled.Check, null) }, onClick = { open = false; onMark(Mark.Check) })
+            DropdownMenuItem(text = { Text(Mark.Cross.label) }, leadingIcon = { Icon(Icons.Filled.Close, null) }, onClick = { open = false; onMark(Mark.Cross) })
         }
     }
 }

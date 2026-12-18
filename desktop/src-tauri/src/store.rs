@@ -715,9 +715,10 @@ impl Store {
         Ok(bytes)
     }
 
-    /// Is the file still what was read (or last written)? The same date and size: unchanged. Otherwise its contents
-    /// decide (a file touched but not changed is unchanged, and its new date is kept). Missing: it can't be reached.
-    /// A file without a baseline (never opened for editing) counts as unchanged: there is nothing to compare.
+    /// Is the file still what was read (or last written)? Its contents always decide: the same date and size prove
+    /// nothing (a tool can keep both, and network shares and FAT drives keep dates to the second or two). A file
+    /// touched but not changed is unchanged, and its new date is kept. Missing: it can't be reached. A file without a
+    /// baseline (never opened for editing) counts as unchanged: there is nothing to compare.
     pub fn check(&mut self, file: &str) -> FileState {
         let path = resolve(file);
         let key = text(&path);
@@ -726,9 +727,6 @@ impl Store {
                 let Some(base) = self.baselines.get(&key) else {
                     return FileState::Unchanged;
                 };
-                if modified_ms(&meta) == base.modified && meta.len() == base.size {
-                    return FileState::Unchanged;
-                }
                 let Ok((bytes, stamp)) = read_stamped(&path) else {
                     return FileState::Missing;
                 };

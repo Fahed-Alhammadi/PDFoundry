@@ -165,6 +165,8 @@ textarea { width: 100%; resize: vertical; }
 .empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 8px; padding: 12vh 20px; color: var(--muted); text-align: center; }
 .empty h2 { color: var(--ink); }
 .empty .button { margin-top: 10px; }
+/* Nothing opened yet: the empty page's Open button is the only one; search, sort and select come with files. */
+.no-files .with-files { display: none; }
 
 .drop-veil { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: color-mix(in srgb, var(--paper) 86%, transparent); pointer-events: none; }
 .drop-veil > div { display: grid; justify-items: center; gap: 10px; padding: 36px 56px; border: 2px dashed var(--ember); border-radius: 18px; color: var(--ember); font-weight: 600; font-size: 16px; }
@@ -358,7 +360,21 @@ textarea { width: 100%; resize: vertical; }
 .sign-error[hidden] { display: none; }
 
 /* Page organizer */
-.organizer-tools { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.organizer-tools { container-type: inline-size; display: flex; gap: 2px; padding: 4px; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.organizer-tools .tool-group { display: flex; gap: 2px; }
+.organizer-tools .tool-group + .tool-group { padding-left: 6px; margin-left: 4px; border-left: 1px solid var(--line); }
+.organizer-tools .danger { margin-left: auto; }
+/* Crop, Duplicate, Extract and Blank page go under More unless all nine fit on one line (about 960 px), so Delete
+   never wraps onto a line of its own. */
+.organizer-tools .more-tools { display: none; }
+@container (max-width: 960px) {
+  .organizer-tools .secondary { display: none; }
+  .organizer-tools .more-tools { display: inline-flex; }
+}
+/* Narrower still: icons only, with their names as tooltips and for screen readers. */
+@container (max-width: 700px) {
+  .organizer-tools .tool.compact > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 .organizer-status { color: var(--muted); font-size: 13px; }
 .organizer-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 14px 10px; align-content: start; padding: 4px; }
 .organizer-page { display: grid; justify-items: center; gap: 6px; padding: 8px 6px 6px; border: 0; border-radius: 10px; background: none; }

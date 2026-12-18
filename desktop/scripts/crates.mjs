@@ -6,6 +6,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** Reads a license text with LF line endings, whatever the checkout used (Windows checks out CRLF). */
+const readText = (file) => readFileSync(file, 'utf8').replace(/\r\n?/g, '\n');
+
 /** The targets the release builds (desktop.yml `package`). */
 export const releaseTargets = [
   'x86_64-pc-windows-msvc',
@@ -55,7 +58,7 @@ function standardText(pkg) {
     const file = path.join(standardTexts, `${id}.txt`);
     if (!existsSync(file)) continue;
     const holders = pkg.authors?.length ? pkg.authors.join(', ') : `the ${pkg.name} developers`;
-    return readFileSync(file, 'utf8').replace('{copyright}', `Copyright (c) ${holders}`).trim();
+    return readText(file).replace('{copyright}', `Copyright (c) ${holders}`).trim();
   }
   throw new Error(`No license text for the crate ${pkg.name} ${pkg.version} (${pkg.license ?? 'no license field'}): ` +
     `add desktop/scripts/licenses/<SPDX id>.txt.`);
@@ -67,7 +70,7 @@ export function crateLicenseTexts(pkg) {
   if (!existsSync(dir)) throw new Error(`The source of ${pkg.name} ${pkg.version} is missing (${dir}); run cargo fetch.`);
   const files = readdirSync(dir).filter((f) => licenseFile.test(f) && !/\.(rs|toml)$/i.test(f) && statSync(path.join(dir, f)).isFile()).sort();
   if (pkg.license_file) files.push(path.relative(dir, path.join(dir, pkg.license_file)));
-  const texts = [...new Set(files)].map((f) => readFileSync(path.join(dir, f), 'utf8').trim()).filter(Boolean);
+  const texts = [...new Set(files)].map((f) => readText(path.join(dir, f)).trim()).filter(Boolean);
   return texts.length ? texts : [standardText(pkg)];
 }
 
@@ -88,7 +91,7 @@ export function rustLicenses(metadata = cargoMetadata()) {
   }
   // webview2-com-sys links Microsoft's WebView2 loader from the WebView2 SDK into the Windows app.
   if (crates.some((p) => p.name === 'webview2-com-sys')) {
-    const bsd = readFileSync(path.join(standardTexts, 'BSD-3-Clause.txt'), 'utf8');
+    const bsd = readText(path.join(standardTexts, 'BSD-3-Clause.txt'));
     add('Microsoft Edge WebView2 loader, from the WebView2 SDK (BSD-3-Clause)',
       bsd.replace('{copyright}', 'Copyright (C) Microsoft Corporation. All rights reserved.').trim());
   }

@@ -57,9 +57,11 @@ export class Library {
     });
     const more = iconButton('more', 'More', () =>
       showMenu(more, [{ label: 'Create from images…', icon: 'image', action: () => void this.createFromImages() }]));
-    const open = h('button.button.primary', { type: 'button', onclick: () => void this.openDialog() }, icon('folder', 18), 'Open');
+    // With nothing opened yet, the page's own Open button is the only one: search, sort and select come with files.
+    const open = h('button.button.primary.with-files', { type: 'button', onclick: () => void this.openDialog() }, icon('folder', 18), 'Open');
+    for (const control of [search, sort]) control.classList.add('with-files');
     const select = button('Select', () => this.setSelecting(!this.selecting));
-    select.classList.add('select-toggle');
+    select.classList.add('select-toggle', 'with-files');
 
     this.el.append(
       h('header.view-header', h('div', h('h1', 'Recent'), this.count), h('div.header-tools', search, sort, select, more, open)),
@@ -89,7 +91,8 @@ export class Library {
     // Pinned files first, in the order they were pinned; the rest as sorted.
     const pinned = shown.filter((f) => f.pin >= 0).sort((a, b) => a.pin - b.pin);
     const others = shown.filter((f) => f.pin < 0);
-    this.count.textContent = this.files.length === 1 ? '1 file' : `${this.files.length} files`;
+    this.count.textContent = this.files.length === 0 ? '' : this.files.length === 1 ? '1 file' : `${this.files.length} files`;
+    this.el.classList.toggle('no-files', this.files.length === 0);
     this.el.classList.toggle('selecting', this.selecting);
     (this.el.querySelector('.select-toggle') as HTMLElement).textContent = this.selecting ? 'Cancel' : 'Select';
     this.renderBar();

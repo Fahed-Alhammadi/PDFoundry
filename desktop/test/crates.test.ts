@@ -66,6 +66,17 @@ test("a crate's own license files are used, and a standard text with its authors
   }
 });
 
+test('license texts come out with LF line endings, also from a Windows (CRLF) checkout', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'crates-'));
+  try {
+    const deeper = metadata(dir).packages.find((p) => p.name === 'deeper')!;
+    writeFileSync(path.join(path.dirname(deeper.manifest_path), 'LICENSE'), 'Line one\r\nLine two\r\n');
+    assert.deepEqual(crateLicenseTexts(deeper), ['Line one\nLine two']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('every Rust crate the release links is in About › Third-party licenses', () => {
   const built = 'out/ui/about/third-party-licenses.txt';
   assert.ok(existsSync(built), 'run npm run build first');

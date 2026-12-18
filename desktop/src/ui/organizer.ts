@@ -1,7 +1,7 @@
 // Organize Pages: reorder (drag, or the arrows), rotate, crop, duplicate, extract, add a blank page and delete.
 // Like every other edit, these change the open document in memory; the file changes when the user saves.
 import { api, title } from './api.ts';
-import { button, confirm, dialog, h, icon, message, pages, toast } from './dom.ts';
+import { button, confirm, dialog, h, icon, message, pages, showMenu, toast } from './dom.ts';
 import { renderPage } from './pdfview.ts';
 import { cropSheet } from './crop.ts';
 import { dragStarted, moveTarget, pageAt } from './reorder.ts';
@@ -72,7 +72,13 @@ export function organizer(reader: Reader): void {
   };
 
   const tool = (name: string, label: string, onclick: () => void, disabled: boolean, danger = false) =>
-    h('button.tool.compact', { type: 'button', disabled, onclick, class: danger ? 'danger' : '' }, icon(name, 20), h('span', label));
+    h('button.tool.compact', { type: 'button', disabled, onclick, title: label, class: danger ? 'danger' : '' }, icon(name, 20), h('span', label));
+  /** Actions used less often: in the bar when it is wide enough, otherwise under More (same names, same keys). */
+  const secondary = (name: string, label: string, onclick: () => void, disabled: boolean) => {
+    const b = tool(name, label, onclick, disabled);
+    b.classList.add('secondary');
+    return { button: b, item: { label, icon: name, action: onclick, disabled } };
+  };
 
   const draw = () => {
     const count = reader.pageSizes.length;
@@ -81,15 +87,23 @@ export function organizer(reader: Reader): void {
     undo.disabled = !reader.canUndo;
     redo.disabled = !reader.canRedo;
     status.textContent = picked.length ? `${picked.length} of ${pages(count)} selected` : `${pages(count)}. Select pages to change them, or drag a page to move it.`;
+    const less = [
+      secondary('crop', 'Crop', () => void crop(picked[0]), !picked.length),
+      secondary('copy', 'Duplicate', () => void run((b) => pdf.duplicatePages(b, picked)), !picked.length),
+      secondary('extract', 'Extract', () => void extract(picked), !picked.length),
+      secondary('blank', 'Blank page', () => void run((b) => pdf.addBlankPage(b, picked.length ? picked[picked.length - 1] : count - 1)), false),
+    ];
+    const more: HTMLButtonElement = h('button.tool.compact.more-tools', {
+      type: 'button', 'aria-haspopup': 'menu', title: 'More page actions',
+      onclick: () => showMenu(more, less.map((l) => l.item)),
+    }, icon('more', 20), h('span', 'More'));
     tools.replaceChildren(
-      tool('rotateLeft', 'Rotate left', () => void run((b) => pdf.rotatePages(b, picked, -90), picked), !picked.length),
-      tool('rotateRight', 'Rotate right', () => void run((b) => pdf.rotatePages(b, picked, 90), picked), !picked.length),
-      tool('back', 'Move earlier', () => void run((b) => pdf.movePage(b, single!, single! - 1), [single! - 1]), single === null || single === 0),
-      tool('forward', 'Move later', () => void run((b) => pdf.movePage(b, single!, single! + 1), [single! + 1]), single === null || single === count - 1),
-      tool('crop', 'Crop', () => void crop(picked[0]), !picked.length),
-      tool('copy', 'Duplicate', () => void run((b) => pdf.duplicatePages(b, picked)), !picked.length),
-      tool('extract', 'Extract', () => void extract(picked), !picked.length),
-      tool('blank', 'Blank page', () => void run((b) => pdf.addBlankPage(b, picked.length ? picked[picked.length - 1] : count - 1)), false),
+      h('div.tool-group', { role: 'group', 'aria-label': 'Rotate and move' },
+        tool('rotateLeft', 'Rotate left', () => void run((b) => pdf.rotatePages(b, picked, -90), picked), !picked.length),
+        tool('rotateRight', 'Rotate right', () => void run((b) => pdf.rotatePages(b, picked, 90), picked), !picked.length),
+        tool('back', 'Move earlier', () => void run((b) => pdf.movePage(b, single!, single! - 1), [single! - 1]), single === null || single === 0),
+        tool('forward', 'Move later', () => void run((b) => pdf.movePage(b, single!, single! + 1), [single! + 1]), single === null || single === count - 1)),
+      h('div.tool-group', { role: 'group', 'aria-label': 'More page actions' }, ...less.map((l) => l.button), more),
       tool('trash', 'Delete', () => void remove(picked), !picked.length || picked.length >= count, true),
     );
     grid.replaceChildren(
