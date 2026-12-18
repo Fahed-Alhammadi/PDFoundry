@@ -7,8 +7,9 @@
 # What it proves, in order:
 #  1. the window "PDFoundry" appears, and the app keeps running;
 #  2. the app's setup ran: in a throwaway data folder it wrote settings.json (welcomed) and the welcome guide;
-#  3. the window's page loaded and drew: a picture of the screen has many colours (the library with the welcome
-#     guide's card, its thumbnail and text). A window whose page did not load shows only its plain background;
+#  3. the window's page loaded and drew: in a picture of the screen, the web view (the window below its menu bar) has
+#     many colours (the library with the welcome guide's card, its thumbnail and text). A page that did not load
+#     leaves it one plain colour;
 #  4. ten seconds later it still runs and nothing panicked;
 #  5. File > Quit (Ctrl+Q, typed into the window) ends it: the close request goes through the app's queue and, with
 #     nothing unsaved, closes the window without a question.
@@ -71,14 +72,18 @@ grep -Eq '"welcomed": *true' "$data/settings.json" 2>/dev/null || fail "no setti
 [ -s "$data/Documents/Welcome to PDFoundry.pdf" ] || fail "no welcome guide in $data/Documents"
 echo "data folder written: $data"
 
-# 3. The page drew. The whole screen is pictured (no window manager: the window is the only thing on it, at the
-# top left), which needs no compositing support from the window itself.
+# 3. The page drew. The whole screen is pictured (no window manager: the window is the only thing on it), and the
+# colours are counted in the web view only: the window below its menu bar (GTK draws the menu bar itself, so its text
+# says nothing about the page). An empty web view is one colour.
 shot="$home/screen.png"
+eval "$(xdotool getwindowgeometry --shell "$wid")" # X, Y, WIDTH, HEIGHT
+menu=40
+page="$((WIDTH))x$((HEIGHT - menu))+$((X))+$((Y + menu))"
 colours=0
 for _ in $(seq 45); do
   alive
   if import -window root "$shot" 2>"$home/import.log"; then
-    colours=$(identify -format '%k' "$shot" 2>>"$home/import.log" || true)
+    colours=$(convert "$shot" -crop "$page" +repage -format '%k' info: 2>>"$home/import.log" || true)
   fi
   [[ $colours =~ ^[0-9]+$ ]] || colours=0
   [ "$colours" -ge 64 ] && break
@@ -90,9 +95,9 @@ if [ -n "$picture" ] && [ -s "$shot" ]; then
 fi
 if [ "$colours" -lt 64 ]; then
   cat "$home/import.log"
-  fail "the screen shows $colours colours: the window's page did not draw"
+  fail "the web view ($page) shows $colours colours: the window's page did not draw"
 fi
-echo "the screen shows $colours colours"
+echo "the web view ($page) shows $colours colours"
 
 # 4. Still running, no panic.
 sleep 10

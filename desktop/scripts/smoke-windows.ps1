@@ -6,8 +6,9 @@
 #  1. the installer runs silently and puts PDFoundry.exe and its uninstaller in %LOCALAPPDATA%\PDFoundry;
 #  2. the app opens its window "PDFoundry" and keeps running;
 #  3. the app's setup ran: in its data folder it wrote settings.json (welcomed) and the welcome guide;
-#  4. the window's page loaded and drew: a picture of the window (PrintWindow, which WebView2 content reaches) has
-#     many colours (the library with the welcome guide's card and text); a page that did not load shows one colour;
+#  4. the window's page loaded and drew: in a picture of the window (PrintWindow, which WebView2 content reaches) the
+#     web view below the title and menu bars has many colours (the library with the welcome guide's card and text);
+#     a page that did not load leaves it one colour;
 #  5. ten seconds later it still runs;
 #  6. closing its window (WM_CLOSE, as the close button does) ends it: the close request goes through the app's queue
 #     and, with nothing unsaved, closes the window without a question.
@@ -35,8 +36,9 @@ function Fail([string] $message) {
   throw $message
 }
 
-# The window as a picture, and how many colours it has (every fourth pixel is enough to tell content from a plain
-# background).
+# The window as a picture, and how many colours its web view has: the window below its title bar and menu bar (the
+# system draws those, so their text says nothing about the page) and inside its border. Every fourth pixel is enough
+# to tell content from an empty web view, which is one colour.
 function Colours([IntPtr] $hwnd, [string] $save) {
   $rect = New-Object Win+Rect
   if (-not [Win]::GetWindowRect($hwnd, [ref] $rect)) { return 0 }
@@ -52,8 +54,9 @@ function Colours([IntPtr] $hwnd, [string] $save) {
     $graphics.ReleaseHdc($hdc)
     if ($save) { $bitmap.Save($save, [System.Drawing.Imaging.ImageFormat]::Png) }
     $seen = New-Object 'System.Collections.Generic.HashSet[int]'
-    for ($y = 0; $y -lt $height; $y += 4) {
-      for ($x = 0; $x -lt $width; $x += 4) { $null = $seen.Add($bitmap.GetPixel($x, $y).ToArgb()) }
+    $top = [Math]::Min(100, [int]($height / 2))
+    for ($y = $top; $y -lt $height - 12; $y += 4) {
+      for ($x = 12; $x -lt $width - 12; $x += 4) { $null = $seen.Add($bitmap.GetPixel($x, $y).ToArgb()) }
     }
     return $seen.Count
   } finally {
@@ -111,8 +114,8 @@ try {
     $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Picture)
     $null = Colours $hwnd $Picture
   }
-  if ($colours -lt 64) { Fail "the window shows $colours colours: its page did not draw" }
-  Write-Output "the window shows $colours colours"
+  if ($colours -lt 64) { Fail "the web view shows $colours colours: its page did not draw" }
+  Write-Output "the web view shows $colours colours"
 
   # 5. Still running.
   Start-Sleep -Seconds 10
