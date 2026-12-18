@@ -73,7 +73,7 @@ export function modeBar(mode: ToolMode, state: { canUndo: boolean; canRedo: bool
     return [
       tool('markup', 'Markup', () => actions.setMode('markup')),
       tool('sign', 'Fill & Sign', () => actions.setMode('fillSign')),
-      tool('pages', 'Pages', () => actions.pages()),
+      tool('pages', 'Pages', () => actions.pages(), { title: 'Organize pages' }),
       ...undo,
     ];
   }
