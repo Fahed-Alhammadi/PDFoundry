@@ -4,7 +4,11 @@ import Testing
 struct MacSmokeTests {
     @Test func bundleIdentifierAndVersion() {
         #expect(Bundle.main.bundleIdentifier?.hasPrefix("io.pdfoundry.desktop") == true)
-        #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "2.0.0")
+        // X.Y.Z from the Mac target's own MARKETING_VERSION (scripts/check-desktop-version.sh keeps it equal to the
+        // Windows and Linux app's version), never written here so a release doesn't break the test.
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        #expect(version.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) != nil)
+        #expect(version != "1.1.0" && !version.hasPrefix("1."), "the Mac app has its own version, not the iOS app's")
     }
 }
 

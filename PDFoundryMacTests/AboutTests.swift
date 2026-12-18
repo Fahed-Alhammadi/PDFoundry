@@ -11,8 +11,12 @@ import Testing
 struct AboutTests {
     // MARK: About
 
+    /// The app's version as the bundle states it (X.Y.Z, no build number).
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?" }
+
     @Test func aboutVersionHasNoBuildNumber() {
-        #expect(AboutContent.versionLabel == "Version 2.0.0")
+        #expect(AboutContent.versionLabel == "Version \(version)")
+        #expect(!AboutContent.versionLabel.contains("("))
     }
 
     @Test func licenseAndNoticesAreBundled() throws {
@@ -48,7 +52,7 @@ struct AboutTests {
         #expect(rows["Software license"]?.detail == "MIT")
         #expect(rows["Software license"]?.page?.text.contains("MIT License") == true)
         #expect(rows["Third-party licenses"]?.page?.text.contains("Sparkle") == true)
-        #expect(rows["What's new"]?.page?.title == "What's New in 2.0.0")
+        #expect(rows["What's new"]?.page?.title == "What's New in \(version)")
         #expect(!rows.keys.contains { $0.hasPrefix("Rate") })
     }
 
@@ -66,7 +70,7 @@ struct AboutTests {
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("io.pdfoundry.tests.about-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
         AboutContent.copyVersion(to: pasteboard)
-        #expect(pasteboard.string(forType: .string) == "2.0.0")
+        #expect(pasteboard.string(forType: .string) == version)
     }
 
     @Test func aboutWindowFollowsTheStandard() throws {
