@@ -1,4 +1,7 @@
-PDFoundry 3.0.0 for Mac, Windows and Linux:
+PDFoundry 3.0.1 for Mac, Windows and Linux:
+• Updates now come only through PDFoundry's own updater, the same on every computer.
+
+From 3.0.0:
 PDFoundry is now one app on every computer. The Mac gets the same app as Windows and Linux, so new tools and fixes reach all three at once.
 • Mac: runs on macOS 13 or later, on Apple silicon and Intel.
 • Mac: saved signatures and initials, the appearance and the Automatic updates switch come over from 2.0. The recent files list starts empty.

@@ -110,7 +110,7 @@ To test it before then, install Apple's TestFlight app and [join the PDFoundry b
 
 The computer app is built with [Tauri](https://tauri.app): a small Rust app that shows the interface in the web view the system already has (WebKit on the Mac, WebView2 on Windows, WebKitGTK on Linux). It is the same app on all three, with the same tools and the same Save button. More screenshots, including dark mode, are in `screenshots/desktop/macos/`, `windows/` and `linux/`.
 
-Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 3.0.0):
+Download the file for your system from the [releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (version 3.0.1):
 
 - **Mac (macOS 13 or later, Apple silicon and Intel):** `PDFoundry-X.Y.Z.dmg`. Open it and drag PDFoundry to Applications. It is signed and notarized by Apple, so it opens without warnings.
 - **Windows 10 or 11:** `PDFoundry-X.Y.Z-windows-x64.exe`, or `-windows-arm64.exe` for an ARM computer. The installer is not code-signed, so Windows SmartScreen may say it protected your PC the first time: choose **More info**, then **Run anyway**. It installs for your user account only and needs no administrator rights.
