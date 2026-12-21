@@ -323,7 +323,7 @@ Release notes come from `AppStore/whatsnew/en-US.txt` and `android/whatsnew/what
 ## Known limitations
 
 - **Little real-device testing.** The apps are tested by automated suites on simulators, emulators and CI machines. The iPhone and iPad app has been checked on a real device for accessibility. The Android and computer apps have not been checked by hand with a screen reader.
-- **The computer app is little used by hand.** It passes its unit tests and a self-test that drives a real window on macOS, Windows and Linux in CI, and its screenshots come from those runs. On a Mac, an installed 2.0.1 updated itself to the real 3.0.0 release, and the new app's own updater reads the live feed. A Windows or Linux copy updating from 2.0.1 to 3.0.0 has not been seen yet.
+- **The computer app is little used by hand.** It passes its unit tests and a self-test that drives a real window on macOS, Windows and Linux in CI, and its screenshots come from those runs. On a Mac, an installed 2.0.1 updated itself to the real 3.0.0 release, and the new app's own updater reads the live feed. On Windows, an installed 3.0.0 updated itself to 3.0.1 on a test machine and kept its settings. A Linux copy updating itself has not been seen yet.
 - **Cloud files are not tested.** Opening, editing and saving files that live in iCloud Drive or Google Drive has not been tested by hand.
 - **Undo and Revert work only while a document is open.** After it is closed, remove a mark by selecting it and choosing **Delete**.
 - **iPhone and iPad:** password protection uses AES-128 (the other apps use AES-256). Removing a password keeps the pages but loses internal links and page labels. Saving drops custom document metadata (XMP and unknown Info keys).
