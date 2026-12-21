@@ -55,7 +55,7 @@ test("tauri.conf.json's updater pubkey is the project's update key", () => {
   const config = JSON.parse(readFileSync(CONFIG, 'utf8'));
   if (existsSync(PROJECT_PUBLIC_KEY)) assert.equal(config.plugins.updater.pubkey, run(['pubkey', PROJECT_PUBLIC_KEY]).out);
   const raw = Buffer.from(Buffer.from(config.plugins.updater.pubkey, 'base64').toString('utf8').split('\n')[1]!, 'base64').subarray(10);
-  assert.equal(raw.toString('base64'), 'orsNL/e99n2fJRLpsCiYOP05T28I/pAJxw0if9Vgrr0=', 'the key Sparkle uses (SUPublicEDKey)');
+  assert.equal(raw.toString('base64'), 'orsNL/e99n2fJRLpsCiYOP05T28I/pAJxw0if9Vgrr0=', 'the project\'s update key, never replaced');
   assert.deepEqual(config.plugins.updater.endpoints, ['https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest/download/latest.json']);
   assert.equal(config.plugins.updater.requireSignedVersion, true);
 });

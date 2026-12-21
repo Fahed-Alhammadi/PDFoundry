@@ -63,8 +63,8 @@ Out of scope:
   app does not have the internet permission. The desktop app goes online only to check GitHub for its own updates,
   and its window is blocked from the network.
 - **Desktop updates are verified** before they are installed: by the Tauri updater's signature on macOS, Windows
-  and Linux, and on macOS also by Apple's Developer ID signature and notarization. Macs still on the old 2.0.x app
-  check the same key through Sparkle. An update that fails the check is never installed.
+  and Linux, and on macOS also by Apple's Developer ID signature and notarization. An update that fails the check is
+  never installed.
 - **Documents and signatures are stored on the device**, protected by the device's own file encryption. A document
   leaves the app only when you share or print it.
 - **Minimal permissions.** On iPhone and iPad, the camera, asked only when you tap Scan Document. On Android and

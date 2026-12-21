@@ -12,19 +12,17 @@
 #                 arm64 runner, package-windows-arm64)
 #       macos     the self-test on macOS, clippy and cargo test there, and a universal build (Apple silicon + Intel)
 #   - tag desktop-X.Y.Z, after all of the above: the macos job signs the Mac app with the Developer ID certificate,
-#     notarizes and staples it, and makes the dmg, the zip (Sparkle, for 2.0.x Macs) and the .app.tar.gz (Tauri's
-#     updater) (scripts/mac-package.sh). The release job signs the Mac, Windows and Linux update files and writes
-#     latest.json (desktop/scripts/tauri-update.mjs) and appcast.xml (desktop/scripts/sparkle-feed.mjs), then
-#     publishes the GitHub release titled vX.Y.Z, marked Latest, with every package and both feeds
-#     (scripts/github-release.sh).
+#     notarizes and staples it, and makes the dmg and the .app.tar.gz (Tauri's updater) (scripts/mac-package.sh).
+#     The release job signs the Mac, Windows and Linux update files and writes latest.json
+#     (desktop/scripts/tauri-update.mjs), then publishes the GitHub release titled vX.Y.Z, marked Latest, with every
+#     package and the feed (scripts/github-release.sh).
 # Release secrets live in the `desktop-release` environment, which only desktop-* tags may use. The macos job uses it
-# only for a tag; the release job only runs for a tag. The update key reaches exactly two steps: the Tauri signatures
-# and the Sparkle feed, and both scripts refuse a key that does not match the public key in the app. Notarization uses
+# only for a tag; the release job only runs for a tag. The update key reaches exactly one step, the update signatures,
+# and the script refuses a key that does not match the public key in the app. Notarization uses
 # the repository's App Store Connect API key. Windows and Linux packages are not code-signed.
-# 2.0.x had a native Mac app (Swift, Sparkle); 3.0.0 moved the Mac to this app. Installed 2.0.x Macs read
-# appcast.xml, which every release keeps shipping: its item is this release's Mac zip, so Sparkle installs the Tauri app
-# (docs/superpowers/specs/2026-12-21-tauri-everywhere-design.md). The Electron app (1.x) read latest*.yml, which 2.0.0
-# no longer ships: it does not update itself (no users, so nothing is migrated).
+# 2.0.x had a native Mac app (Swift, Sparkle); 3.0.0 moved the Mac to this app and was the last release with the
+# Sparkle feed (appcast.xml and a zip). No Mac was left on 2.0.x after it, so later releases ship only
+# latest.json. The Electron app (1.x) read latest*.yml, which 2.0.0 no longer ships.
 name: Desktop
 
 on:
@@ -405,8 +403,8 @@ jobs:
 
   # macOS: the Tauri app. Every run: clippy, cargo test and the self-test on macOS, then a universal build (Apple silicon
   # and Intel). For a tag it runs in the desktop-release environment: scripts/mac-package.sh signs the app with the
-  # Developer ID certificate, notarizes and staples it, and makes PDFoundry-X.Y.Z.dmg, .zip (Sparkle, for 2.0.x Macs)
-  # and -macos.app.tar.gz (Tauri's updater). The release job signs the update files.
+  # Developer ID certificate, notarizes and staples it, and makes PDFoundry-X.Y.Z.dmg and -macos.app.tar.gz (Tauri's
+  # updater). The release job signs the update files.
   macos:
     if: github.event_name != 'schedule'
     needs: test
@@ -494,7 +492,7 @@ jobs:
           [ -n "$NAME" ] || { security find-identity -p codesigning "$KEYCHAIN"; echo "::error::No valid Developer ID Application identity"; exit 1; }
           echo "SIGN_IDENTITY=$NAME" >> "$GITHUB_ENV"
 
-      # Version from the tag, build number from the run number (Sparkle in a 2.0.x app installs only a higher one).
+      # Version from the tag, build number (CFBundleVersion) from the run number, so it always grows.
       # Notarization uses the repository's App Store Connect API key, written readable by this user only; the raw key
       # is not passed on to the build.
       - name: Package and notarize
@@ -510,7 +508,7 @@ jobs:
           env -u ASC_PRIVATE_KEY NOTARY_KEY_PATH="$KEY_PATH" NOTARY_KEY_ID="$ASC_KEY_ID" NOTARY_ISSUER_ID="$ASC_ISSUER_ID" \
             scripts/mac-package.sh "${GITHUB_REF_NAME#desktop-}" "$GITHUB_RUN_NUMBER"
           v="${GITHUB_REF_NAME#desktop-}"
-          for f in "PDFoundry-$v.dmg" "PDFoundry-$v.zip" "PDFoundry-$v-macos.app.tar.gz"; do
+          for f in "PDFoundry-$v.dmg" "PDFoundry-$v-macos.app.tar.gz"; do
             [ -f "dist-mac/$f" ] || { echo "::error::dist-mac/$f is missing"; exit 1; }
           done
 
@@ -526,7 +524,6 @@ jobs:
           name: desktop-mac
           path: |
             dist-mac/*.dmg
-            dist-mac/*.zip
             dist-mac/*.app.tar.gz
           if-no-files-found: error
 
@@ -556,9 +553,8 @@ jobs:
           path: assets
           merge-multiple: true
 
-      # minisign signatures (<file>.sig) made with the project's update key for the files the apps update from, and
-      # appcast.xml (an Ed25519 signature of the Mac zip) for 2.0.x Macs. Both scripts refuse a key whose public half
-      # is not the one in the app and never print it. The build number is this run's, as in the macos job.
+      # minisign signatures (<file>.sig) made with the project's update key for the files the apps update from. The
+      # script refuses a key whose public half is not the one in the app and never prints it.
       - name: Sign the updates
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -568,7 +564,6 @@ jobs:
           for f in macos.app.tar.gz windows-x64.exe windows-arm64.exe linux-x64.AppImage linux-arm64.AppImage; do
             node desktop/scripts/tauri-update.mjs sign "assets/PDFoundry-$v-$f" "$v"
           done
-          node desktop/scripts/sparkle-feed.mjs "assets/PDFoundry-$v.zip" "$v" "$GITHUB_RUN_NUMBER" assets/appcast.xml
 
       # latest.json: the feed the apps read from releases/latest/download/latest.json. Checks every signature against
       # the app's public key, its file and the version first. No key needed.

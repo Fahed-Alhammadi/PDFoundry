@@ -5,13 +5,11 @@
 # The release is on that tag, titled vX.Y.Z and marked Latest. It carries exactly these files, and refuses to start
 # when one is missing:
 #   - Mac (scripts/mac-package.sh): PDFoundry-X.Y.Z.dmg, PDFoundry-X.Y.Z-macos.app.tar.gz (what Tauri's updater
-#     downloads), PDFoundry-X.Y.Z.zip and appcast.xml (what Sparkle in a 2.0.x native Mac app reads and downloads,
-#     desktop/scripts/sparkle-feed.mjs);
+#     downloads);
 #   - Windows and Linux: PDFoundry-X.Y.Z-windows-x64.exe, -windows-arm64.exe (NSIS installers), -linux-x64.AppImage,
 #     -linux-arm64.AppImage, -linux-x64.deb, -linux-arm64.deb;
 #   - latest.json, the feed Tauri's updater reads on every system (signed by desktop/scripts/tauri-update.mjs).
-# Installed apps read releases/latest/download/latest.json or appcast.xml, so every release marked Latest must carry
-# both. The notes list the commits that touched desktop/ since the previous desktop tag.
+# Installed apps read releases/latest/download/latest.json, so every release marked Latest must carry it. The notes list the commits that touched desktop/ since the previous desktop tag.
 # A re-run replaces the files of the release it already made.
 # Only the desktop apps have GitHub releases: the phone apps ship through their stores.
 set -e
@@ -23,7 +21,7 @@ echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' && [ "$tag" = "desktop-$ve
 case $ASSETS in *[[:space:]]*) echo "::error::ASSETS must not contain spaces" >&2; exit 1 ;; esac
 
 v=$version
-set -- "PDFoundry-$v.dmg" "PDFoundry-$v-macos.app.tar.gz" "PDFoundry-$v.zip" appcast.xml \
+set -- "PDFoundry-$v.dmg" "PDFoundry-$v-macos.app.tar.gz" \
   "PDFoundry-$v-windows-x64.exe" "PDFoundry-$v-windows-arm64.exe" \
   "PDFoundry-$v-linux-x64.AppImage" "PDFoundry-$v-linux-arm64.AppImage" \
   "PDFoundry-$v-linux-x64.deb" "PDFoundry-$v-linux-arm64.deb" \

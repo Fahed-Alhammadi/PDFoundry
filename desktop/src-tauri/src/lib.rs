@@ -9,9 +9,6 @@ mod commands;
 mod dev;
 mod dialogs;
 mod menu;
-// Called only on macOS; its tests run everywhere.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod migrate;
 mod store;
 mod updater;
 mod window;
@@ -292,9 +289,6 @@ pub fn run() {
                 std::env::var_os("PDFOUNDRY_DATA"),
                 cfg!(debug_assertions),
             );
-            // The first start on a Mac that had the native app (2.0.x): its signatures and settings come over.
-            #[cfg(target_os = "macos")]
-            migrate_native(app.handle(), &folder);
             let mut store = store::Store::new(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             // The first start: the welcome guide (built with the window, out/ui/welcome.pdf).
             let assets = app.asset_resolver();
@@ -351,21 +345,6 @@ pub fn run() {
             }
             let _ = (app, event);
         });
-}
-
-/// Copies the native Mac app's signatures and settings on the first start (migrate.rs). Never stops the start.
-#[cfg(target_os = "macos")]
-fn migrate_native(app: &AppHandle, data: &std::path::Path) {
-    let Ok(home) = app.path().home_dir() else {
-        return;
-    };
-    let bundle_id = &app.config().identifier;
-    let library = migrate::container_library(&home, bundle_id);
-    match migrate::from_native(data, &library, bundle_id, migrate::plutil) {
-        Ok(Some(moved)) => eprintln!("pdfoundry: moved over from the native Mac app: {moved:?}"),
-        Ok(None) => {}
-        Err(e) => eprintln!("pdfoundry: the native Mac app's signatures and settings could not be moved over: {e}"),
-    }
 }
 
 /// The app's one window. Hidden until its background matches the theme, so it never flashes white in dark mode.

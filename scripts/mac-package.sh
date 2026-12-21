@@ -3,8 +3,7 @@
 # release, into dist-mac/:
 #   scripts/mac-package.sh [version] [build number]
 # version defaults to tauri.conf.json's; the build number (CFBundleVersion) defaults to 1, CI passes the workflow run
-# number. Sparkle in the 2.0.x Mac apps installs this app only when its build number is higher than theirs (2.0.1 is
-# 97), so a release always passes the run number. Run from anywhere; needs Rust with the aarch64-apple-darwin and
+# number. Run from anywhere; needs Rust with the aarch64-apple-darwin and
 # x86_64-apple-darwin targets, Node and npm (desktop/node_modules installed).
 #
 #   - the app, signed with SIGN_IDENTITY (default "Developer ID Application", found in the keychain search list) with
@@ -12,7 +11,6 @@
 #   - notarized and stapled, only when its inputs are set (CI does this for a desktop-* tag; a local run skips it and
 #     says so): NOTARY_KEY_PATH (App Store Connect API key, .p8), NOTARY_KEY_ID, NOTARY_ISSUER_ID
 #   - dist-mac/PDFoundry-<version>.dmg (hdiutil, signed and notarized; what people download)
-#   - dist-mac/PDFoundry-<version>.zip (ditto; what Sparkle in a 2.0.x app downloads, see desktop/scripts/sparkle-feed.mjs)
 #   - dist-mac/PDFoundry-<version>-macos.app.tar.gz (what Tauri's updater downloads; signed in the release job by
 #     desktop/scripts/tauri-update.mjs)
 # The update key is never needed here: the release job signs the update files.
@@ -35,7 +33,6 @@ echo "Packaging PDFoundry for Mac $VERSION ($BUILD)"
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-ZIP=$OUT/PDFoundry-$VERSION.zip
 TARBALL=$OUT/PDFoundry-$VERSION-macos.app.tar.gz
 DMG=$OUT/PDFoundry-$VERSION.dmg
 
@@ -101,9 +98,7 @@ if [ "$NOTARIZE" = true ]; then
   spctl --assess --type execute -vv "$APP"
 fi
 
-# 3. The update files, both from the (stapled) app: the zip for Sparkle, the tar.gz for Tauri (PDFoundry.app at its
-#    top, as Tauri's updater expects).
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+# 3. The update file, from the (stapled) app: the tar.gz for Tauri's updater (PDFoundry.app at its top, as it expects).
 COPYFILE_DISABLE=1 tar -czf "$TARBALL" -C "$(dirname "$APP")" PDFoundry.app
 
 # 4. The dmg for people.

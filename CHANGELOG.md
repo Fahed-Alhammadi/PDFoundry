@@ -4,6 +4,11 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 ## Unreleased
 
+Desktop
+
+- Releases no longer carry the update feed of the old Swift Mac app (`appcast.xml` and a `.zip`). Every Mac, Windows and Linux app now updates only through `latest.json`. A Mac still on 2.0.x does not find updates by itself any more: download the newest `.dmg` once.
+- Removed the code that copied signatures and settings from the old Mac app on the first start of 3.0.0.
+
 iPhone and iPad
 
 - A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.

@@ -118,7 +118,7 @@ Download the file for your system from the [releases page](https://github.com/Fa
 
 The Mac app, the Windows app and the AppImage check for updates once a day, download them in the background and offer **Restart to update** (see [Updating](#updating)). The `.deb` does not update itself; it links to the releases page when a new version is out.
 
-**Coming from the Mac app 2.0.x?** It updates itself to 3.0.0 like any other update. Your saved signatures and initials, the appearance and the Automatic updates switch come over. The recent files and pins start empty, and documents are now written when you choose **Save** (⌘S), as on Windows and Linux, instead of automatically. See the [changelog](CHANGELOG.md).
+**Still on the Mac app 2.0.x?** It no longer finds updates by itself. Download the newest `.dmg` once and choose **Replace** when you drag PDFoundry to Applications; after that it updates itself again. Documents are now written when you choose **Save** (⌘S), as on Windows and Linux, and saved signatures start empty. See the [changelog](CHANGELOG.md).
 
 **Coming from 1.x?** The Electron 1.x app does not update itself and keeps saying it is up to date. Download the new version once. On the Mac, choose **Replace** when you drag it to Applications; on Windows, uninstall PDFoundry 1.x first; on Linux, remove the old package or AppImage. Settings, saved signatures and the recent files list start empty. See the [changelog](CHANGELOG.md) for details.
 
@@ -316,14 +316,14 @@ All three suites run in GitHub Actions. The desktop tests and the self-test run 
 |---|---|---|
 | iOS | Push a tag `ios-X.Y.Z`, or run the **iOS** workflow with "upload" ticked | Signed archive uploaded to TestFlight for internal testers (external testers are added by hand in App Store Connect) |
 | Android | Push a tag `android-X.Y.Z`, or run the **Android** workflow with "upload" ticked | Signed bundle uploaded to Google Play production, released to everyone once Google's review passes |
-| Desktop | Push a tag `desktop-X.Y.Z` | The Mac app signed and notarized by Apple (`.dmg`, plus the `.app.tar.gz` for updates), the Windows installers, the Linux AppImages and `.deb` packages, and their signed update feed (`latest.json`), on one GitHub release. Installed apps update themselves from it. Until every Mac has left 2.0.x, the release also carries the `.zip` and `appcast.xml` that the old Mac app updates from |
+| Desktop | Push a tag `desktop-X.Y.Z` | The Mac app signed and notarized by Apple (`.dmg`, plus the `.app.tar.gz` for updates), the Windows installers, the Linux AppImages and `.deb` packages, and their signed update feed (`latest.json`), on one GitHub release. Installed apps update themselves from it. |
 
 Release notes come from `AppStore/whatsnew/en-US.txt` and `android/whatsnew/whatsnew-en-US`; every release also gets an entry in [CHANGELOG.md](CHANGELOG.md). Each app shows its own notes under About › What's new (`PDFoundry/Resources/WhatsNew.txt`, `android/whatsnew/whatsnew-en-US`, `desktop/whatsnew.txt`): edit them before a release. Promotion to the App Store is done by hand. Desktop release notes are the commits that touched `desktop/`.
 
 ## Known limitations
 
 - **Little real-device testing.** The apps are tested by automated suites on simulators, emulators and CI machines. The iPhone and iPad app has been checked on a real device for accessibility. The Android and computer apps have not been checked by hand with a screen reader.
-- **The computer app is little used by hand.** It passes its unit tests and a self-test that drives a real window on macOS, Windows and Linux in CI, and its screenshots come from those runs. The move of the Mac app to it was tested on a Mac with a test copy: the 2.0.x app updated itself to the new app, the signatures and settings came over, and the new app then updated itself again. An installed copy taking the real 3.0.0 release has not been seen yet.
+- **The computer app is little used by hand.** It passes its unit tests and a self-test that drives a real window on macOS, Windows and Linux in CI, and its screenshots come from those runs. On a Mac, an installed 2.0.1 updated itself to the real 3.0.0 release, and the new app's own updater reads the live feed. A Windows or Linux copy updating from 2.0.1 to 3.0.0 has not been seen yet.
 - **Cloud files are not tested.** Opening, editing and saving files that live in iCloud Drive or Google Drive has not been tested by hand.
 - **Undo and Revert work only while a document is open.** After it is closed, remove a mark by selecting it and choosing **Delete**.
 - **iPhone and iPad:** password protection uses AES-128 (the other apps use AES-256). Removing a password keeps the pages but loses internal links and page labels. Saving drops custom document metadata (XMP and unknown Info keys).

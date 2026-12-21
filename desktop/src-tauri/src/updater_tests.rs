@@ -125,7 +125,7 @@ fn a_package_signed_by_the_release_script_passes_minisign_and_a_changed_one_does
 
 #[test]
 fn the_app_trusts_the_projects_update_key() {
-    // tauri.conf.json's pubkey holds the same Ed25519 key as the Sparkle feed for 2.0.x Macs (SUPublicEDKey).
+    // tauri.conf.json's pubkey holds the project's Ed25519 update key; installed apps trust only it, so it never changes.
     let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     let updater = &config["plugins"]["updater"];
     let text = String::from_utf8(B64.decode(updater["pubkey"].as_str().unwrap()).unwrap()).unwrap();

@@ -11,7 +11,7 @@ npm install
 npm run build            # the window into out/ui, which the Rust side embeds; also writes the About texts
 npm run typecheck
 npm test                 # unit tests: the PDF engine, OCR (offline), the update files, the license list
-(cd src-tauri && cargo test)   # the Rust side: the store, files, updates, the bridge (after npm run build)
+(cd src-tauri && cargo test)   # the Rust side: the store, files, updates, the window's calls (after npm run build)
 npm run selftest         # the app's own checks in a real window
 npm run screenshots      # sample documents, then each screen saved to PDFOUNDRY_SHOTS_DIR (default: a temp folder)
 npm run tauri:dev        # a debug build of the app
@@ -46,12 +46,12 @@ The self-test and the screenshots build a debug app with its own identifier (`io
 Installed apps read `releases/latest/download/latest.json` once a day (never the GitHub API) and download a newer version in the background. Settings › Automatic updates turns the daily check off; Check for updates always works.
 
 - **Mac** (`.app.tar.gz`), **Windows** (installer) and **Linux** (AppImage) updates are installed only if their signature matches the public key in `src-tauri/tauri.conf.json`; the signature also names the version. The new version is installed when you choose Restart to update, never by itself.
-- **Macs still on the native 2.0.x app** update through Sparkle: the release also carries `PDFoundry-X.Y.Z.zip` and `appcast.xml`, signed with the same key by `scripts/sparkle-feed.mjs`. Sparkle replaces the old app with this one. On its first start this app copies the old app's saved signatures, initials, appearance and update switch from its sandbox container (`src-tauri/src/migrate.rs`), once. Keep shipping the zip and `appcast.xml` until no 2.0.x Macs are left.
+- The native Mac app of 2.0.x updated to this app through Sparkle with desktop 3.0.0, the last release that carried its feed (`appcast.xml` and a zip). Later releases do not, so a Mac still on 2.0.x needs the `.dmg` once.
 - The **.deb** package and development runs only link to the release page.
 
 ## Releasing
 
-Set the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` (`scripts/check-desktop-version.sh` checks that they agree), update `whatsnew.txt`, commit, and push a tag `desktop-X.Y.Z`. The Desktop workflow tests on Windows, Linux and macOS, builds the Windows installers (x64, arm64) and the Linux AppImages and `.deb` packages (x86_64, arm64, on Ubuntu 22.04 so they run on glibc 2.35 and later), builds, signs and notarizes the universal Mac app (`scripts/mac-package.sh`: `.dmg`, `.zip`, `.app.tar.gz`), signs the updates, writes `latest.json` and `appcast.xml`, and publishes one GitHub release.
+Set the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` (`scripts/check-desktop-version.sh` checks that they agree), update `whatsnew.txt`, commit, and push a tag `desktop-X.Y.Z`. The Desktop workflow tests on Windows, Linux and macOS, builds the Windows installers (x64, arm64) and the Linux AppImages and `.deb` packages (x86_64, arm64, on Ubuntu 22.04 so they run on glibc 2.35 and later), builds, signs and notarizes the universal Mac app (`scripts/mac-package.sh`: `.dmg`, `.app.tar.gz`), signs the updates, writes `latest.json`, and publishes one GitHub release.
 
 ## Icons
 

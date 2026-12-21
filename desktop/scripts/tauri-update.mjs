@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Update files for the desktop apps (Tauri's updater, src-tauri/src/updater.rs). The project has one update key, an
-// Ed25519 key (the Sparkle feed for 2.0.x Macs, scripts/sparkle-feed.mjs, uses it too); Tauri checks minisign
-// signatures, so this script makes minisign signatures with that key itself (Tauri's own signing, TAURI_SIGNING_PRIVATE_KEY, is not used).
+// Ed25519 key; Tauri checks minisign signatures, so this script makes minisign signatures with that key itself (Tauri's own signing, TAURI_SIGNING_PRIVATE_KEY, is not used).
 //
 //   node scripts/tauri-update.mjs pubkey <public.pem>
 //       Prints the `plugins.updater.pubkey` value for tauri.conf.json, derived from the public key.
