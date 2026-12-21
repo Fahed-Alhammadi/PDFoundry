@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the Mac app's Info.plist by Tauri. SUPublicEDKey is the project's update key in Sparkle's form, the
+     same key the native Mac app (2.0.x) carried: Sparkle in those apps installs this app as their update, and its key
+     checks see the key they expect. This app itself updates with Tauri's updater (tauri.conf.json). -->
+<plist version="1.0">
+<dict>
+  <key>SUPublicEDKey</key>
+  <string>orsNL/e99n2fJRLpsCiYOP05T28I/pAJxw0if9Vgrr0=</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>© 2026 Fahed Alhammadi</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+</dict>
+</plist>

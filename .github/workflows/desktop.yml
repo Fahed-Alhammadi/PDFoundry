@@ -1,5 +1,5 @@
-# Desktop apps: macOS is the native app (PDFoundryMac, Swift/SwiftUI); Windows and Linux are the Tauri app in desktop/
-# (Rust in desktop/src-tauri, the window in desktop/src). Runs when either changes.
+# Desktop app: the Tauri app in desktop/ (Rust in desktop/src-tauri, the window in desktop/src) for macOS, Windows and
+# Linux. Runs when it changes.
 #   - every push / pull request / manual run (no secrets needed):
 #       test      version check (scripts/check-desktop-version.sh), type check and unit tests of the window, rustfmt,
 #                 clippy and cargo test of the Rust side (Ubuntu)
@@ -10,18 +10,21 @@
 #                 named PDFoundry-X.Y.Z-<os>-<arch>.<ext>; each is then started as a user would (the AppImages and
 #                 the x64 .deb under Xvfb, the installers installed, started and uninstalled; arm64 Windows on an
 #                 arm64 runner, package-windows-arm64)
-#       macos     the Mac app's tests (Xcode 27)
+#       macos     the self-test on macOS, clippy and cargo test there, and a universal build (Apple silicon + Intel)
 #   - tag desktop-X.Y.Z, after all of the above: the macos job signs the Mac app with the Developer ID certificate,
-#     notarizes and staples it, and writes appcast.xml for its updater (Sparkle) (scripts/mac-package.sh). The release
-#     job signs the Windows installers and Linux AppImages for their updater and writes latest.json
-#     (desktop/scripts/tauri-update.mjs), then publishes the GitHub release titled vX.Y.Z, marked Latest, with every
-#     package and both feeds (scripts/github-release.sh).
+#     notarizes and staples it, and makes the dmg, the zip (Sparkle, for 2.0.x Macs) and the .app.tar.gz (Tauri's
+#     updater) (scripts/mac-package.sh). The release job signs the Mac, Windows and Linux update files and writes
+#     latest.json (desktop/scripts/tauri-update.mjs) and appcast.xml (desktop/scripts/sparkle-feed.mjs), then
+#     publishes the GitHub release titled vX.Y.Z, marked Latest, with every package and both feeds
+#     (scripts/github-release.sh).
 # Release secrets live in the `desktop-release` environment, which only desktop-* tags may use. The macos job uses it
-# only for a tag; the release job only runs for a tag. The update key reaches exactly two steps: the Sparkle feed and
-# the Tauri signatures, and both scripts refuse a key that does not match the public key in the app. Notarization uses
+# only for a tag; the release job only runs for a tag. The update key reaches exactly two steps: the Tauri signatures
+# and the Sparkle feed, and both scripts refuse a key that does not match the public key in the app. Notarization uses
 # the repository's App Store Connect API key. Windows and Linux packages are not code-signed.
-# The Electron app (1.x) read latest*.yml, which 2.0.0 no longer ships: it does not update itself to 2.0.0 (no users,
-# so nothing is migrated; docs/superpowers/specs/2026-12-17-tauri-windows-linux-design.md).
+# 2.0.x had a native Mac app (Swift, Sparkle); 3.0.0 moved the Mac to this app. Installed 2.0.x Macs read
+# appcast.xml, which every release keeps shipping: its item is this release's Mac zip, so Sparkle installs the Tauri app
+# (docs/superpowers/specs/2026-12-21-tauri-everywhere-design.md). The Electron app (1.x) read latest*.yml, which 2.0.0
+# no longer ships: it does not update itself (no users, so nothing is migrated).
 name: Desktop
 
 on:
@@ -30,11 +33,6 @@ on:
     tags: ['desktop-[0-9]*'] # a release (path filters don't apply to tags)
     paths: &paths
       - 'desktop/**'
-      - 'PDFoundryMac/**'
-      - 'PDFoundryMacTests/**'
-      - 'PDFoundry/**' # the shared Core and reader model
-      - 'PDFoundryTests/**' # tests shared with the Mac
-      - 'project.yml'
       - 'scripts/mac-package.sh'
       - 'scripts/github-release.sh'
       - 'scripts/check-desktop-version.sh'
@@ -405,15 +403,15 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # macOS: the native app (target PDFoundryMac, Swift/SwiftUI), built with Xcode 27. Every run: its tests. For a tag it
-  # runs in the desktop-release environment: scripts/mac-package.sh signs the app with the Developer ID certificate,
-  # notarizes and staples it, makes PDFoundry-X.Y.Z.dmg and .zip, and writes appcast.xml (the Sparkle feed, signed with
-  # the update key).
+  # macOS: the Tauri app. Every run: clippy, cargo test and the self-test on macOS, then a universal build (Apple silicon
+  # and Intel). For a tag it runs in the desktop-release environment: scripts/mac-package.sh signs the app with the
+  # Developer ID certificate, notarizes and staples it, and makes PDFoundry-X.Y.Z.dmg, .zip (Sparkle, for 2.0.x Macs)
+  # and -macos.app.tar.gz (Tauri's updater). The release job signs the update files.
   macos:
     if: github.event_name != 'schedule'
     needs: test
-    runs-on: xcode-27
-    timeout-minutes: 60
+    runs-on: macos-26
+    timeout-minutes: 75
     environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
     defaults:
       run:
@@ -422,24 +420,51 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: '^27.0'
-      # Node converts the update key for Sparkle (scripts/mac-package.sh).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Generate project
-        run: |
-          brew install xcodegen
-          xcodegen generate
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (branch, 2026-12-10)
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri
+      - run: npm ci
+        working-directory: desktop
+      - name: Self-test
+        working-directory: desktop
+        run: npm run selftest
+      - name: Screenshots
+        continue-on-error: true
+        working-directory: desktop
+        env:
+          PDFOUNDRY_SHOTS_DIR: ${{ runner.temp }}/screenshots
+        run: node scripts/selftest.mjs --screenshots --no-build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots-macOS
+          path: ${{ runner.temp }}/screenshots/*.png
+          retention-days: 14
+          if-no-files-found: warn
+      # The macOS-only Rust code (moving over from the native app, Finder's Open) is linted and tested here.
+      - name: clippy (macOS)
+        working-directory: desktop/src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: cargo test (macOS)
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
 
-      # Signed to run locally (ad hoc): the runner has no development certificate.
-      - name: Mac tests
-        timeout-minutes: 20
-        run: |
-          xcodebuild test -project PDFoundry.xcodeproj -scheme PDFoundryMac -destination 'platform=macOS' \
-            -derivedDataPath build CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+      # Every run but a tag: the universal app, signed ad hoc (no certificate), so a broken Mac build shows before a
+      # release does.
+      - name: Universal build
+        if: github.ref_type != 'tag'
+        env:
+          SIGN_IDENTITY: '-'
+        run: scripts/mac-package.sh "$(node -p 'require("./desktop/src-tauri/tauri.conf.json").version')" "$GITHUB_RUN_NUMBER"
 
       # Release builds only: the Developer ID certificate goes into a throwaway keychain for this run, with Apple's
       # intermediates so the chain to the root is complete. The packaging script finds it by name.
@@ -469,8 +494,9 @@ jobs:
           [ -n "$NAME" ] || { security find-identity -p codesigning "$KEYCHAIN"; echo "::error::No valid Developer ID Application identity"; exit 1; }
           echo "SIGN_IDENTITY=$NAME" >> "$GITHUB_ENV"
 
-      # Version from the tag, build number from the run number. Notarization uses the repository's App Store Connect
-      # API key, written readable by this user only; the raw key is not passed on to the build.
+      # Version from the tag, build number from the run number (Sparkle in a 2.0.x app installs only a higher one).
+      # Notarization uses the repository's App Store Connect API key, written readable by this user only; the raw key
+      # is not passed on to the build.
       - name: Package and notarize
         if: github.ref_type == 'tag'
         env:
@@ -483,18 +509,8 @@ jobs:
           (umask 077 && printf '%s\n' "$ASC_PRIVATE_KEY" > "$KEY_PATH")
           env -u ASC_PRIVATE_KEY NOTARY_KEY_PATH="$KEY_PATH" NOTARY_KEY_ID="$ASC_KEY_ID" NOTARY_ISSUER_ID="$ASC_ISSUER_ID" \
             scripts/mac-package.sh "${GITHUB_REF_NAME#desktop-}" "$GITHUB_RUN_NUMBER"
-
-      # The update key signs the Sparkle feed (the script refuses a key that does not match the app). Only this step
-      # gets it: the build above never sees it.
-      - name: Write the update feed
-        if: github.ref_type == 'tag'
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: |
-          [ -n "$UPDATE_SIGNING_KEY" ] || { echo "::error::A release secret is not set"; exit 1; }
           v="${GITHUB_REF_NAME#desktop-}"
-          scripts/mac-package.sh appcast "$v"
-          for f in "PDFoundry-$v.dmg" "PDFoundry-$v.zip" appcast.xml; do
+          for f in "PDFoundry-$v.dmg" "PDFoundry-$v.zip" "PDFoundry-$v-macos.app.tar.gz"; do
             [ -f "dist-mac/$f" ] || { echo "::error::dist-mac/$f is missing"; exit 1; }
           done
 
@@ -511,7 +527,7 @@ jobs:
           path: |
             dist-mac/*.dmg
             dist-mac/*.zip
-            dist-mac/appcast.xml
+            dist-mac/*.app.tar.gz
           if-no-files-found: error
 
   # Tag only, after every check and package. It runs in the desktop-release environment for the update key, which
@@ -540,21 +556,23 @@ jobs:
           path: assets
           merge-multiple: true
 
-      # minisign signatures (<file>.sig) made with the project's update key for the files the Windows and Linux apps
-      # update from. The script refuses a key whose public half is not the one in tauri.conf.json and never prints it.
-      - name: Sign the Windows and Linux updates
+      # minisign signatures (<file>.sig) made with the project's update key for the files the apps update from, and
+      # appcast.xml (an Ed25519 signature of the Mac zip) for 2.0.x Macs. Both scripts refuse a key whose public half
+      # is not the one in the app and never print it. The build number is this run's, as in the macos job.
+      - name: Sign the updates
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           [ -n "$UPDATE_SIGNING_KEY" ] || { echo "::error::A release secret is not set"; exit 1; }
           v="${GITHUB_REF_NAME#desktop-}"
-          for f in windows-x64.exe windows-arm64.exe linux-x64.AppImage linux-arm64.AppImage; do
+          for f in macos.app.tar.gz windows-x64.exe windows-arm64.exe linux-x64.AppImage linux-arm64.AppImage; do
             node desktop/scripts/tauri-update.mjs sign "assets/PDFoundry-$v-$f" "$v"
           done
+          node desktop/scripts/sparkle-feed.mjs "assets/PDFoundry-$v.zip" "$v" "$GITHUB_RUN_NUMBER" assets/appcast.xml
 
       # latest.json: the feed the apps read from releases/latest/download/latest.json. Checks every signature against
       # the app's public key, its file and the version first. No key needed.
-      - name: Write the update feed for Windows and Linux
+      - name: Write the update feed
         run: node desktop/scripts/tauri-update.mjs latest "${GITHUB_REF_NAME#desktop-}" assets
 
       - name: GitHub release

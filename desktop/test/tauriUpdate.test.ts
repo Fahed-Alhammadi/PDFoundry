@@ -13,7 +13,7 @@ import { join } from 'node:path';
 const SCRIPT = join(import.meta.dirname, '../scripts/tauri-update.mjs');
 const CONFIG = join(import.meta.dirname, '../src-tauri/tauri.conf.json');
 const PROJECT_PUBLIC_KEY = join(import.meta.dirname, '../../Keys/UPDATE_SIGNING_PUBLIC_KEY.pem');
-const TARGETS = { 'windows-x86_64': 'windows-x64.exe', 'windows-aarch64': 'windows-arm64.exe', 'linux-x86_64': 'linux-x64.AppImage', 'linux-aarch64': 'linux-arm64.AppImage' };
+const TARGETS = { 'darwin-aarch64': 'macos.app.tar.gz', 'darwin-x86_64': 'macos.app.tar.gz', 'windows-x86_64': 'windows-x64.exe', 'windows-aarch64': 'windows-arm64.exe', 'linux-x86_64': 'linux-x64.AppImage', 'linux-aarch64': 'linux-arm64.AppImage' };
 
 function run(args: string[], key?: string) {
   const env = { ...process.env };

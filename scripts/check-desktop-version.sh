@@ -3,9 +3,9 @@
 # desktop-<that version>. Run by .github/workflows/desktop.yml on every run (test job) and before a release:
 #   scripts/check-desktop-version.sh                    the files agree with each other
 #   scripts/check-desktop-version.sh desktop-X.Y.Z      ... and with the tag
-# The places: desktop/package.json, desktop/src-tauri/tauri.conf.json and desktop/src-tauri/Cargo.toml (the Windows
-# and Linux app), and the PDFoundryMac target's own MARKETING_VERSION in project.yml (the Mac app). The iOS app has
-# its own version (the project-wide MARKETING_VERSION) and its own tags (ios-X.Y.Z), so it is not read here.
+# The places: desktop/package.json, desktop/src-tauri/tauri.conf.json and desktop/src-tauri/Cargo.toml (the Tauri app
+# for macOS, Windows and Linux). The iOS app has its own version (MARKETING_VERSION in project.yml) and its own tags
+# (ios-X.Y.Z), so it is not read here.
 # Run from anywhere; exits 1 on any mismatch, 2 on a malformed tag.
 set -eu
 cd "$(dirname "$0")/.."
@@ -25,23 +25,12 @@ cargo=$(awk '
   in_package && /^version[ \t]*=/ { sub(/^version[ \t]*=[ \t]*"/, ""); sub(/".*/, ""); print; exit }
 ' desktop/src-tauri/Cargo.toml)
 
-# project.yml: MARKETING_VERSION inside the PDFoundryMac target (two-space indent under `targets:`) only. Exactly one,
-# so a target that lost its own value (and would build with the iOS app's) is an error, not a silent pass.
-mac=$(awk '
-  /^targets:/ { in_targets = 1; next }
-  /^[^ #]/ { in_targets = 0; in_mac = 0 }
-  in_targets && /^  [^ #]/ { in_mac = ($0 ~ /^  PDFoundryMac:[ \t]*$/) }
-  in_mac && /^[ \t]+MARKETING_VERSION:/ { v = $0; sub(/^[ \t]+MARKETING_VERSION:[ \t]*/, "", v); gsub(/["'\'' \t]/, "", v); print v }
-' project.yml)
-[ "$(printf '%s\n' "$mac" | grep -c .)" = 1 ] ||
-  fail "project.yml: expected one MARKETING_VERSION in the PDFoundryMac target, found: ${mac:-none}"
-
 package=$(json_version desktop/package.json)
 tauri=$(json_version desktop/src-tauri/tauri.conf.json)
 
 status=0
 for pair in "desktop/package.json=$package" "desktop/src-tauri/tauri.conf.json=$tauri" \
-  "desktop/src-tauri/Cargo.toml=$cargo" "project.yml (PDFoundryMac)=$mac"; do
+  "desktop/src-tauri/Cargo.toml=$cargo"; do
   file=${pair%%=*}
   value=${pair#*=}
   if ! printf '%s\n' "$value" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then

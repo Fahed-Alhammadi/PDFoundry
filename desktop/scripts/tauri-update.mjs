@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Update files for the Windows and Linux apps (Tauri's updater, src-tauri/src/updater.rs). The project has one update
-// key, an Ed25519 key (the Mac app's Sparkle feed uses it too); Tauri checks minisign signatures, so this script makes
-// minisign signatures with that key itself (Tauri's own signing, TAURI_SIGNING_PRIVATE_KEY, is not used).
+// Update files for the desktop apps (Tauri's updater, src-tauri/src/updater.rs). The project has one update key, an
+// Ed25519 key (the Sparkle feed for 2.0.x Macs, scripts/sparkle-feed.mjs, uses it too); Tauri checks minisign
+// signatures, so this script makes minisign signatures with that key itself (Tauri's own signing, TAURI_SIGNING_PRIVATE_KEY, is not used).
 //
 //   node scripts/tauri-update.mjs pubkey <public.pem>
 //       Prints the `plugins.updater.pubkey` value for tauri.conf.json, derived from the public key.
@@ -27,8 +27,11 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RELEASES = 'https://github.com/Fahed-Alhammadi/PDFoundry/releases/download';
 
-/** The package each updater target downloads (`PDFoundry-<v>-<os>-<arch>.<ext>`, the names the release job uses). */
+/** The package each updater target downloads (`PDFoundry-<v>-<os>-<arch>.<ext>`, the names the release job uses).
+ *  The Mac app is universal: both Mac targets download the one .app.tar.gz. */
 const PACKAGES = {
+  'darwin-aarch64': (v) => `PDFoundry-${v}-macos.app.tar.gz`,
+  'darwin-x86_64': (v) => `PDFoundry-${v}-macos.app.tar.gz`,
   'windows-x86_64': (v) => `PDFoundry-${v}-windows-x64.exe`,
   'windows-aarch64': (v) => `PDFoundry-${v}-windows-arm64.exe`,
   'linux-x86_64': (v) => `PDFoundry-${v}-linux-x64.AppImage`,

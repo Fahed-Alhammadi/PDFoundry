@@ -75,7 +75,7 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
-      # The iOS target's own version (project.yml also holds the Mac target's), read from the generated project.
+      # The iOS app's version (MARKETING_VERSION in project.yml), read from the generated project.
       - name: Check the version matches the tag
         if: startsWith(github.ref, 'refs/tags/')
         run: |

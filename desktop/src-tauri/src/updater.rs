@@ -12,8 +12,8 @@
 // meanwhile is downloaded and checked quietly and then takes the waiting one's place. Until then, and whenever that
 // fails, the waiting update stays as it is.
 //
-// Only builds that can replace themselves download: the Windows installer (NSIS) and the Linux AppImage. The .deb and
-// development runs report `available` with a link to the release page.
+// Only builds that can replace themselves download: the Windows installer (NSIS), the Mac app (a .app.tar.gz) and the
+// Linux AppImage. The .deb and development runs report `available` with a link to the release page.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -74,10 +74,10 @@ pub fn release_page(version: &str) -> String {
     format!("{RELEASES}/tag/desktop-{version}")
 }
 
-/// Can this build replace itself? Release builds only: the Windows installer, and on Linux the AppImage (which the
-/// system names in APPIMAGE), never the .deb (its package manager owns the files).
+/// Can this build replace itself? Release builds only: the Windows installer, the Mac app (Tauri swaps the .app), and
+/// on Linux the AppImage (which the system names in APPIMAGE), never the .deb (its package manager owns the files).
 pub fn installable(debug: bool, os: &str, appimage: bool, deb: bool) -> bool {
-    !debug && (os == "windows" || (os == "linux" && appimage && !deb))
+    !debug && (os == "windows" || os == "macos" || (os == "linux" && appimage && !deb))
 }
 
 /// This build, as it runs.
@@ -409,7 +409,8 @@ impl Updates {
     }
 
     /// Installs the ready update (its signature is checked again first). On Windows the installer takes over and
-    /// this process ends (the installer starts the new version); elsewhere the caller restarts the app. A failure
+    /// this process ends (the installer starts the new version); elsewhere (the Mac app, the AppImage) the caller restarts
+    /// the app. A failure
     /// drops the download and shows why, so the user can check again.
     pub fn install(&self, notify: impl Fn(&UpdateState)) -> Result<(), String> {
         let ready = {

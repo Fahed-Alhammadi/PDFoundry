@@ -8,6 +8,32 @@ iPhone and iPad
 
 - A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.
 
+## Desktop 3.0.0 (2026-12-21)
+
+**One desktop app: the Mac now runs the same Tauri app as Windows and Linux.**
+
+**Before you update (Mac):** the Mac app 2.0.x updates itself to 3.0.0 like any other update, and nothing needs to be done by hand. Read what changes first:
+
+- Documents are written when you choose **Save** (⌘S) or **Save As**, as on Windows and Linux, instead of automatically. Closing a document with unsaved changes asks first, and unsaved changes are kept for recovery if the app closes unexpectedly.
+- Saved signatures and initials, the appearance and the **Automatic updates** switch come over from 2.0. The list of recent and pinned files starts empty; your PDFs are not touched.
+- **File › Revert To** (older versions kept by macOS) and **File › Import from iPhone** (Continuity Camera) are gone. Older versions macOS already kept stay with the files.
+- One window with the recent files, the reader and the Tools, as on Windows and Linux, instead of a window per document.
+
+Mac
+
+- Runs on macOS 13 or later (2.0 needed macOS 26), as one universal app for Apple silicon and Intel. Signed and notarized by Apple.
+- Opens PDFs from Finder (**Open With**, double-click) and from a drop on the app or its window, also when PDFoundry was not running.
+- Updates through the same signed update feed (`latest.json`) as Windows and Linux, and offers **Restart to update** when one is ready.
+
+Windows and Linux
+
+- Nothing changes for you in this release, except that the version number moves to 3.0.0 with the Mac.
+
+Behind the scenes
+
+- The native Swift Mac app (`PDFoundryMac`) and its tests are removed. The iPhone and iPad app is unchanged.
+- The release keeps a `.zip` and `appcast.xml` signed with the same key, so Macs on 2.0.x can still find this version through their old updater.
+
 ## Desktop 2.0.1, Android 1.3.1 (2026-12-19)
 
 **Fixes from a project review.**

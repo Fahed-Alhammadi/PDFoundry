@@ -28,9 +28,12 @@ fn is_pdf_name(path: &Path) -> bool {
 /// The PDFs on a command line ("Open with", a second launch): every argument after the program that names an
 /// existing `.pdf` file, made absolute against the folder it was started in.
 pub fn pdfs_from_argv(argv: &[String], cwd: &Path) -> Vec<String> {
-    argv.iter()
-        .skip(1)
-        .map(|arg| cwd.join(arg))
+    pdfs(argv.iter().skip(1).map(|arg| cwd.join(arg)))
+}
+
+/// The PDFs among files the system named (macOS hands them over as file URLs: `RunEvent::Opened`).
+pub fn pdfs(paths: impl Iterator<Item = PathBuf>) -> Vec<String> {
+    paths
         .filter(|path| is_pdf_name(path) && path.is_file())
         .map(|path| resolve(path).to_string_lossy().into_owned())
         .collect()

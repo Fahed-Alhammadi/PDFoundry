@@ -1,4 +1,4 @@
-// PDFoundry for Windows and Linux: the app side of the Tauri app. It owns the window and, through the commands in
+// PDFoundry for macOS, Windows and Linux: the app side of the Tauri app. It owns the window and, through the commands in
 // commands.rs, everything the window may not do itself. The window (src/ui) shows and edits PDFs and reaches this
 // side only through src/ui/bridge.ts.
 //
@@ -9,6 +9,7 @@ mod commands;
 mod dev;
 mod dialogs;
 mod menu;
+mod migrate;
 mod store;
 mod updater;
 mod window;
@@ -289,6 +290,9 @@ pub fn run() {
                 std::env::var_os("PDFOUNDRY_DATA"),
                 cfg!(debug_assertions),
             );
+            // The first start on a Mac that had the native app (2.0.x): its signatures and settings come over.
+            #[cfg(target_os = "macos")]
+            migrate_native(app.handle(), &folder);
             let mut store = store::Store::new(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             // The first start: the welcome guide (built with the window, out/ui/welcome.pdf).
             let assets = app.asset_resolver();
@@ -337,9 +341,29 @@ pub fn run() {
                     api.prevent_exit();
                 }
             }
-            #[cfg(not(debug_assertions))]
+            // macOS hands over PDFs opened from the Finder or dropped on the Dock icon as an event, not in argv.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                let paths = urls.iter().filter_map(|url| url.to_file_path().ok());
+                arrive(app, window::pdfs(paths));
+            }
             let _ = (app, event);
         });
+}
+
+/// Copies the native Mac app's signatures and settings on the first start (migrate.rs). Never stops the start.
+#[cfg(target_os = "macos")]
+fn migrate_native(app: &AppHandle, data: &std::path::Path) {
+    let Ok(home) = app.path().home_dir() else {
+        return;
+    };
+    let bundle_id = &app.config().identifier;
+    let library = migrate::container_library(&home, bundle_id);
+    match migrate::from_native(data, &library, bundle_id, migrate::plutil) {
+        Ok(Some(moved)) => eprintln!("pdfoundry: moved over from the native Mac app: {moved:?}"),
+        Ok(None) => {}
+        Err(e) => eprintln!("pdfoundry: the native Mac app's signatures and settings could not be moved over: {e}"),
+    }
 }
 
 /// The app's one window. Hidden until its background matches the theme, so it never flashes white in dark mode.
@@ -358,6 +382,8 @@ fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(debug_assertions)]
     let builder = dev::window(builder);
     let window = builder.build()?;
+    #[cfg(debug_assertions)]
+    dev::keep_awake(&window);
     window.set_background_color(Some(background(is_dark(&window))))?;
     window.show()?;
     Ok(window)

@@ -125,7 +125,7 @@ fn a_package_signed_by_the_release_script_passes_minisign_and_a_changed_one_does
 
 #[test]
 fn the_app_trusts_the_projects_update_key() {
-    // tauri.conf.json's pubkey holds the same Ed25519 key as the Mac app's Sparkle feed (SUPublicEDKey).
+    // tauri.conf.json's pubkey holds the same Ed25519 key as the Sparkle feed for 2.0.x Macs (SUPublicEDKey).
     let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     let updater = &config["plugins"]["updater"];
     let text = String::from_utf8(B64.decode(updater["pubkey"].as_str().unwrap()).unwrap()).unwrap();
@@ -196,8 +196,10 @@ fn the_state_has_the_shape_settings_reads() {
 }
 
 #[test]
-fn only_the_windows_installer_and_the_appimage_replace_themselves() {
+fn the_windows_installer_the_mac_app_and_the_appimage_replace_themselves() {
     assert!(installable(false, "windows", false, false));
+    assert!(installable(false, "macos", false, false));
+    assert!(!installable(true, "macos", false, false), "a development run");
     assert!(installable(false, "linux", true, false));
     assert!(!installable(false, "linux", false, true), "the .deb");
     assert!(
@@ -207,10 +209,6 @@ fn only_the_windows_installer_and_the_appimage_replace_themselves() {
     assert!(!installable(false, "linux", false, false), "not an AppImage");
     assert!(!installable(true, "windows", false, false), "a development run");
     assert!(!installable(true, "linux", true, false), "a development run");
-    assert!(
-        !installable(false, "macos", false, false),
-        "the Mac app is the Swift one"
-    );
 }
 
 /// A tiny local web server: path -> body (404 for anything else). `hits` lists the paths asked for.

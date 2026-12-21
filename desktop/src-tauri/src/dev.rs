@@ -82,6 +82,31 @@ pub fn window<'a, R: Runtime, M: Manager<R>>(
     }
 }
 
+/// macOS: WebKit slows a web view down to almost nothing (timers wait seconds) while other windows cover its window, and
+/// a test window opens behind the windows the developer is working in, so the run would stall. Test runs keep it
+/// running at full speed. A private WebKit switch, so debug builds only (this module) and only when it is there.
+pub fn keep_awake<R: Runtime>(window: &WebviewWindow<R>) {
+    let tests = ["PDFOUNDRY_SELFTEST", "PDFOUNDRY_SHOTS", "PDFOUNDRY_REOPEN"];
+    if !tests.iter().any(|name| env_path(name).is_some()) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    let _ = window.with_webview(|webview| {
+        use objc2::runtime::AnyObject;
+        use objc2::{msg_send, sel};
+        // SAFETY: Tauri hands over its live WKWebView on the main thread; the selector is checked before it is sent.
+        unsafe {
+            let view = &*webview.inner().cast::<AnyObject>();
+            let known: bool = msg_send![view, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
+            if known {
+                let _: () = msg_send![view, _setWindowOcclusionDetectionEnabled: false];
+            }
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
 /// A file in the data folder's "Test files" folder.
 fn test_file(folder: &Path, name: &str, extension: &str) -> Result<PathBuf, String> {
     let folder = folder.join("Test files");
@@ -220,6 +245,14 @@ fn snapshot(webview: PlatformWebview, done: Sender<Result<Vec<u8>, String>>) {
     // SAFETY: called on the main thread with a configuration WebKit made; the block lives as long as WebKit keeps it.
     unsafe {
         let configuration = WKSnapshotConfiguration::new(mtm);
+        // The web view reaches under the window's title bar, but the page is laid out below the top safe-area inset:
+        // capture the page's own height, or the picture ends in an empty strip.
+        let bounds = view.bounds();
+        let inset = view.safeAreaInsets().top;
+        configuration.setRect(objc2_foundation::NSRect::new(
+            objc2_foundation::NSPoint::new(0.0, 0.0),
+            objc2_foundation::NSSize::new(bounds.size.width, bounds.size.height - inset),
+        ));
         view.takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &handler);
     }
 }

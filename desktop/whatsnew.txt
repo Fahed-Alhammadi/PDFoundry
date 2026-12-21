@@ -1,4 +1,11 @@
-PDFoundry 2.0.1 for Windows and Linux:
+PDFoundry 3.0.0 for Mac, Windows and Linux:
+PDFoundry is now one app on every computer. The Mac gets the same app as Windows and Linux, so new tools and fixes reach all three at once.
+• Mac: runs on macOS 13 or later, on Apple silicon and Intel.
+• Mac: saved signatures and initials, the appearance and the Automatic updates switch come over from 2.0. The recent files list starts empty.
+• Mac: documents are written when you choose Save (⌘S), like on Windows and Linux. Unsaved changes are kept for recovery if the app closes unexpectedly.
+• Mac: open a PDF from Finder or drop it on the app, as before. Scanning with a nearby iPhone and File › Revert To are gone.
+
+From 2.0.1:
 • Save checks the file's contents before writing over it, so a change made in another app is never replaced without asking.
 • Undo uses far less memory on large scans.
 • The side bar's Files is now Recent. Organize pages keeps its actions on one line, with less used ones under More.

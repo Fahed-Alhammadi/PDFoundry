@@ -1,12 +1,10 @@
-# PDFoundry for Windows and Linux
+# PDFoundry for Mac, Windows and Linux
 
-The desktop app for Windows and Linux: read, merge, edit and sign PDFs. [Download the latest release](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). Built with [Tauri 2](https://tauri.app): the window is TypeScript, HTML and CSS without a UI framework, shown in the web view the system already has (WebView2 on Windows, WebKitGTK on Linux); the app around it is Rust. Until 1.7.1 it was an Electron app.
-
-> **Not released for macOS.** From desktop 2.0.0 the Mac app is a native app, written in Swift from the iPhone and iPad code (`PDFoundryMac/` at the root of this repository). This app still builds and runs on a Mac for development (`npm run tauri:dev`, the self-test), but no Mac package of it is made.
+The desktop app for Mac, Windows and Linux: read, merge, edit and sign PDFs. [Download the latest release](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest). Built with [Tauri 2](https://tauri.app): the window is TypeScript, HTML and CSS without a UI framework, shown in the web view the system already has (WebKit on the Mac, WebView2 on Windows, WebKitGTK on Linux); the app around it is Rust. Until 1.7.1 it was an Electron app; from 2.0.0 to 2.0.1 the Mac had a separate native Swift app, which 3.0.0 replaced with this one.
 
 ## Build and run
 
-Requires Node.js 24 or later and Rust (stable). On Linux, also `libwebkit2gtk-4.1-dev`, `libgtk-3-dev` and `librsvg2-dev`; on Windows, the Microsoft C++ Build Tools (WebView2 is part of Windows 10 and 11).
+Requires Node.js 24 or later and Rust (stable). On the Mac, the Xcode command line tools. On Linux, also `libwebkit2gtk-4.1-dev`, `libgtk-3-dev` and `librsvg2-dev`; on Windows, the Microsoft C++ Build Tools (WebView2 is part of Windows 10 and 11).
 
 ```bash
 npm install
@@ -17,7 +15,7 @@ npm test                 # unit tests: the PDF engine, OCR (offline), the update
 npm run selftest         # the app's own checks in a real window
 npm run screenshots      # sample documents, then each screen saved to PDFOUNDRY_SHOTS_DIR (default: a temp folder)
 npm run tauri:dev        # a debug build of the app
-npm run tauri:build      # installers into src-tauri/target/release/bundle/ (NSIS on Windows; AppImage and .deb on Linux)
+npm run tauri:build      # installers into src-tauri/target/release/bundle/ (NSIS on Windows; AppImage and .deb on Linux; the .app on a Mac)
 ```
 
 The self-test and the screenshots build a debug app with its own identifier (`io.pdfoundry.desktop.dev`) and use a temporary data folder, so they never touch an installed copy or its documents. For `npm run tauri:dev`, set `PDFOUNDRY_DATA` to a scratch folder to do the same; debug builds keep their data there, release builds ignore it.
@@ -47,12 +45,13 @@ The self-test and the screenshots build a debug app with its own identifier (`io
 
 Installed apps read `releases/latest/download/latest.json` once a day (never the GitHub API) and download a newer version in the background. Settings › Automatic updates turns the daily check off; Check for updates always works.
 
-- **Windows** (installer) and **Linux** (AppImage) updates are installed only if their signature matches the public key in `src-tauri/tauri.conf.json`; the signature also names the version. The new version is installed when you choose Restart to update, never by itself.
+- **Mac** (`.app.tar.gz`), **Windows** (installer) and **Linux** (AppImage) updates are installed only if their signature matches the public key in `src-tauri/tauri.conf.json`; the signature also names the version. The new version is installed when you choose Restart to update, never by itself.
+- **Macs still on the native 2.0.x app** update through Sparkle: the release also carries `PDFoundry-X.Y.Z.zip` and `appcast.xml`, signed with the same key by `scripts/sparkle-feed.mjs`. Sparkle replaces the old app with this one. On its first start this app copies the old app's saved signatures, initials, appearance and update switch from its sandbox container (`src-tauri/src/migrate.rs`), once. Keep shipping the zip and `appcast.xml` until no 2.0.x Macs are left.
 - The **.deb** package and development runs only link to the release page.
 
 ## Releasing
 
-Set the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and the `PDFoundryMac` target's `MARKETING_VERSION` in `project.yml` (`scripts/check-desktop-version.sh` checks that they agree), update `whatsnew.txt`, commit, and push a tag `desktop-X.Y.Z`. The Desktop workflow tests on Windows, Linux and macOS, builds the Windows installers (x64, arm64) and the Linux AppImages and `.deb` packages (x86_64, arm64, on Ubuntu 22.04 so they run on glibc 2.35 and later), builds, signs and notarizes the Mac app, signs the updates, writes `latest.json` and `appcast.xml`, and publishes one GitHub release.
+Set the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` (`scripts/check-desktop-version.sh` checks that they agree), update `whatsnew.txt`, commit, and push a tag `desktop-X.Y.Z`. The Desktop workflow tests on Windows, Linux and macOS, builds the Windows installers (x64, arm64) and the Linux AppImages and `.deb` packages (x86_64, arm64, on Ubuntu 22.04 so they run on glibc 2.35 and later), builds, signs and notarizes the universal Mac app (`scripts/mac-package.sh`: `.dmg`, `.zip`, `.app.tar.gz`), signs the updates, writes `latest.json` and `appcast.xml`, and publishes one GitHub release.
 
 ## Icons
 
