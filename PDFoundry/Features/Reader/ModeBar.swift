@@ -5,9 +5,9 @@ import SwiftUI
 /// shows that mode's tools, with a close button on the left. Undo and Redo stay at the right end in every state
 /// (Command-Z and Shift-Command-Z on a hardware keyboard).
 ///
-/// Every button carries a title under its icon. When the titles don't fit (a small phone, large text) they get
-/// smaller, and at accessibility text sizes the bar shows icons only; the title is then still read out by
-/// VoiceOver and shown in the large content viewer when the button is pressed and held.
+/// Every tool is always on screen with its title under its icon: nothing folds into a menu and no tool is shown as
+/// an icon alone. When the tools don't fit beside the round buttons (most phones, large text) they get the full
+/// width below them, in one, two or three rows.
 struct ModeBar: View {
     let model: ReaderModel
     let onPages: () -> Void
@@ -40,32 +40,74 @@ struct ModeBar: View {
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                if model.toolMode != .none {
-                    RoundBarButton(title: closeTitle, symbol: "xmark") { model.closeToolMode() }
-                        .glassEffectID("close", in: glass)
-                }
-
-                toolRow
-                    .padding(.horizontal, 6)
-                    .frame(minHeight: 56)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .glassEffectID("tools", in: glass)
-
-                RoundBarButton(title: "Undo", symbol: "arrow.uturn.backward") { model.undo() }
-                    .disabled(!model.canUndo)
-                    .keyboardShortcut("z", modifiers: .command)
-                    .glassEffectID("undo", in: glass)
-
-                RoundBarButton(title: "Redo", symbol: "arrow.uturn.forward") { model.redo() }
-                    .disabled(!model.canRedo)
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .glassEffectID("redo", in: glass)
+            // The first layout whose titles all fit.
+            ViewThatFits(in: .horizontal) {
+                beside(titleSize: 11)
+                beside(titleSize: 10)
+                below(titleSize: 11, rows: 1)
+                below(titleSize: 10, rows: 1)
+                below(titleSize: 11, rows: 2)
+                below(titleSize: 10, rows: 2)
+                below(titleSize: 11, rows: 3)
+                below(titleSize: 10, rows: 3)
+                below(titleSize: 9, rows: 3)
             }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
         .animation(reduceMotion ? nil : .snappy, value: model.toolMode)
+    }
+
+    /// The tools in one row between the round buttons.
+    private func beside(titleSize: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            closeButton
+            tools(titleSize: titleSize, rows: 1)
+            undoButton
+            redoButton
+        }
+    }
+
+    /// The round buttons, and the tools below them with the full width.
+    private func below(titleSize: CGFloat, rows: Int) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                closeButton
+                Spacer(minLength: 8)
+                undoButton
+                redoButton
+            }
+            tools(titleSize: titleSize, rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private var closeButton: some View {
+        if model.toolMode != .none {
+            RoundBarButton(title: closeTitle, symbol: "xmark") { model.closeToolMode() }
+                .glassEffectID("close", in: glass)
+        }
+    }
+
+    private var undoButton: some View {
+        RoundBarButton(title: "Undo", symbol: "arrow.uturn.backward") { model.undo() }
+            .disabled(!model.canUndo)
+            .keyboardShortcut("z", modifiers: .command)
+            .glassEffectID("undo", in: glass)
+    }
+
+    private var redoButton: some View {
+        RoundBarButton(title: "Redo", symbol: "arrow.uturn.forward") { model.redo() }
+            .disabled(!model.canRedo)
+            .keyboardShortcut("z", modifiers: [.command, .shift])
+            .glassEffectID("redo", in: glass)
+    }
+
+    private func tools(titleSize: CGFloat, rows: Int) -> some View {
+        BarItemGrid(items: items, titleSize: titleSize, rows: rows)
+            .padding(.horizontal, 6)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
+            .glassEffectID("tools", in: glass)
     }
 
     private var closeTitle: String {
@@ -76,34 +118,10 @@ struct ModeBar: View {
         }
     }
 
-    /// The first layout that fits: titles at their size, smaller titles, Check and Cross folded into one Mark
-    /// menu, then icons only. The same at the accessibility text sizes (titles stop growing at the largest
-    /// standard size): a bar with room for its titles, like the three-item bar or any bar on iPad, keeps them.
-    private var toolRow: some View {
-        ViewThatFits(in: .horizontal) {
-            row(titleSize: 11, foldMarks: false)
-            row(titleSize: 10, foldMarks: false)
-            row(titleSize: 9, foldMarks: false)
-            row(titleSize: 10, foldMarks: true)
-            row(titleSize: 9, foldMarks: true)
-            row(titleSize: nil, foldMarks: true)
-        }
-    }
+    /// The titles of the tools on the bar now, in order.
+    var titles: [String] { items.map(\.title) }
 
-    /// One row of tools. `titleSize` nil shows icons only.
-    private func row(titleSize: CGFloat?, foldMarks: Bool) -> some View {
-        // Each tool takes an equal share of the bar, and the whole share is its tap area (44 pt or more wherever
-        // the row fits), so a tap between two icons still lands on one of them.
-        HStack(spacing: 4) {
-            ForEach(items(foldMarks: foldMarks), id: \.title) { item in
-                item.view(titleSize: titleSize)
-            }
-        }
-        // Titles don't grow past the largest standard size; past that the row shows icons only.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-    }
-
-    private func items(foldMarks: Bool) -> [BarItem] {
+    private var items: [BarItem] {
         switch model.toolMode {
         case .none:
             [
@@ -112,14 +130,14 @@ struct ModeBar: View {
                 BarItem("Pages", symbol: "square.grid.2x2", action: onPages),
             ]
         case .markup:
-            markupItems(folded: foldMarks)
+            markupItems
         case .fillSign:
             [
                 BarItem("Signature", symbol: "signature", action: onSignature),
                 BarItem("Initials", symbol: "characters.uppercase", action: onInitials),
                 BarItem("Text", symbol: "textformat", action: onText),
                 BarItem("Date", symbol: "calendar", action: onDate),
-            ] + markItems(folded: foldMarks)
+            ] + markItems
         case .redact:
             [
                 BarItem("Selected Text", symbol: "text.viewfinder") { model.addRedactionsForSelection() },
@@ -130,27 +148,19 @@ struct ModeBar: View {
         }
     }
 
-    /// Markup's tools. When the bar is short of room, Underline, Strikethrough, Comment and Redact fold into More.
-    private func markupItems(folded: Bool) -> [BarItem] {
-        let underline = BarItem("Underline", symbol: "underline") { model.markup(.underline, color: .systemRed) }
-        let strike = BarItem("Strikethrough", symbol: "strikethrough") { model.markup(.strikeOut, color: .systemRed) }
-        let comment = BarItem("Comment", symbol: "text.bubble") { model.beginComment() }
-        let redact = BarItem("Redact", symbol: "rectangle.dashed.badge.record") { model.beginRedaction() }
-        let leading = [
+    private var markupItems: [BarItem] {
+        [
             BarItem("Highlight", symbol: "highlighter", hint: "Shows the colours", menu: Self.highlights.map { highlight in
                 BarChoice(title: highlight.name) { model.markup(.highlight, color: highlight.color) }
             }),
-        ]
-        let middle = [
+            BarItem("Underline", symbol: "underline") { model.markup(.underline, color: .systemRed) },
+            BarItem("Strikethrough", symbol: "strikethrough") { model.markup(.strikeOut, color: .systemRed) },
             BarItem("Text", symbol: "textformat", action: onText),
             BarItem("Draw", symbol: "scribble.variable") { model.beginDrawing() },
             shapesItem,
+            BarItem("Comment", symbol: "text.bubble") { model.beginComment() },
+            BarItem("Redact", symbol: "rectangle.dashed.badge.record") { model.beginRedaction() },
         ]
-        guard folded else { return leading + [underline, strike] + middle + [comment, redact] }
-        let more = [underline, strike, comment, redact].map { item in
-            BarChoice(title: item.title, symbol: item.symbol, action: item.action)
-        }
-        return leading + middle + [BarItem("More", symbol: "ellipsis.circle", hint: "Shows more tools", menu: more)]
     }
 
     /// Shapes: the four shapes, then the stroke colour (graphite to start with).
@@ -164,20 +174,67 @@ struct ModeBar: View {
         return BarItem("Shapes", symbol: "square.on.circle", hint: "Shows the shapes and colours", menu: kinds + colors)
     }
 
-    /// Check and Cross: two buttons, or one Mark menu when the bar is short of room.
-    private func markItems(folded: Bool) -> [BarItem] {
-        let marks = Mark.allCases.map { mark in
+    /// Check and Cross.
+    private var markItems: [BarItem] {
+        Mark.allCases.map { mark in
             BarItem(mark.title, symbol: mark.symbol) { model.beginPlacing(mark: mark) }
         }
-        guard folded else { return marks }
-        return [BarItem("Mark", symbol: "checkmark.square", hint: "Shows Check and Cross", menu: Mark.allCases.map { mark in
-            BarChoice(title: mark.title, symbol: mark.symbol) { model.beginPlacing(mark: mark) }
-        })]
+    }
+}
+
+/// Tools with their titles, in `rows` rows of equal columns.
+struct BarItemGrid: View {
+    let items: [BarItem]
+    let titleSize: CGFloat
+    let rows: Int
+
+    var body: some View {
+        // Each tool takes an equal share of the bar, and the whole share is its tap area, so a tap between two
+        // icons still lands on one of them.
+        EqualGrid(columns: (items.count + rows - 1) / rows) {
+            ForEach(items, id: \.title) { $0.view(titleSize: titleSize) }
+        }
+        // Titles don't grow past the largest standard size; the large content viewer shows them bigger.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+}
+
+/// Rows of equal columns. Its narrowest width is the widest child in every column, so `ViewThatFits` picks it only
+/// when no title is cut or overlaps its neighbour. A short last row is centred.
+private struct EqualGrid: Layout {
+    let columns: Int
+    var spacing: CGFloat = 4
+
+    private func cell(_ subviews: Subviews) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(width: sizes.map(\.width).max() ?? 0, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let cell = cell(subviews)
+        let narrowest = cell.width * CGFloat(columns) + spacing * CGFloat(columns - 1)
+        let rows = (subviews.count + columns - 1) / columns
+        // Any wider width offered is taken, so the bar fills the room it has.
+        return CGSize(width: max(narrowest, proposal.width ?? narrowest), height: cell.height * CGFloat(rows))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let height = cell(subviews).height
+        let width = (bounds.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+        for (index, subview) in subviews.enumerated() {
+            let row = index / columns
+            let inRow = min(columns, subviews.count - row * columns)
+            let indent = CGFloat(columns - inRow) * (width + spacing) / 2
+            subview.place(at: CGPoint(x: bounds.minX + indent + CGFloat(index % columns) * (width + spacing),
+                                      y: bounds.minY + CGFloat(row) * height),
+                          proposal: ProposedViewSize(width: width, height: height))
+        }
     }
 }
 
 /// One choice in a bar item's menu.
-private struct BarChoice {
+struct BarChoice {
     let title: String
     var symbol: String?
     /// Choices are grouped by section, with a divider between groups.
@@ -186,8 +243,8 @@ private struct BarChoice {
     let action: () -> Void
 }
 
-/// One tool in the bar: a button, or a menu of choices (Highlight's colours, Check and Cross).
-private struct BarItem {
+/// One tool in the bar: a button, or a menu of choices (Highlight's colours, Shapes).
+struct BarItem {
     let title: String
     let symbol: String
     var action: () -> Void = {}
@@ -215,7 +272,7 @@ private struct BarItem {
     }
 
     @ViewBuilder
-    func view(titleSize: CGFloat?) -> some View {
+    func view(titleSize: CGFloat) -> some View {
         let label = BarLabel(title: title, symbol: symbol, titleSize: titleSize, hasMenu: menu != nil)
         Group {
             if let menu {
@@ -253,7 +310,7 @@ private struct BarItem {
 private struct BarLabel: View {
     let title: String
     let symbol: String
-    let titleSize: CGFloat?
+    let titleSize: CGFloat
     let hasMenu: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -268,18 +325,16 @@ private struct BarLabel: View {
             Image(systemName: symbol)
                 .font(.system(size: 19, weight: .medium))
                 .frame(height: 24)
-            if let titleSize {
-                HStack(spacing: 2) {
-                    Text(title)
-                    if hasMenu {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: titleSize * 0.65, weight: .bold))
-                    }
+            HStack(spacing: 2) {
+                Text(title)
+                if hasMenu {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: titleSize * 0.65, weight: .bold))
                 }
-                .font(.system(size: scaled(titleSize), weight: .medium))
-                .lineLimit(1)
-                .fixedSize()
             }
+            .font(.system(size: scaled(titleSize), weight: .medium))
+            .lineLimit(1)
+            .fixedSize()
         }
         .foregroundStyle(.primary)
         .frame(minWidth: 36, maxWidth: .infinity, minHeight: 48)

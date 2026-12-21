@@ -294,64 +294,6 @@ enum PDFOperations {
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return context.makeImage()
     }
-
-    /// The short guide placed in the library on first launch (the iPhone and iPad library only).
-    static func welcomeGuide() -> Data {
-        let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792)
-        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
-        let ink = UIColor(red: 0.07, green: 0.08, blue: 0.11, alpha: 1)
-        let ember = UIColor(red: 0.886, green: 0.318, blue: 0.106, alpha: 1)
-
-        func draw(_ text: String, font: UIFont, color: UIColor, in rect: CGRect, spacing: CGFloat = 4) {
-            let style = NSMutableParagraphStyle()
-            style.lineSpacing = spacing
-            NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
-                .draw(in: rect)
-        }
-
-        return renderer.pdfData { context in
-            // Page 1: what the app does.
-            context.beginPage()
-            ink.setFill()
-            UIRectFill(CGRect(x: 0, y: 0, width: 612, height: 210))
-            ember.setFill()
-            UIRectFill(CGRect(x: 0, y: 210, width: 612, height: 6))
-            draw("Welcome to PDFoundry", font: .systemFont(ofSize: 38, weight: .bold), color: .white,
-                 in: CGRect(x: 56, y: 84, width: 500, height: 50))
-            draw("Read, merge, edit and sign PDF documents.", font: .systemFont(ofSize: 17), color: UIColor(white: 1, alpha: 0.8),
-                 in: CGRect(x: 56, y: 140, width: 500, height: 30))
-
-            let sections: [(String, String)] = [
-                ("Read", "Open any PDF from Files, scan paper with the camera, or build a PDF from your photos. Search the text and jump between pages."),
-                ("Merge", "Tap Select in the library, choose two or more documents, then tap Merge. Drag the files into the order you want."),
-                ("Edit", "Select text to highlight, underline or strike it out. Add typed text, draw with your finger or Apple Pencil, and reorder, rotate, duplicate or delete pages."),
-                ("Sign", "Draw your signature once and reuse it. Drag it into place, resize it, and tap Place."),
-                ("Private", "Everything stays on this device. PDFoundry has no account, no ads and no tracking.")
-            ]
-            var y: CGFloat = 262
-            for (title, body) in sections {
-                draw(title, font: .systemFont(ofSize: 19, weight: .semibold), color: ember, in: CGRect(x: 56, y: y, width: 500, height: 26))
-                draw(body, font: .systemFont(ofSize: 14), color: ink, in: CGRect(x: 56, y: y + 28, width: 500, height: 60))
-                y += 98
-            }
-
-            // Page 2: a practice sheet.
-            context.beginPage()
-            draw("Try it on this page", font: .systemFont(ofSize: 30, weight: .bold), color: ink, in: CGRect(x: 56, y: 72, width: 500, height: 40))
-            draw("Press and hold this sentence to select it, then tap the highlighter in the toolbar.",
-                 font: .systemFont(ofSize: 16), color: ink, in: CGRect(x: 56, y: 140, width: 500, height: 50))
-            draw("Tap the pencil to draw anywhere on the page. Tap the text tool to type a note.",
-                 font: .systemFont(ofSize: 16), color: ink, in: CGRect(x: 56, y: 210, width: 500, height: 50))
-            draw("Tap the signature tool and place your signature on the line below.",
-                 font: .systemFont(ofSize: 16), color: ink, in: CGRect(x: 56, y: 280, width: 500, height: 50))
-
-            UIColor(white: 0.55, alpha: 1).setFill()
-            UIRectFill(CGRect(x: 56, y: 560, width: 300, height: 1))
-            draw("Signature", font: .systemFont(ofSize: 12), color: UIColor(white: 0.45, alpha: 1), in: CGRect(x: 56, y: 568, width: 300, height: 18))
-            UIRectFill(CGRect(x: 396, y: 560, width: 160, height: 1))
-            draw("Date", font: .systemFont(ofSize: 12), color: UIColor(white: 0.45, alpha: 1), in: CGRect(x: 396, y: 568, width: 160, height: 18))
-        }
-    }
 }
 
 extension PlatformImage {

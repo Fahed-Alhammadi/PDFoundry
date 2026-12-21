@@ -9,8 +9,8 @@ import Vision
 ///
 /// PDFKit can't add to a page's content, so a page is rebuilt: its original content is drawn (as vectors, unchanged)
 /// into a new page together with the invisible text, its annotations and form fields are moved over, and the new
-/// page takes the old one's place. Known limit: outline entries and links that point at a rebuilt page may stop
-/// working (scanned pages rarely have them).
+/// page takes the old one's place. Known limit: links on other pages that point at a rebuilt page may stop
+/// working (scanned documents rarely have them).
 enum OCR {
     static let nothingFoundMessage = "No text was found on these pages."
     /// Pages are read at this resolution.
@@ -22,11 +22,36 @@ enum OCR {
         let box: CGRect
     }
 
-    /// The pages (zero-based) that have no text that can be selected.
-    static func pagesNeedingText(_ document: PDFDocument) -> [Int] {
+    /// The pages (zero-based) that have no text that can be selected. `document` must not be on screen: see `unshown`.
+    nonisolated static func pagesNeedingText(_ document: PDFDocument) -> [Int] {
         (0..<document.pageCount).filter { index in
             (document.page(at: index)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+    }
+
+    /// `document` as it would be saved, read again. PDFKit reads the words in the pictures of every page a PDFView
+    /// shows and adds them to the page in memory, but never writes them to the file. In the document on screen a
+    /// scanned page therefore looks as if it had text; in this copy it doesn't.
+    static func unshown(_ document: PDFDocument, password: String?) -> PDFDocument? {
+        let copy = savedBytes(document, password: password).flatMap { opened($0, password: password) }
+        return copy?.pageCount == document.pageCount ? copy : nil
+    }
+
+    static func savedBytes(_ document: PDFDocument, password: String?) -> Data? {
+        document.dataRepresentation(options: PDFOperations.writeOptions(password: password))
+    }
+
+    private nonisolated static func opened(_ data: Data, password: String?) -> PDFDocument? {
+        guard let document = PDFDocument(data: data) else { return nil }
+        if document.isLocked { document.unlock(withPassword: password ?? "") }
+        return document.isLocked ? nil : document
+    }
+
+    /// How many pages of a saved document have no text; nil if it can't be read. Away from the main thread: a long
+    /// scan takes a while.
+    @concurrent
+    nonisolated static func countPagesNeedingText(_ data: Data, password: String?) async -> Int? {
+        opened(data, password: password).map { pagesNeedingText($0).count }
     }
 
     /// The languages asked for: English and Arabic, as far as Vision on this device reads them.

@@ -1,4 +1,6 @@
-Safer saving and new tools:
+Easier to find, safer saving and new tools:
+• Every Markup, Fill & Sign and Pages tool is on screen with its name.
+• A new sample document to try things on: text, a form, a scanned page and a table of contents.
 • Sign with a picture: choose a photo or image of your signature or initials. The paper is removed automatically.
 • If another app or device changed the file, PDFoundry asks before saving: Save a Copy, Reload or Replace.
 • An interrupted save can be undone at the next launch.
@@ -8,4 +10,6 @@ Safer saving and new tools:
 • Pin documents to the top of the Documents list.
 • Crop pages in the page organizer.
 • A new About screen, with the license and these notes readable offline.
+• Fixed: Contents led to the wrong page after Redact or Make Searchable.
+• Fixed: Make Searchable could not be started for a scanned page that was on screen.
 • Fixed: title and author set in Document Info are kept when you save.

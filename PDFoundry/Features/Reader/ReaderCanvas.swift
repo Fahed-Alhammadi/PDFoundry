@@ -6,6 +6,8 @@ import SwiftUI
 struct PDFKitView: UIViewRepresentable {
     let model: ReaderModel
     let horizontal: Bool
+    /// The height of the bar over the bottom of the pages.
+    var barHeight: CGFloat = 0
 
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
@@ -58,6 +60,8 @@ struct PDFKitView: UIViewRepresentable {
             view.displayDirection = direction
             view.autoScales = true
         }
+        // The end of the last page scrolls clear of the bar. Sideways, a page is as high as the view, so nothing scrolls.
+        context.coordinator.setBottomInset(horizontal ? 0 : barHeight, in: view)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
@@ -82,6 +86,11 @@ struct PDFKitView: UIViewRepresentable {
                     MainActor.assumeIsolated { self?.viewportChanged() }
                 }
             }
+        }
+
+        func setBottomInset(_ inset: CGFloat, in view: PDFView) {
+            guard let scroll = Self.scrollView(in: view), scroll.contentInset.bottom != inset else { return }
+            scroll.contentInset.bottom = inset
         }
 
         private static func scrollView(in view: UIView) -> UIScrollView? {

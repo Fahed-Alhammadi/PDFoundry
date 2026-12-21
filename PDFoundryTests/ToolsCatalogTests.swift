@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct ToolsCatalogTests {
     @Test func everySectionIsShownNowThatEnhanceHasTools() {
-        #expect(ToolSection.shown(scanAvailable: true) == [.create, .combine, .protect, .enhance])
+        #expect(ToolSection.allCases == [.create, .combine, .protect, .enhance])
         #expect(ToolSection.enhance.title == "Enhance")
     }
 
@@ -14,13 +14,13 @@ struct ToolsCatalogTests {
         #expect(ToolSection.create.title == "Create")
         #expect(ToolSection.combine.title == "Combine & split")
         #expect(ToolSection.protect.title == "Protect & optimize")
-        #expect(ToolSection.create.tools(scanAvailable: true).map(\.title) == ["Scan Document", "Create from Photos", "Export as Images"])
+        #expect(ToolSection.create.tools.map(\.title) == ["Scan Document", "Create from Photos", "Export as Images"])
     }
 
     @Test func catalogShowsEveryTool() {
-        #expect(ToolSection.combine.tools(scanAvailable: true).map(\.title) == ["Merge PDFs", "Extract Pages", "Split PDF"])
-        #expect(ToolSection.protect.tools(scanAvailable: true).map(\.title) == ["Password-protect", "Compress", "Redact"])
-        #expect(ToolSection.enhance.tools(scanAvailable: true).map(\.title) == ["Make Searchable", "Page Numbers", "Watermark"])
+        #expect(ToolSection.combine.tools.map(\.title) == ["Merge PDFs", "Extract Pages", "Split PDF"])
+        #expect(ToolSection.protect.tools.map(\.title) == ["Password-protect", "Compress", "Redact"])
+        #expect(ToolSection.enhance.tools.map(\.title) == ["Make Searchable", "Page Numbers", "Watermark"])
         #expect(PDFTool.split.detail == "Make several PDFs from one")
         #expect(PDFTool.protect.detail == "Lock a PDF with a password")
         #expect(PDFTool.exportImages.detail == "Save pages as pictures")
@@ -37,11 +37,6 @@ struct ToolsCatalogTests {
         #expect(PDFTool.makeSearchable.readerTool == .makeSearchable)
         #expect(PDFTool.redact.readerTool == .redact)
         #expect(PDFTool.compress.readerTool == nil && PDFTool.exportImages.readerTool == nil && PDFTool.split.readerTool == nil)
-    }
-
-    @Test func scanIsLeftOutWhereTheCameraCantScan() {
-        #expect(ToolSection.create.tools(scanAvailable: false) == [.photos, .exportImages])
-        #expect(ToolSection.shown(scanAvailable: false) == [.create, .combine, .protect, .enhance])
     }
 
     @Test func theStoreHandsTheToolToTheReaderOnce() {

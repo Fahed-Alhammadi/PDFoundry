@@ -6,6 +6,13 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 iPhone and iPad
 
+- Every Markup, Fill & Sign and Pages tool is on screen with its name. Before, Underline, Strikethrough, Comment and Redact could be inside a **More** menu, and many phones showed icons without names.
+- **Scan Document** is always listed. On a device that can't scan it says so, instead of missing.
+- **Contents** is always in the reader's menu, and says so when a PDF has no table of contents.
+- The sample document "Welcome to PDFoundry" is new: it says where everything is and has text to mark up, a form, a scanned page and a table of contents. Installs that had the old one get it once, next to it.
+- Fixed: **Contents** led to the wrong page after Redact or Make Searchable had replaced a page, also in the saved file.
+- Fixed: **Make Searchable** said "Every page already has text" for a scanned page that had been on screen, so it could not be started.
+- When adding to Photos is turned off, Export as Images says the pictures weren't saved and offers **Open Settings**.
 - A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.
 
 ## Desktop 3.0.1 (2026-12-21)

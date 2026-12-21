@@ -55,6 +55,7 @@ struct PageOrganizerView: View {
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity)
             }
+            .safeAreaInset(edge: .bottom) { actionBar }
             .confirmationDialog(
                 selection.count == 1 ? "Delete this page?" : "Delete \(selection.count) pages?",
                 isPresented: $confirmDelete,
@@ -133,23 +134,41 @@ struct PageOrganizerView: View {
         ToolbarItem(placement: .confirmationAction) {
             Button("Done") { dismiss() }
         }
-        ToolbarItemGroup(placement: .bottomBar) {
-            Button("Rotate Left", systemImage: "rotate.left") { rotate(by: -90) }
-            Spacer()
-            Button("Rotate Right", systemImage: "rotate.right") { rotate(by: 90) }
-            Spacer()
-            Button("Crop", systemImage: "crop") {
+    }
+
+    /// The page actions, each with its title.
+    private var actionBar: some View {
+        ViewThatFits(in: .horizontal) {
+            BarItemGrid(items: actions, titleSize: 11, rows: 1)
+            BarItemGrid(items: actions, titleSize: 10, rows: 1)
+            BarItemGrid(items: actions, titleSize: 11, rows: 2)
+            BarItemGrid(items: actions, titleSize: 10, rows: 2)
+        }
+        .padding(.horizontal, 6)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+    }
+
+    private var actions: [BarItem] {
+        [
+            BarItem("Rotate Left", symbol: "rotate.left") { rotate(by: -90) },
+            BarItem("Rotate Right", symbol: "rotate.right") { rotate(by: 90) },
+            BarItem("Crop", symbol: "crop") {
                 guard requireSelection(), let first = selectedIndexes.first else { return }
                 cropTarget = CropTarget(index: first)
-            }
-            Spacer()
-            Button("Duplicate", systemImage: "plus.square.on.square", action: duplicateSelected)
-            Spacer()
-            Button("Extract", systemImage: "arrow.up.doc", action: extractSelected)
-            Spacer()
-            Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                .disabled(selection.isEmpty || selection.count >= pages.count)
-        }
+            },
+            BarItem("Duplicate", symbol: "plus.square.on.square", action: duplicateSelected),
+            BarItem("Extract", symbol: "arrow.up.doc", action: extractSelected),
+            BarItem("Delete", symbol: "trash") {
+                guard requireSelection() else { return }
+                if selection.count >= pages.count {
+                    notice = "A document needs at least one page."
+                } else {
+                    confirmDelete = true
+                }
+            },
+        ]
     }
 
     // MARK: Actions

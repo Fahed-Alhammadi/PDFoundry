@@ -32,6 +32,12 @@ struct ContentsSheet: View {
                     .accessibilityLabel(entry.pageIndex.map { "\(entry.label), page \($0 + 1)" } ?? entry.label)
                 }
             }
+            .overlay {
+                if model.outline.isEmpty {
+                    ContentUnavailableView("No Table of Contents", systemImage: "list.bullet.indent",
+                                           description: Text("This PDF doesn't have one. When a PDF does, its chapters are listed here."))
+                }
+            }
             .navigationTitle("Contents")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

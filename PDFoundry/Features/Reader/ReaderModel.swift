@@ -904,17 +904,23 @@ final class ReaderModel {
 
     // MARK: Make Searchable
 
-    /// The pages Make Searchable would read: those with no text yet.
-    var pagesNeedingText: [Int] { document.map(OCR.pagesNeedingText) ?? [] }
+    /// How many pages Make Searchable would read: those with no text in the file; nil if that can't be told. Reads
+    /// the whole document, so ask once.
+    func countPagesNeedingText() async -> Int? {
+        syncFields()
+        guard let document, let data = OCR.savedBytes(document, password: password) else { return nil }
+        return await OCR.countPagesNeedingText(data, password: password)
+    }
 
     /// Reads the pages without text and adds invisible text over the words, as one Undo step. Returns how many
     /// pages got text (0: nothing was found, nothing changed). Cancelling the task changes nothing.
     func makeSearchable(progress: @escaping (Int, Int) -> Void) async throws -> Int {
         guard canEdit, let document else { return 0 }
         syncFields()
-        let pages = OCR.pagesNeedingText(document)
+        guard let source = OCR.unshown(document, password: password) else { throw PDFoundryError.unreadable(title) }
+        let pages = OCR.pagesNeedingText(source)
         guard !pages.isEmpty else { return 0 }
-        let rebuilt = try await OCR.rebuild(document, pages: pages, progress: progress)
+        let rebuilt = try await OCR.rebuild(source, pages: pages, progress: progress)
         try Task.checkCancellation()
         // The document may have been reverted meanwhile.
         guard self.document === document else { throw CancellationError() }
@@ -948,8 +954,25 @@ final class ReaderModel {
     }
 
     private static func swap(in document: PDFDocument, at index: Int, with page: PDFPage) {
+        guard let old = document.page(at: index) else { return }
         document.insert(page, at: index)
         document.removePage(at: index + 1)
+        if let root = document.outlineRoot { retarget(root, from: old, to: page, depth: 0) }
+    }
+
+    /// Table of contents entries that led to `old` lead to `new`. PDFKit leaves them on the removed page, and saves
+    /// them as page 1.
+    private static func retarget(_ item: PDFOutline, from old: PDFPage, to new: PDFPage, depth: Int) {
+        guard depth < 32 else { return }
+        for index in 0..<item.numberOfChildren {
+            guard let child = item.child(at: index) else { continue }
+            if let destination = child.destination ?? (child.action as? PDFActionGoTo)?.destination, destination.page === old {
+                let moved = PDFDestination(page: new, at: destination.point)
+                moved.zoom = destination.zoom
+                child.destination = moved
+            }
+            retarget(child, from: old, to: new, depth: depth + 1)
+        }
     }
 
     /// Takes the document out of the page view while pages are swapped, and returns the page index shown. PDFView
@@ -985,6 +1008,7 @@ final class ReaderModel {
     /// The fields and the view after pages were swapped.
     private func pagesReplaced() {
         prepareFields()
+        readOutline()
         pdfView?.layoutDocumentView()
         syncPage()
     }
@@ -1257,7 +1281,7 @@ final class ReaderModel {
         let children: [OutlineEntry]?
     }
 
-    /// The document's embedded outline. Empty when it has none: the reader then offers no Contents.
+    /// The document's embedded outline. Empty when it has none: Contents then says so.
     private(set) var outline: [OutlineEntry] = []
 
     private func readOutline() {

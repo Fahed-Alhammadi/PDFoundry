@@ -1,4 +1,5 @@
 import PDFKit
+import Photos
 import SwiftUI
 
 /// Export as Images from the Tools tab: the pictures go to the share sheet (Save to Files, Save Image, AirDrop…).
@@ -12,6 +13,9 @@ struct ExportImagesView: View {
     @State private var isWorking = false
     @State private var shared: [URL]?
     @State private var errorMessage: String?
+    /// Save Image was chosen but adding to Photos is turned off: said once the share sheet has closed.
+    @State private var photosRefused = false
+    @State private var showPhotosRefused = false
 
     var body: some View {
         NavigationStack {
@@ -37,8 +41,14 @@ struct ExportImagesView: View {
         .onChange(of: source.pageCount) { _, count in
             if plan == nil, let count { plan = ExportPlan(pageCount: count) }
         }
-        .sheet(isPresented: Binding(get: { shared != nil }, set: { if !$0 { finishSharing() } })) {
-            if let shared { ShareSheet(items: shared) }
+        .sheet(isPresented: Binding(get: { shared != nil }, set: { if !$0 { finishSharing() } }), onDismiss: sayPhotosRefused) {
+            if let shared { ShareSheet(items: shared, onFinish: shareFinished) }
+        }
+        .alert("Photos access is off", isPresented: $showPhotosRefused) {
+            Button("Open Settings", action: openAppSettings)
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The pictures weren't saved. Turn on Photos for PDFoundry in Settings, or export again and choose Save to Files.")
         }
         .alert("Couldn't Export", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
@@ -117,6 +127,23 @@ struct ExportImagesView: View {
         }
     }
 
+    /// The share sheet's own action asks for Photos access, and says nothing when the answer is no.
+    private func shareFinished(_ activity: UIActivity.ActivityType?, completed: Bool) {
+        let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        photosRefused = Self.wasRefused(activity, completed: completed, status: status)
+        if shared == nil { sayPhotosRefused() }
+    }
+
+    static func wasRefused(_ activity: UIActivity.ActivityType?, completed: Bool, status: PHAuthorizationStatus) -> Bool {
+        activity == .saveToCameraRoll && !completed && (status == .denied || status == .restricted)
+    }
+
+    private func sayPhotosRefused() {
+        guard photosRefused else { return }
+        photosRefused = false
+        showPhotosRefused = true
+    }
+
     /// The share sheet is done: its temporary pictures are removed.
     private func finishSharing() {
         if let shared { ExportImages.cleanUp(shared) }
@@ -127,9 +154,13 @@ struct ExportImagesView: View {
 /// The system share sheet for one or more files.
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [URL]
+    /// The action that was chosen, if any, and whether it finished.
+    var onFinish: (UIActivity.ActivityType?, Bool) -> Void = { _, _ in }
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { activity, completed, _, _ in onFinish(activity, completed) }
+        return controller
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
