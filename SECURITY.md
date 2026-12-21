@@ -62,10 +62,23 @@ Out of scope:
 - **Nothing leaves the device.** The apps have no account, no server, no analytics and no advertising. The Android
   app does not have the internet permission. The desktop app goes online only to check GitHub for its own updates,
   and its window is blocked from the network.
-- **Desktop updates are verified** before they are installed: by the Developer ID signature on macOS, and by a
-  signed list of checksums on Windows and Linux.
+- **Desktop updates are verified** before they are installed: by Sparkle's signature and the Developer ID
+  signature on macOS, and by the Tauri updater's signature on Windows and Linux. An update that fails the check is
+  never installed.
 - **Documents and signatures are stored on the device**, protected by the device's own file encryption. A document
   leaves the app only when you share or print it.
 - **Minimal permissions.** On iPhone and iPad, the camera, asked only when you tap Scan Document. On Android and
   on the desktop, none.
-- **Keep the app and your device updated.**
+
+## Running PDFoundry safely
+
+- **Keep the app and your device updated.** On the desktop, leave **Automatic updates** on in Settings, or use
+  **Check for updates** now and then.
+- **Get the app only from the places above:** the App Store or TestFlight link, Google Play, or this repository's
+  [Releases](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) page. Copies from elsewhere are not
+  checked by us.
+- **Treat PDFs from strangers with care,** as with any file. PDFoundry runs no scripts inside PDFs, but a reader
+  bug is still possible; report one through the link above.
+- **Redact before you share.** Use **Redact** to remove text for good. A black box drawn with Shapes only covers
+  the text, and the text stays in the file.
+- **Pick a strong password** when you protect a PDF. PDFoundry keeps no copy of it and cannot recover it.

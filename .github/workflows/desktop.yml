@@ -5,7 +5,7 @@
 #                 clippy and cargo test of the Rust side (Ubuntu)
 #       audit     cargo audit and npm audit --omit=dev; also weekly, when the run opens one issue for an advisory
 #       selftest  the app's own checks in a real window (debug build) on Windows and on Linux (Xvfb), plus the
-#                 screenshots as an artifact; on Windows also clippy and cargo test
+#                 screenshots as an artifact; on Windows also the unit tests, clippy and cargo test
 #       package   unsigned packages: Windows x64 and arm64 (NSIS setup .exe), Linux x64 and arm64 (AppImage, .deb),
 #                 named PDFoundry-X.Y.Z-<os>-<arch>.<ext>; each is then started as a user would (the AppImages and
 #                 the x64 .deb under Xvfb, the installers installed, started and uninstalled; arm64 Windows on an
@@ -193,6 +193,11 @@ jobs:
       - name: Self-test
         working-directory: desktop
         run: npm run selftest
+      # The node unit tests also run on Windows (paths, line endings, file locks), not only on Ubuntu in the test job.
+      - name: Unit tests (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: npm test
       # The same checks fill a throwaway library and save each screen (for the website and README). Not shipped, so a
       # capture that fails is shown on the run but does not block a release; the self-test above does.
       - name: Screenshots
