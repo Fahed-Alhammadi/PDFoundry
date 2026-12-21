@@ -1,9 +1,5 @@
 import PDFKit
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 
 /// Which annotations PDFoundry made, and what the reader lets the user do with each one.
 ///

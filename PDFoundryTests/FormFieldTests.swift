@@ -1,10 +1,6 @@
 import PDFKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Form fields: filled values are saved as field values (never flattened), can be undone, and read-only fields

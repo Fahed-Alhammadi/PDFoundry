@@ -1,11 +1,7 @@
 import CryptoKit
 import PDFKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Page Numbers, Watermark, Compress and Export as Images.
@@ -235,7 +231,6 @@ struct PageToolsTests {
         #expect(compressed.unlock(withPassword: "zip-it"))
     }
 
-    #if os(iOS)
     @Test func compressedCopyIsSavedInTheLibrary() async throws {
         let library = folder.appending(path: "Library", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
@@ -244,7 +239,6 @@ struct PageToolsTests {
         #expect(item.name == "Holiday (compressed)")
         #expect(FileManager.default.fileExists(atPath: library.appending(path: "Holiday (compressed).pdf").path))
     }
-    #endif
 
     // MARK: Export as images
 

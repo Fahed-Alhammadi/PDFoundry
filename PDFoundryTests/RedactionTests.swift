@@ -1,11 +1,7 @@
 import Foundation
 import PDFKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Redaction removes what is under the boxes for good: from the text, from every stream in the file, from marks

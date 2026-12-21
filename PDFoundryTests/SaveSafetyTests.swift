@@ -1,10 +1,6 @@
 import PDFKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// A save never silently overwrites a file another app or device changed after it was read, and an in-place write

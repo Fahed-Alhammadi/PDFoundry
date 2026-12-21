@@ -1,7 +1,6 @@
 import Foundation
 
-// Shared by the iPhone/iPad library (`DocumentStore`, iOS only) and the rest of Core, so Core builds for macOS too.
-// Moved here unchanged from `DocumentStore.swift`.
+// Used by the library (`DocumentStore`) and the rest of Core.
 
 /// Keeps a file from the Files app readable and writable for as long as this object is alive.
 nonisolated final class FileAccess: Sendable {

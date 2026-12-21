@@ -1,10 +1,6 @@
 import PDFKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Fixes from the review of the Fill & Sign, Split and Password-protect work.
@@ -22,11 +18,9 @@ struct ReviewFixTests {
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
     }
 
-    #if os(iOS)
     private func makeStore() -> DocumentStore {
         DocumentStore(directory: library, linksFile: folder.appending(path: "opened.json"), copyRoots: [])
     }
-    #endif
 
     private func plainData(pages: Int = 1) -> Data {
         TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
@@ -65,7 +59,6 @@ struct ReviewFixTests {
 
     // MARK: 1. Protect from Tools while the file is open in the reader
 
-    #if os(iOS)
     @Test func protectingAFileOpenInTheReaderKeepsItProtected() async throws {
         let store = makeStore()
         let lease = elsewhere.appending(path: "Lease.pdf")
@@ -84,7 +77,6 @@ struct ReviewFixTests {
         #expect(reopened.unlock(withPassword: "pw"))
         #expect(stamps(reopened) == 1)
     }
-    #endif
 
     // MARK: 2. A write that fails halfway
 
@@ -156,7 +148,6 @@ struct ReviewFixTests {
 
     // MARK: Minor
 
-    #if os(iOS)
     @Test func aSplitThatFailsLeavesNoParts() async throws {
         let store = makeStore()
         let source = elsewhere.appending(path: "Report.pdf")
@@ -169,7 +160,6 @@ struct ReviewFixTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: library.path).isEmpty)
         #expect(store.items.isEmpty)
     }
-    #endif
 
     @Test func revertAfterProtectingKeepsThePassword() async throws {
         let url = elsewhere.appending(path: "Plain.pdf")
@@ -208,7 +198,6 @@ struct ReviewFixTests {
         #expect(name.widgetStringValue == "")
     }
 
-    #if os(iOS) // PlacementOverlay is the iPhone/iPad reader's view
     @Test func aNewPlacementDoesNotLandOnTheLastOne() async throws {
         let model = try await open(try {
             let url = elsewhere.appending(path: "Sign.pdf")
@@ -227,5 +216,4 @@ struct ReviewFixTests {
         #expect(!next.intersects(last), "the second signature starts beside the first, not on it")
         #expect(CGRect(origin: .zero, size: size).contains(next))
     }
-    #endif
 }

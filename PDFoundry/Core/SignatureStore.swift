@@ -1,9 +1,5 @@
 import Observation
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 
 struct SavedSignature: Identifiable {
     let url: URL

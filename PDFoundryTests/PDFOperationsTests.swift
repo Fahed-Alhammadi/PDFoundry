@@ -1,10 +1,6 @@
 import PDFKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 @MainActor
@@ -90,7 +86,6 @@ struct PDFOperationsTests {
         #expect(!AppInfo.version.contains("("))
     }
 
-    #if os(iOS)
     @Test func aboutBundlesTheLicenseAndWhatsNew() throws {
         let license = try #require(BundledText.load("LICENSE"))
         #expect(license.contains("MIT License"))
@@ -133,13 +128,11 @@ struct PDFOperationsTests {
         // No folder counts as a temporary hand-over here, so files in "Elsewhere" are opened in place.
         return (DocumentStore(directory: library, linksFile: folder.appending(path: "opened.json"), copyRoots: []), library, elsewhere)
     }
-    #endif
 
     private func libraryFiles(_ library: URL) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: library.path).sorted()
     }
 
-    #if os(iOS)
     @Test func aFileFromElsewhereIsOpenedInPlaceAndNotCopied() async throws {
         let (store, library, elsewhere) = try makeStore()
         let contract = elsewhere.appending(path: "Contract.pdf")
@@ -300,7 +293,6 @@ struct PDFOperationsTests {
         #expect(store.items.map(\.url.lastPathComponent) == [merged.lastPathComponent])
         #expect(store.items.first?.pageCount == 2)
     }
-    #endif
 }
 
 private extension PlatformImage {

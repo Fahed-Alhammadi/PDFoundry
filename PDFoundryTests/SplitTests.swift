@@ -1,10 +1,6 @@
 import PDFKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Split PDF: page ranges, and a split that writes new documents and never touches the source.
@@ -22,11 +18,9 @@ struct SplitTests {
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
     }
 
-    #if os(iOS)
     private func makeStore() -> DocumentStore {
         DocumentStore(directory: library, linksFile: folder.appending(path: "opened.json"), copyRoots: [])
     }
-    #endif
 
     private func makePDF(named name: String, pages: Int, in directory: URL, password: String? = nil) throws -> URL {
         let data = TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
@@ -76,7 +70,6 @@ struct SplitTests {
 
     // MARK: Split
 
-    #if os(iOS)
     @Test func splitWritesPartsAndLeavesSourceUnchanged() async throws {
         let store = makeStore()
         let source = try makePDF(named: "Report", pages: 4, in: elsewhere)
@@ -127,5 +120,4 @@ struct SplitTests {
         #expect(second.unlock(withPassword: "open-me"))
         #expect(second.pageCount == 2)
     }
-    #endif
 }

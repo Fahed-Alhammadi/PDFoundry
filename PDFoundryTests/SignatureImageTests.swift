@@ -1,9 +1,5 @@
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Signature from an image: background removal, trimming, decoding and saving (spec 2026-12-16).
@@ -120,15 +116,9 @@ struct SignatureImageTests {
 
     // MARK: Decoding
 
-    #if os(iOS)
     private func uiImage(width: Int, height: Int, orientation: UIImage.Orientation = .up) -> UIImage {
         UIImage(cgImage: inkTopLeft(width: width, height: height).cgImage!, scale: 1, orientation: orientation)
     }
-    #else
-    private func uiImage(width: Int, height: Int) -> PlatformImage {
-        inkTopLeft(width: width, height: height)
-    }
-    #endif
 
     /// White, with black ink in the top left quarter.
     private func inkTopLeft(width: Int, height: Int) -> PlatformImage {
@@ -152,7 +142,6 @@ struct SignatureImageTests {
         #expect(result.width == 300 && result.height == 120)
     }
 
-    #if os(iOS)
     @Test func orientationIsApplied() throws {
         // Stored 40 x 20 with the ink top left, shown rotated a quarter turn clockwise: upright it is 20 x 40,
         // with the ink in the top right corner.
@@ -161,7 +150,6 @@ struct SignatureImageTests {
         #expect(result.pixel(x: 18, y: 1).r < 50)
         #expect(result.pixel(x: 1, y: 1).r > 200)
     }
-    #endif
 
     @Test func decodedPNGDataIsDownscaledAndUnreadableDataIsRefused() throws {
         let data = try #require(uiImage(width: 2000, height: 800).pngBytes)

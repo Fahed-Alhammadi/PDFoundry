@@ -1,9 +1,5 @@
 import CryptoKit
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 import Foundation
 
 /// What the file system says about a file without reading it: its modification date and size. Some providers
@@ -283,11 +279,9 @@ protocol BackgroundGuard: AnyObject {
     func begin(onExpire: @escaping @MainActor () -> Void) -> BackgroundToken
 }
 
-/// UIApplication's background tasks. The Mac has none: a Mac app keeps running when it is not in front, so the
-/// guard there only hands back a token that does nothing.
+/// UIApplication's background tasks.
 final class AppBackgroundGuard: BackgroundGuard {
     func begin(onExpire: @escaping @MainActor () -> Void) -> BackgroundToken {
-        #if os(iOS)
         var identifier = UIBackgroundTaskIdentifier.invalid
         var token: BackgroundToken?
         identifier = UIApplication.shared.beginBackgroundTask(withName: "Save PDF") {
@@ -302,8 +296,5 @@ final class AppBackgroundGuard: BackgroundGuard {
         }
         token = made
         return made
-        #else
-        BackgroundToken {}
-        #endif
     }
 }

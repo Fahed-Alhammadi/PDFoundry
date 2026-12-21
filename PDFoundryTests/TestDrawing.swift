@@ -2,109 +2,12 @@ import CoreGraphics
 import Foundation
 import PDFKit
 @testable import PDFoundry
-#if os(iOS)
 import UIKit
 
-// On iOS the tests draw their fixtures with UIKit's renderers, exactly as before the Mac target existed.
+// The tests draw their fixtures with UIKit's renderers.
 typealias TestPDFRenderer = UIGraphicsPDFRenderer
 typealias TestImageRenderer = UIGraphicsImageRenderer
 typealias TestImageRendererFormat = UIGraphicsImageRendererFormat
-#else
-import AppKit
-
-// The part of UIKit's renderers the shared tests use, for macOS: origin top left, AppKit drawing (`setFill`,
-// `NSString.draw`) goes into the page or picture.
-
-/// Like `UIGraphicsImageRendererFormat`. A Retina scale by default, as a Mac's screen.
-final class TestImageRendererFormat {
-    var scale: CGFloat = 2
-    var opaque = false
-}
-
-/// Like `UIGraphicsImageRenderer`.
-final class TestImageRenderer {
-    final class Context {
-        let cgContext: CGContext
-
-        init(_ cgContext: CGContext) {
-            self.cgContext = cgContext
-        }
-
-        /// Fills `rect` with the current fill colour.
-        func fill(_ rect: CGRect) {
-            rect.fill()
-        }
-    }
-
-    private let size: CGSize
-    private let format: TestImageRendererFormat
-
-    init(size: CGSize, format: TestImageRendererFormat = TestImageRendererFormat()) {
-        self.size = size
-        self.format = format
-    }
-
-    func image(actions: (Context) -> Void) -> NSImage {
-        ImageRenderer.image(size: size, scale: format.scale, opaque: format.opaque) { actions(Context($0)) }
-    }
-}
-
-/// Like `UIGraphicsPDFRenderer`: every page has the renderer's bounds.
-final class TestPDFRenderer {
-    final class Context {
-        let cgContext: CGContext
-        private let bounds: CGRect
-        fileprivate var pageOpen = false
-
-        fileprivate init(_ cgContext: CGContext, bounds: CGRect) {
-            self.cgContext = cgContext
-            self.bounds = bounds
-        }
-
-        func beginPage() {
-            endPage()
-            cgContext.beginPDFPage(nil)
-            pageOpen = true
-            cgContext.translateBy(x: 0, y: bounds.height)
-            cgContext.scaleBy(x: 1, y: -1)
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: cgContext, flipped: true)
-        }
-
-        fileprivate func endPage() {
-            guard pageOpen else { return }
-            cgContext.endPDFPage()
-            pageOpen = false
-        }
-    }
-
-    private let bounds: CGRect
-
-    init(bounds: CGRect) {
-        self.bounds = bounds
-    }
-
-    func pdfData(actions: (Context) -> Void) -> Data {
-        let data = NSMutableData()
-        var box = bounds
-        guard let consumer = CGDataConsumer(data: data as CFMutableData),
-              let pdf = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
-        NSGraphicsContext.saveGraphicsState()
-        let context = Context(pdf, bounds: bounds)
-        actions(context)
-        context.endPage()
-        NSGraphicsContext.restoreGraphicsState()
-        pdf.closePDF()
-        return data as Data
-    }
-}
-
-extension NSView {
-    /// UIKit's name, so the shared fixtures lay out their PDFView the same way on both.
-    func layoutIfNeeded() {
-        layoutSubtreeIfNeeded()
-    }
-}
-#endif
 
 extension PlatformImage {
     /// Whether any pixel inside `rect` (page space of an unrotated media box drawn into this image) is dark.

@@ -1,9 +1,5 @@
 import ImageIO
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 import UniformTypeIdentifiers
 
 /// Turns a picture of a signature (a photo or a scan) into a transparent PNG like a drawn one.

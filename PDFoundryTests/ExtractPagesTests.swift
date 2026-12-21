@@ -1,10 +1,6 @@
 import PDFKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Extract Pages on the Tools tab copies pages into a new document and never touches the source.
@@ -22,11 +18,9 @@ struct ExtractPagesTests {
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
     }
 
-    #if os(iOS)
     private func makeStore() -> DocumentStore {
         DocumentStore(directory: library, linksFile: folder.appending(path: "opened.json"), copyRoots: [])
     }
-    #endif
 
     private func makePDF(named name: String, pages: Int, in directory: URL) throws -> URL {
         let data = TestPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
@@ -40,7 +34,6 @@ struct ExtractPagesTests {
         return url
     }
 
-    #if os(iOS)
     @Test func extractingFromAFileOpenedInPlaceLeavesItUnchanged() async throws {
         let store = makeStore()
         let contract = try makePDF(named: "Contract", pages: 4, in: elsewhere)
@@ -114,5 +107,4 @@ struct ExtractPagesTests {
         #expect(extracted.unlock(withPassword: "pw"))
         #expect(extracted.pageCount == 2)
     }
-    #endif
 }

@@ -1,9 +1,5 @@
 import PDFKit
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 
 /// Redaction: each page with boxes is replaced by a picture of itself (page content, marks and form fields drawn,
 /// at 300 dpi, lossless) with solid black boxes painted on, and no annotations or fields of its own. The page's

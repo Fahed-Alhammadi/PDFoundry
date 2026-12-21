@@ -1,7 +1,6 @@
 import Foundation
 
-// Shared by the iPhone/iPad library (`DocumentStore`) and the Mac's Tools, so new files get the same names
-// everywhere. Moved here unchanged from `DocumentStore.swift`.
+// Used by the library (`DocumentStore`) and the Tools, so new files get the same names everywhere.
 
 /// Names for the new files the tools write.
 nonisolated enum FileNaming {

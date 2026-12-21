@@ -1,10 +1,6 @@
 import CoreText
 import PDFKit
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 import Vision
 
 /// Make Searchable: Vision reads the pages that have no text yet (on the device), and each of those pages is

@@ -1,10 +1,6 @@
 import CoreText
 import PDFKit
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 
 /// How Page Numbers numbers the pages.
 struct PageNumberStyle: Equatable {

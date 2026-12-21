@@ -1,11 +1,7 @@
 import Foundation
 import PDFKit
 import PencilKit
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Helpers shared by the markup and page-tool tests: hand-written PDFs whose text is written as plain strings (so

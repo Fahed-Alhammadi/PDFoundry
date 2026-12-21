@@ -1,16 +1,12 @@
 import PDFKit
 import PencilKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Marks made in PDFoundry are tagged, and can be selected later to move, resize or delete them.
 ///
-/// PDFKit check (iOS 26/27 simulator and macOS): a custom key set with `setValue(_:forAnnotationKey:)` (`/PDFoundry`)
+/// PDFKit check (iOS 26/27 simulator): a custom key set with `setValue(_:forAnnotationKey:)` (`/PDFoundry`)
 /// is written to the file and read back after a reload, so it is the tag. `/NM` set the same way is NOT written by
 /// PDFKit, so the `/NM` fallback of the plan can't be used here; `isOurs` still accepts it for files from elsewhere.
 @MainActor
@@ -179,7 +175,6 @@ struct SelectionTests {
         #expect(model.selectedAnnotation == nil)
     }
 
-    #if os(iOS) // view positions: on the Mac the PDFView's y axis points up, so these land elsewhere
     @Test func selectionOnRotatedCroppedPage() async throws {
         let crop = CGRect(x: 40, y: 60, width: 520, height: 680)
         // No text on the page, so the only dark pixels are the signature's.
@@ -213,5 +208,4 @@ struct SelectionTests {
         #expect(abs(centre.x - expected.x) < 0.02, "x \(centre.x) vs \(expected.x)")
         #expect(abs(centre.y - expected.y) < 0.02, "y \(centre.y) vs \(expected.y)")
     }
-    #endif
 }

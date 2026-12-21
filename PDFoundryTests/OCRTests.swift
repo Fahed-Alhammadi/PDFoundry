@@ -2,11 +2,7 @@ import CoreText
 import PDFKit
 import Testing
 import Vision
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Whether Vision can read text on this machine at all. Virtual Macs without a Neural Engine (the GitHub macOS

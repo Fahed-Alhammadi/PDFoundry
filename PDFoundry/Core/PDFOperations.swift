@@ -1,9 +1,5 @@
 import PDFKit
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 
 nonisolated enum PDFoundryError: LocalizedError, Equatable {
     case unreadable(String)
@@ -299,7 +295,6 @@ enum PDFOperations {
         return context.makeImage()
     }
 
-    #if os(iOS)
     /// The short guide placed in the library on first launch (the iPhone and iPad library only).
     static func welcomeGuide() -> Data {
         let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792)
@@ -357,7 +352,6 @@ enum PDFOperations {
             draw("Date", font: .systemFont(ofSize: 12), color: UIColor(white: 0.45, alpha: 1), in: CGRect(x: 396, y: 568, width: 160, height: 18))
         }
     }
-    #endif
 }
 
 extension PlatformImage {

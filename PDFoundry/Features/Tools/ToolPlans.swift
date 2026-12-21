@@ -1,8 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// The choices of Split PDF and Export as Images, shared by the iPhone/iPad sheets and the Mac's. Moved here
-// unchanged from `SplitView.swift` and `ExportImagesView.swift`.
+// The choices of Split PDF and Export as Images, used by their sheets.
 
 /// How Split PDF divides a document, and whether the choice can be used.
 struct SplitPlan {

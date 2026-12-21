@@ -3,7 +3,7 @@ import ImageIO
 import Testing
 @testable import PDFoundry
 
-/// The thin platform layer (`Core/Platform.swift`) must give the same pictures and colours on iOS and macOS.
+/// The helpers in `Core/Platform.swift` give the expected pictures and colours.
 struct PlatformTests {
     /// The pixels of `image` as RGBA, rows top to bottom.
     private func rgba(_ image: CGImage) -> [UInt8] {

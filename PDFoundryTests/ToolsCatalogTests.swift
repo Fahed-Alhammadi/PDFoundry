@@ -44,7 +44,6 @@ struct ToolsCatalogTests {
         #expect(ToolSection.shown(scanAvailable: false) == [.create, .combine, .protect, .enhance])
     }
 
-    #if os(iOS)
     @Test func theStoreHandsTheToolToTheReaderOnce() {
         let store = DocumentStore(directory: FileManager.default.temporaryDirectory, copyRoots: [])
         let url = URL(filePath: "/tmp/Lease.pdf")
@@ -90,7 +89,6 @@ struct ToolsCatalogTests {
         #expect(ProtectForm(password: "secret", confirm: "secret").canProtect)
         #expect(ProtectForm.warning == "If you forget the password, the file can't be opened, and it can't be recovered.")
     }
-    #endif
 
     @Test func mergeRefusesAProtectedSourceAndSaysWhatToDo() {
         #expect(PDFoundryError.protectedSource("Lease").localizedDescription.hasSuffix("Use More › Remove Password first."))

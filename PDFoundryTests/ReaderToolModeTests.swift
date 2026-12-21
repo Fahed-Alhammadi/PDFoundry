@@ -1,11 +1,7 @@
 import PDFKit
 import PencilKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// The reader's bottom bar shows a tool mode (Markup, Fill & Sign) that stays open while the user works in it.

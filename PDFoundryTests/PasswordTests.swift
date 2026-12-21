@@ -1,10 +1,6 @@
 import PDFKit
 import Testing
-#if os(iOS)
 import UIKit
-#else
-import AppKit
-#endif
 @testable import PDFoundry
 
 /// Password-protected files: who may edit them, and that every write keeps (or, when asked, removes) the password.
@@ -132,7 +128,6 @@ struct PasswordTests {
         #expect(stamps(try reopen(url, password: "open-me")) == 1)
     }
 
-    #if os(iOS)
     @Test func protectWhileOpenThenEditStaysProtected() async throws {
         let url = folder.appending(path: "Plain.pdf")
         try plainData().write(to: url)
@@ -149,7 +144,6 @@ struct PasswordTests {
         let shared = try #require(model.temporaryCopy())
         #expect(PDFDocument(url: shared)?.isLocked == true, "a shared copy keeps the password too")
     }
-    #endif
 
     @Test func removePasswordWritesPlainFile() async throws {
         let url = try makeProtected()
@@ -166,7 +160,6 @@ struct PasswordTests {
         #expect(stamps(edited) == 1)
     }
 
-    #if os(iOS)
     @Test func protectRefusesAlreadyProtected() async throws {
         let store = DocumentStore(directory: folder.appending(path: "Library"), linksFile: folder.appending(path: "opened.json"), copyRoots: [])
         let protected = try makeProtected()
@@ -210,5 +203,4 @@ struct PasswordTests {
         #expect(store.items.map(\.name) == ["Lease"], "still listed after a later refresh")
         #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path) == ["Lease.pdf"])
     }
-    #endif
 }
