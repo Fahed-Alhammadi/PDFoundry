@@ -9,6 +9,8 @@ mod commands;
 mod dev;
 mod dialogs;
 mod menu;
+// Called only on macOS; its tests run everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod migrate;
 mod store;
 mod updater;
