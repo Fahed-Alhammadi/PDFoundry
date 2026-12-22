@@ -231,20 +231,15 @@ struct PageOrganizerView: View {
     }
 
     private func extractSelected() {
-        guard requireSelection(), let document else { return }
-        do {
-            let extracted = try PDFOperations.extract(selectedIndexes, from: document)
-            let count = extracted.pageCount
-            Task {
-                do {
-                    let url = try await store.save(extracted, named: model.title + " extract")
-                    notice = "Saved \(count == 1 ? "1 page" : "\(count) pages") as “\(url.deletingPathExtension().lastPathComponent)”."
-                } catch {
-                    notice = error.localizedDescription
-                }
+        guard requireSelection() else { return }
+        let indexes = selectedIndexes
+        Task {
+            do {
+                let url = try await model.extract(indexes, into: store)
+                notice = "Saved \(indexes.count == 1 ? "1 page" : "\(indexes.count) pages") as “\(url.deletingPathExtension().lastPathComponent)”."
+            } catch {
+                notice = error.localizedDescription
             }
-        } catch {
-            notice = error.localizedDescription
         }
     }
 

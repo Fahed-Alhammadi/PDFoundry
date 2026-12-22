@@ -1389,6 +1389,14 @@ final class ReaderModel {
         return document.write(to: copy) ? copy : nil
     }
 
+    /// Saves the pages at `indexes` as a new document in the library, with the same password as this one. The open
+    /// document is not changed.
+    func extract(_ indexes: [Int], into store: DocumentStore) async throws -> URL {
+        guard let document, canEdit else { throw PDFoundryError.limitedAccess(title) }
+        let pages = try PDFOperations.extract(indexes, from: document)
+        return try await store.save(pages, named: title + " extract", password: password)
+    }
+
     func show(hint text: String, for duration: Duration = .seconds(2.5)) {
         hint = text
         hintTask?.cancel()

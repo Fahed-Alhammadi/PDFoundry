@@ -14,6 +14,7 @@ Easier to find, safer saving and new tools:
 • Fixed: Make Searchable could not be started for a scanned page that was on screen.
 • PDFs made from photos and scans have normal page sizes.
 • Settings lists your saved initials next to your signatures.
+• Fixed: pages extracted from a protected PDF keep its password.
 • Fixed: Compress could crash on a damaged PDF.
 • Fixed: Black and Blue change the whole signature, also after you have drawn it.
 • Fixed: a signature or text you place follows your finger exactly.

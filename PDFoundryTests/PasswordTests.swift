@@ -203,4 +203,35 @@ struct PasswordTests {
         #expect(store.items.map(\.name) == ["Lease"], "still listed after a later refresh")
         #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path) == ["Lease.pdf"])
     }
+
+    @Test func pagesExtractedInTheReaderKeepThePassword() async throws {
+        let library = folder.appending(path: "Library")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let store = DocumentStore(directory: library, linksFile: folder.appending(path: "opened.json"), copyRoots: [])
+        let protected = try makeProtected("pw")
+        let before = try Data(contentsOf: protected)
+
+        let model = try await open(protected, password: "pw")
+        let extracted = try reopen(try await model.extract([0], into: store), password: "pw")
+        #expect(extracted.pageCount == 1)
+        #expect(try Data(contentsOf: protected) == before, "the source is not changed")
+
+        // A password set in the reader counts too.
+        let plain = folder.appending(path: "Plain.pdf")
+        try plainData(pages: 3).write(to: plain)
+        let other = try await open(plain)
+        let open = try #require(PDFDocument(url: try await other.extract([0, 2], into: store)))
+        #expect(!open.isEncrypted && open.pageCount == 2, "without a password there is none to keep")
+        #expect(other.protect(with: "new"))
+        #expect(try reopen(try await other.extract([1], into: store), password: "new").pageCount == 1)
+    }
+
+    @Test func pagesOfARestrictedFileAreNotExtracted() async throws {
+        let library = folder.appending(path: "Library")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let store = DocumentStore(directory: library, linksFile: folder.appending(path: "opened.json"), copyRoots: [])
+        let model = try await open(makePDF(owner: "owner"))
+        await #expect(throws: PDFoundryError.self) { _ = try await model.extract([0], into: store) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: library.path).isEmpty)
+    }
 }

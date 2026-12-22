@@ -21,6 +21,7 @@ iPhone and iPad
 - Redact says so, and changes nothing, when a page can't be redacted. Before, that page would have been skipped without a word.
 - Create from Photos says when photos couldn't be read and were left out. A failed scan and a failed Save a Copy say so too.
 - The temporary copy made for sharing is removed afterwards.
+- Fixed: **Pages › Extract** on a password-protected PDF saved the new PDF without a password. It now has the same password, as with **Extract Pages** in the Tools tab.
 - Settings has **Initials** next to Signatures.
 - About no longer has a **Rate PDFoundry** row: its link leads nowhere until the app is on the App Store.
 - A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.

@@ -15,6 +15,7 @@ New in this build:
 • Fixed: Make Searchable could not be started for a scanned page that was on screen. Please try it on a scan.
 • Export as Images says when Photos access is off.
 • PDFs made from photos or scans now have normal page sizes. Please try Create from Photos or Scan, then Page Numbers, Compress and Make Searchable.
+• Fixed: Pages > Extract on a password-protected PDF now keeps the password.
 • Fixed: Compress could crash on a damaged PDF.
 • The app now says when a photo was left out, a scan failed or a page couldn't be redacted.
 • Settings has your saved initials next to your signatures.
