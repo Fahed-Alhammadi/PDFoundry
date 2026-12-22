@@ -533,15 +533,26 @@ final class ReaderModel {
 
     /// Blacks out every pending box for good, as one Undo step, and saves (with the password, if there is one).
     /// Undo and Revert can bring the old pages back only while the document is open: they are held in memory.
-    func applyRedactions() {
-        guard canEdit, let document, !pendingRedactions.isEmpty else { return }
+    /// Returns false, with `redactionFailed` set, nothing changed and the boxes still there, when even one page
+    /// couldn't be made: a page left as it was must never pass for a redacted one. `make` is replaced in tests.
+    @discardableResult
+    func applyRedactions(make: @MainActor (PDFDocument, [Int: [CGRect]]) -> [(Int, PDFPage)] = Redaction.replacements(in:boxes:)) -> Bool {
+        guard canEdit, let document, !pendingRedactions.isEmpty else { return false }
         syncFields()
-        let swaps = Redaction.replacements(in: document, boxes: pendingRedactions).compactMap { index, page in
+        let swaps = make(document, pendingRedactions).compactMap { index, page in
             document.page(at: index).map { PageSwap(old: $0, new: page) }
+        }
+        guard swaps.count == pendingRedactions.count else {
+            redactionFailed = true
+            return false
         }
         pendingRedactions = [:]
         replacePages(swaps)
+        return true
     }
+
+    /// Set when Apply couldn't redact every page, so the reader says that nothing was redacted.
+    var redactionFailed = false
 
     /// Where each pending box shows in the page view.
     var pendingRedactionFrames: [(page: Int, position: Int, frame: CGRect)] {

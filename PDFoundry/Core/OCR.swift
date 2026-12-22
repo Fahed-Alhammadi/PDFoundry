@@ -142,7 +142,8 @@ enum OCR {
     }
 
     /// The page's content as shown (crop box, rotation), on white, without annotations.
-    nonisolated static func render(_ source: PageSource, dpi: CGFloat) -> CGImage? {
+    nonisolated static func render(_ source: PageSource, dpi wanted: CGFloat) -> CGImage? {
+        let dpi = PageImage.dpi(wanted, for: source.size)
         let scale = dpi / 72
         let width = max(1, Int((source.size.width * scale).rounded())), height = max(1, Int((source.size.height * scale).rounded()))
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

@@ -12,9 +12,7 @@ enum Redaction {
 
     /// The resolution a page of `size` points is redacted at: 300 dpi, or less so the picture stays under the cap.
     static func dpi(for size: CGSize) -> CGFloat {
-        let full = (size.width * dpi / 72) * (size.height * dpi / 72)
-        guard full > maximumPixels, full > 0 else { return dpi }
-        return (dpi * (maximumPixels / full).squareRoot()).rounded(.down)
+        PageImage.dpi(dpi, for: size, maximumPixels: maximumPixels)
     }
 
     /// Replaces every page that has boxes in `boxes` (page index → boxes in page space). Returns `document`.

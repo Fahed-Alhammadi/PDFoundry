@@ -34,6 +34,10 @@ nonisolated struct ImageObjects {
         let body: Range<Int>
     }
 
+    /// The widths and heights taken as real. A damaged file can claim any number; a picture that claims more is left
+    /// as it is.
+    private static let sides = 1...100_000
+
     static func find(in data: Data) -> [ImageObjects] {
         let objects = latestObjects(in: data)
         var masks: Set<Int> = []
@@ -48,8 +52,8 @@ nonisolated struct ImageObjects {
                   match(#"/(Decode)\b"#, in: dictionary) == nil,
                   match(#"/(SMaskInData)\b"#, in: dictionary) == nil,
                   match(#"/BitsPerComponent\s+(\d+)"#, in: dictionary) == "8",
-                  let width = match(#"/Width\s+(\d+)"#, in: dictionary).flatMap(Int.init), width > 0,
-                  let height = match(#"/Height\s+(\d+)"#, in: dictionary).flatMap(Int.init), height > 0,
+                  let width = match(#"/Width\s+(\d+)"#, in: dictionary).flatMap(Int.init), sides.contains(width),
+                  let height = match(#"/Height\s+(\d+)"#, in: dictionary).flatMap(Int.init), sides.contains(height),
                   let filter = match(#"/Filter\s*\[?\s*/(\w+)\s*\]?"#, in: dictionary),
                   filter == "FlateDecode" || filter == "DCTDecode",
                   match(#"/Filter\s*\[\s*/\w+\s+/(\w+)"#, in: dictionary) == nil, // one filter only
@@ -85,14 +89,15 @@ nonisolated struct ImageObjects {
                 guard cursor >= 0, isSpace(bytes[cursor]) else { continue }
                 while cursor >= 0, isSpace(bytes[cursor]) { cursor -= 1 }
                 var generation = 0, scale = 1, digits = 0
-                while cursor >= 0, isDigit(bytes[cursor]) {
+                // Counted only as far as a real file goes: a damaged one can have digits without end.
+                while cursor >= 0, digits < 6, isDigit(bytes[cursor]) {
                     generation += Int(bytes[cursor] - 0x30) * scale; scale *= 10; cursor -= 1; digits += 1
                 }
                 guard digits > 0, digits < 6, cursor >= 0, isSpace(bytes[cursor]) else { continue }
                 while cursor >= 0, isSpace(bytes[cursor]) { cursor -= 1 }
                 var number = 0
                 scale = 1; digits = 0
-                while cursor >= 0, isDigit(bytes[cursor]) {
+                while cursor >= 0, digits < 11, isDigit(bytes[cursor]) {
                     number += Int(bytes[cursor] - 0x30) * scale; scale *= 10; cursor -= 1; digits += 1
                 }
                 guard digits > 0, digits < 11, cursor < 0 || isSpace(bytes[cursor]) || bytes[cursor] == 0x3E else { continue }

@@ -157,7 +157,7 @@ struct WatermarkSheet: View {
                         Text("Horizontal").tag(false)
                     }
                     .pickerStyle(.segmented)
-                    Picker("Colour", selection: $colorName) {
+                    Picker("Color", selection: $colorName) {
                         ForEach(WatermarkStyle.colors, id: \.name) { Text($0.name).tag($0.name) }
                     }
                     .pickerStyle(.segmented)

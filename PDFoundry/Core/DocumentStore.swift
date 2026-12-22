@@ -98,6 +98,7 @@ final class DocumentStore {
     }
 
     func start() async {
+        TemporaryFiles.sweep()
         seedWelcomeGuideIfNeeded()
         await refresh()
     }

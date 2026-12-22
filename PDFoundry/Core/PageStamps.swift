@@ -9,10 +9,10 @@ struct PageNumberStyle: Equatable {
 
         var title: String {
             switch self {
-            case .bottomCenter: "Bottom centre"
+            case .bottomCenter: "Bottom center"
             case .bottomRight: "Bottom right"
             case .bottomLeft: "Bottom left"
-            case .topCenter: "Top centre"
+            case .topCenter: "Top center"
             case .topRight: "Top right"
             case .topLeft: "Top left"
             }

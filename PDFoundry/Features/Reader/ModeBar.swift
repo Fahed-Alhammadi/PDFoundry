@@ -150,7 +150,7 @@ struct ModeBar: View {
 
     private var markupItems: [BarItem] {
         [
-            BarItem("Highlight", symbol: "highlighter", hint: "Shows the colours", menu: Self.highlights.map { highlight in
+            BarItem("Highlight", symbol: "highlighter", hint: "Shows the colors", menu: Self.highlights.map { highlight in
                 BarChoice(title: highlight.name) { model.markup(.highlight, color: highlight.color) }
             }),
             BarItem("Underline", symbol: "underline") { model.markup(.underline, color: .systemRed) },
@@ -171,7 +171,7 @@ struct ModeBar: View {
         let colors = ShapeKind.colors.map { entry in
             BarChoice(title: entry.name, section: 1, checked: entry.color == model.shapeColor) { model.shapeColor = entry.color }
         }
-        return BarItem("Shapes", symbol: "square.on.circle", hint: "Shows the shapes and colours", menu: kinds + colors)
+        return BarItem("Shapes", symbol: "square.on.circle", hint: "Shows the shapes and colors", menu: kinds + colors)
     }
 
     /// Check and Cross.

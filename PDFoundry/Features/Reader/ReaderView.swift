@@ -21,7 +21,8 @@ struct ReaderView: View {
     @State private var askToRevert = false
     @State private var showProtect = false
     @State private var askToRemovePassword = false
-    @State private var shared: SharedFile?
+    /// The temporary copy handed to the share sheet.
+    @State private var shared: URL?
     @State private var askToApplyRedactions = false
     @State private var toolSheet: ReaderTool?
     /// A tool asked for by the Tools tab, waiting for a locked document to be unlocked.
@@ -113,7 +114,8 @@ struct ReaderView: View {
             .alert("Apply the redactions?", isPresented: Binding(get: { model.leaveRequest != nil }, set: { if !$0 { model.leaveRequest = nil } })) {
                 Button("Apply") {
                     let request = model.leaveRequest
-                    model.applyRedactions()
+                    // Not redacted: the reader says so, and stays with the boxes.
+                    guard model.applyRedactions() else { return }
                     // Undo right after Apply would only take the redactions back again.
                     if request != .undo, request != .redo { finishLeaving(request) }
                 }
@@ -125,6 +127,11 @@ struct ReaderView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text(Self.redactionWarning)
+            }
+            .alert("Nothing Was Redacted", isPresented: $model.redactionFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("A page couldn't be redacted, so the document wasn't changed. Your boxes are still there. Close other apps and try again.")
             }
             .sheet(item: $model.commentDraft) { draft in
                 CommentSheet(text: draft.comment?.contents ?? "", isNew: draft.comment == nil) { text in
@@ -178,8 +185,8 @@ struct ReaderView: View {
             .sheet(isPresented: $showInfo) {
                 DocumentInfoSheet(model: model)
             }
-            .sheet(item: $shared) { file in
-                ActivityView(url: file.url)
+            .sheet(isPresented: Binding(get: { shared != nil }, set: { if !$0 { finishSharing() } })) {
+                if let shared { ShareSheet(items: [shared]) }
             }
             .sheet(item: $toolSheet) { tool in
                 switch tool {
@@ -281,6 +288,12 @@ struct ReaderView: View {
         }
     }
 
+    /// The share sheet is done: its temporary copy is removed.
+    private func finishSharing() {
+        if let shared { TemporaryFiles.remove(shared) }
+        shared = nil
+    }
+
     /// The question about unsaved edits was answered: if it was asked on the way out, the reader closes now.
     private func finishResolving() {
         if leaveAfterResolving { dismiss() }
@@ -292,7 +305,12 @@ struct ReaderView: View {
         guard let document = model.document else { return }
         Task {
             // A protected document's copy keeps its password.
-            if (try? await store.save(document, named: model.title, password: model.password)) != nil { dismiss() }
+            do {
+                try await store.save(document, named: model.title, password: model.password)
+                dismiss()
+            } catch {
+                model.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -522,7 +540,11 @@ struct ReaderView: View {
             Button("Search", systemImage: "magnifyingglass") { model.showSearch() }
             Menu("More", systemImage: "ellipsis") {
                 Button("Share", systemImage: "square.and.arrow.up") {
-                    if let url = model.temporaryCopy() { shared = SharedFile(url: url) }
+                    if let url = model.temporaryCopy() {
+                        shared = url
+                    } else {
+                        model.errorMessage = "The document couldn't be shared. Check that the device has free storage."
+                    }
                 }
                 Button("Print", systemImage: "printer") { model.printDocument() }
                 Button("Contents", systemImage: "list.bullet.indent") { showContents = true }
@@ -547,19 +569,3 @@ struct ReaderView: View {
     }
 }
 
-/// A file handed to the system share sheet.
-private struct SharedFile: Identifiable {
-    let url: URL
-    var id: URL { url }
-}
-
-/// The system share sheet.
-private struct ActivityView: UIViewControllerRepresentable {
-    let url: URL
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}

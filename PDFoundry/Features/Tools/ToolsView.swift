@@ -22,6 +22,9 @@ struct ToolsView: View {
     @State private var exportSource: PDFItem?
     @State private var confirmation: String?
     @State private var errorMessage: String?
+    @State private var photosNotice: String?
+    /// The document camera stopped with an error: said once it has closed.
+    @State private var scanFailed = false
     @State private var confirmationTask: Task<Void, Never>?
 
     private var columns: [GridItem] {
@@ -63,15 +66,22 @@ struct ToolsView: View {
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
-            perform { confirm(created: try await store.createFromPhotos(items)) }
+            perform {
+                let made = try await store.createFromPhotos(items)
+                confirm(created: made.url)
+                photosNotice = made.notice
+            }
         }
-        .fullScreenCover(isPresented: $showScanner, onDismiss: { scanProblem = .current }) {
+        .fullScreenCover(isPresented: $showScanner, onDismiss: { scanProblem = .after(failed: &scanFailed) }) {
             DocumentScanner { images in
                 perform { confirm(created: try await store.createFromScan(images)) }
+            } onFail: {
+                scanFailed = true
             }
             .ignoresSafeArea()
         }
         .scanProblemAlert($scanProblem)
+        .photosNoticeAlert($photosNotice)
         .sheet(item: $picker, onDismiss: openChosen) { request in
             DocumentPicker(
                 title: request.tool.title,

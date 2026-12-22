@@ -12,6 +12,9 @@ Easier to find, safer saving and new tools:
 • A new About screen, with the license and these notes readable offline.
 • Fixed: Contents led to the wrong page after Redact or Make Searchable.
 • Fixed: Make Searchable could not be started for a scanned page that was on screen.
+• PDFs made from photos and scans have normal page sizes.
+• Settings lists your saved initials next to your signatures.
+• Fixed: Compress could crash on a damaged PDF.
 • Fixed: Black and Blue change the whole signature, also after you have drawn it.
 • Fixed: a signature or text you place follows your finger exactly.
 • Fixed: title and author set in Document Info are kept when you save.

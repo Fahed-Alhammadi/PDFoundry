@@ -24,6 +24,9 @@ struct LibraryView: View {
     @State private var renameText = ""
     @State private var deleteTargets: [PDFItem] = []
     @State private var errorMessage: String?
+    @State private var photosNotice: String?
+    /// The document camera stopped with an error: said once it has closed.
+    @State private var scanFailed = false
 
     /// Larger cards on iPad, where there is room for them.
     private var columns: [GridItem] {
@@ -56,15 +59,18 @@ struct LibraryView: View {
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
-            perform { try await store.createFromPhotos(items) }
+            perform { photosNotice = try await store.createFromPhotos(items).notice }
         }
-        .fullScreenCover(isPresented: $showScanner, onDismiss: { scanProblem = .current }) {
+        .fullScreenCover(isPresented: $showScanner, onDismiss: { scanProblem = .after(failed: &scanFailed) }) {
             DocumentScanner { images in
                 perform { try await store.createFromScan(images) }
+            } onFail: {
+                scanFailed = true
             }
             .ignoresSafeArea()
         }
         .scanProblemAlert($scanProblem)
+        .photosNoticeAlert($photosNotice)
         .sheet(item: Binding(get: { mergeCandidates.map(MergeRequest.init) }, set: { mergeCandidates = $0?.items })) { request in
             MergeSheet(items: request.items) { ordered, name, deleteOriginals in
                 perform {
@@ -489,6 +495,8 @@ enum ScanProblem: Equatable {
     case unsupported
     /// Camera access was turned off.
     case cameraOff
+    /// The document camera stopped with an error.
+    case failed
 
     static func find(isSupported: Bool, isBlocked: Bool) -> ScanProblem? {
         if !isSupported { return .unsupported }
@@ -500,8 +508,15 @@ enum ScanProblem: Equatable {
         return find(isSupported: VNDocumentCameraViewController.isSupported, isBlocked: status == .denied || status == .restricted)
     }
 
+    /// What to say once the document camera has closed: why it can't be used, or that it failed. Clears `failed`.
+    static func after(failed: inout Bool) -> ScanProblem? {
+        defer { failed = false }
+        return current ?? (failed ? .failed : nil)
+    }
+
     var title: String {
         switch self {
+        case .failed: "The scan didn't work"
         case .unsupported: "Scanning isn't available here"
         case .cameraOff: "Camera access is off"
         }
@@ -509,6 +524,7 @@ enum ScanProblem: Equatable {
 
     var message: String {
         switch self {
+        case .failed: "The camera stopped before the scan was finished, so nothing was saved. Please try again."
         case .unsupported: "This device has no camera that can scan documents. Use Create from Photos to make a PDF from pictures instead."
         case .cameraOff: "PDFoundry needs the camera to scan paper. You can turn it on in Settings."
         }
@@ -533,6 +549,17 @@ extension View {
     }
 }
 
+extension View {
+    /// Says which chosen photos are not in the new document.
+    func photosNoticeAlert(_ notice: Binding<String?>) -> some View {
+        alert("Some Photos Were Left Out", isPresented: Binding(get: { notice.wrappedValue != nil }, set: { if !$0 { notice.wrappedValue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(notice.wrappedValue ?? "")
+        }
+    }
+}
+
 /// PDFoundry's own page in the Settings app.
 func openAppSettings() {
     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -542,6 +569,7 @@ func openAppSettings() {
 struct DocumentScanner: UIViewControllerRepresentable {
     @Environment(\.dismiss) private var dismiss
     let onScan: ([UIImage]) -> Void
+    let onFail: () -> Void
 
     func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
         let controller = VNDocumentCameraViewController()
@@ -571,6 +599,7 @@ struct DocumentScanner: UIViewControllerRepresentable {
         }
 
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
+            parent.onFail()
             parent.dismiss()
         }
     }

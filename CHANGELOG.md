@@ -15,6 +15,13 @@ iPhone and iPad
 - When adding to Photos is turned off, Export as Images says the pictures weren't saved and offers **Open Settings**.
 - Fixed: choosing Black or Blue after drawing a signature or initials did not change what was already drawn.
 - Fixed: a signature, text or mark being placed followed the finger only about half the way, when moved and when resized.
+- PDFs made from photos and scans have pages the size of paper. Before, a phone photo became a page over a metre wide, so page numbers were tiny on it, Compress saved little, and Make Searchable and Export as Images needed hundreds of megabytes. The pictures keep all their pixels.
+- Export as Images and Make Searchable use a lower resolution for very large pages instead of running out of memory.
+- Fixed: Compress could crash on a damaged PDF.
+- Redact says so, and changes nothing, when a page can't be redacted. Before, that page would have been skipped without a word.
+- Create from Photos says when photos couldn't be read and were left out. A failed scan and a failed Save a Copy say so too.
+- The temporary copy made for sharing is removed afterwards.
+- Settings has **Initials** next to Signatures.
 - About no longer has a **Rate PDFoundry** row: its link leads nowhere until the app is on the App Store.
 - A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.
 

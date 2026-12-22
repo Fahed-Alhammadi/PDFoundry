@@ -28,7 +28,8 @@ enum ExportImages {
                 try Task.checkCancellation()
                 guard let page = document.page(at: index), let image = PageImage.image(of: page, dpi: dpi) else { continue }
                 let url = folder.appending(path: fileName(base: baseName, page: index, of: document.pageCount, png: png))
-                try await encode(image, to: url, png: png, dpi: dpi)
+                // A very large page is drawn at less than `dpi`; the file says what it really has.
+                try await encode(image, to: url, png: png, dpi: PageImage.dpi(dpi, for: PageImage.displayedSize(of: page)))
                 written.append(url)
             }
         } catch {
@@ -54,8 +55,29 @@ enum ExportImages {
 
     /// Removes the temporary folder of an export once the share sheet is done with it.
     nonisolated static func cleanUp(_ files: [URL]) {
-        for folder in Set(files.map { $0.deletingLastPathComponent() }) where folder.lastPathComponent.hasPrefix("Export-") {
-            try? FileManager.default.removeItem(at: folder)
-        }
+        files.forEach(TemporaryFiles.remove)
+    }
+}
+
+/// The copies made for the share sheet, each in its own folder in the temporary directory: "Share-…" for a document,
+/// "Export-…" for pictures of pages.
+nonisolated enum TemporaryFiles {
+    private static let prefixes = ["Share-", "Export-"]
+
+    private static func isOurs(_ folder: URL) -> Bool {
+        prefixes.contains { folder.lastPathComponent.hasPrefix($0) }
+    }
+
+    /// Removes a shared file together with its folder.
+    static func remove(_ file: URL) {
+        let folder = file.deletingLastPathComponent()
+        if isOurs(folder) { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    /// Removes what an earlier run left behind (the app was closed while the share sheet was open). Called at launch,
+    /// before anything can be shared.
+    static func sweep(_ directory: URL = FileManager.default.temporaryDirectory) {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders where isOurs(folder) { try? FileManager.default.removeItem(at: folder) }
     }
 }

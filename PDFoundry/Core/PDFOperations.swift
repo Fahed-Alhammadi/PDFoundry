@@ -11,6 +11,7 @@ nonisolated enum PDFoundryError: LocalizedError, Equatable {
     case limitedAccess(String)
     case protectedSource(String)
     case changedElsewhere(String)
+    case unreadableImage
 
     var errorDescription: String? {
         switch self {
@@ -22,6 +23,7 @@ nonisolated enum PDFoundryError: LocalizedError, Equatable {
         case .wrongPassword: "That password didn't work. Try again."
         case .protectedSource(let name): "“\(name)” is password protected, so it can't be merged. Use More › Remove Password first."
         case .changedElsewhere(let name): "“\(name)” was changed outside PDFoundry, so it wasn't protected. Open it to choose which version to keep."
+        case .unreadableImage: "The pictures couldn't be read, so no PDF was made."
         case .limitedAccess(let name): "“\(name)” has restrictions set by its owner, so PDFoundry can't change it or copy its pages."
         }
     }
@@ -255,11 +257,28 @@ enum PDFOperations {
         return result
     }
 
-    /// Builds a document with one page per image (scans or photos).
+    /// The longest and shortest side of a page made from a picture: A4, in points.
+    nonisolated static let paper = CGSize(width: 595, height: 842)
+
+    /// The page for a picture of `size`: its own shape, no larger than a sheet of paper (upright or on its side, as
+    /// the picture is). At one point per pixel, as PDFKit makes it, a phone photo would be a page over a metre wide:
+    /// page numbers would be tiny on it, and reading or exporting it at 300 dpi would take hundreds of megabytes.
+    nonisolated static func pageSize(forPicture size: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return size }
+        let sheet = size.width > size.height ? CGSize(width: paper.height, height: paper.width) : paper
+        let scale = min(1, sheet.width / size.width, sheet.height / size.height)
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    /// Builds a document with one page per image (scans or photos). The pictures keep all their pixels. An image
+    /// that can't be made into a page is an error, so no page is ever left out without a word.
     static func document(from images: [PlatformImage]) throws -> PDFDocument {
         let result = PDFDocument()
         for image in images {
-            guard let page = PDFPage(image: image) else { continue }
+            let box = CGRect(origin: .zero, size: pageSize(forPicture: image.size))
+            guard box.width > 0, box.height > 0, let page = PDFPage(image: image, options: [.mediaBox: NSValue.platformRect(box)]) else {
+                throw PDFoundryError.unreadableImage
+            }
             result.insert(page, at: result.pageCount)
         }
         guard result.pageCount > 0 else { throw PDFoundryError.nothingToSave }

@@ -108,9 +108,21 @@ struct AnnotationGeometry: Equatable {
 
 /// Draws pages to images: as the reader sees them (crop box and rotation), with their annotations, on white.
 enum PageImage {
-    /// The page as shown, `dpi` pixels per inch.
-    static func image(of page: PDFPage, dpi: CGFloat, box: PDFDisplayBox = .cropBox) -> CGImage? {
+    /// The most pixels a picture of a page may have (about 145 MB in memory). An A3 page fits at 300 dpi; a larger
+    /// one, such as a poster, gets a lower resolution instead of running the app out of memory.
+    nonisolated static let maximumPixels: CGFloat = 36_000_000
+
+    /// `dpi`, or less when a page of `size` points would have more than `maximumPixels` at it.
+    nonisolated static func dpi(_ dpi: CGFloat, for size: CGSize, maximumPixels: CGFloat = maximumPixels) -> CGFloat {
+        let full = (size.width * dpi / 72) * (size.height * dpi / 72)
+        guard full > maximumPixels, full > 0 else { return dpi }
+        return max(1, (dpi * (maximumPixels / full).squareRoot()).rounded(.down))
+    }
+
+    /// The page as shown, `dpi` pixels per inch (less for a very large page, see `maximumPixels`).
+    static func image(of page: PDFPage, dpi wanted: CGFloat, box: PDFDisplayBox = .cropBox) -> CGImage? {
         let size = displayedSize(of: page, box: box)
+        let dpi = Self.dpi(wanted, for: size)
         let scale = dpi / 72
         let width = max(1, Int((size.width * scale).rounded())), height = max(1, Int((size.height * scale).rounded()))
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

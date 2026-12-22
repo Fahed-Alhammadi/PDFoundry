@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(DocumentStore.self) private var store
     @Environment(SignatureStore.self) private var signatures
+    @Environment(\.initialsStore) private var initials
     @AppStorage(SettingsKey.appearance) private var appearance = Appearance.system
     @AppStorage(SettingsKey.horizontalScroll) private var horizontalScroll = false
 
@@ -33,6 +34,15 @@ struct SettingsView: View {
                     } label: {
                         SettingsLabel("Signatures", symbol: "signature", color: Brand.ember)
                             .badge(signatures.signatures.count)
+                    }
+                    if let initials {
+                        NavigationLink {
+                            SavedSignaturesView()
+                                .environment(initials)
+                        } label: {
+                            SettingsLabel("Initials", symbol: "character", color: Brand.ember)
+                                .badge(initials.signatures.count)
+                        }
                     }
                     LabeledContent {
                         Text("\(kept.count) · \(storageUsed)")
@@ -81,21 +91,25 @@ struct SettingsLabel: View {
     }
 }
 
+/// The saved signatures or the saved initials, whichever store is in the environment.
 private struct SavedSignaturesView: View {
     @Environment(SignatureStore.self) private var signatures
     @State private var showPad = false
     @State private var imageSource: SignatureImageSource?
     @State private var picked: PickedSignatureImage?
 
+    private var isInitials: Bool { signatures.kind == .initials }
+
     var body: some View {
         Group {
             if signatures.signatures.isEmpty {
                 ContentUnavailableView {
-                    Label("No Signatures", systemImage: "signature")
+                    Label(isInitials ? "No Initials" : "No Signatures", systemImage: isInitials ? "characters.uppercase" : "signature")
                 } description: {
-                    Text("Draw your signature once, or use a picture of it, and reuse it in any document.")
+                    Text(isInitials ? "Draw your initials once, or use a picture of them, and reuse them in any document."
+                         : "Draw your signature once, or use a picture of it, and reuse it in any document.")
                 } actions: {
-                    Button("New Signature") { showPad = true }
+                    Button(signatures.kind.newTitle) { showPad = true }
                         .buttonStyle(.glassProminent)
                     ChooseSignatureImageMenu(source: $imageSource)
                         .buttonStyle(.glass)
@@ -104,12 +118,12 @@ private struct SavedSignaturesView: View {
                 SignatureList()
             }
         }
-        .navigationTitle("Signatures")
+        .navigationTitle(isInitials ? "Initials" : "Signatures")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ChooseSignatureImageMenu(source: $imageSource)
-                Button("New Signature", systemImage: "plus") { showPad = true }
+                Button(signatures.kind.newTitle, systemImage: "plus") { showPad = true }
             }
         }
         .signatureImagePicker(source: $imageSource) { picked = $0 }

@@ -42,7 +42,7 @@ MERGE AND SPLIT
 • Split a PDF into several, or extract pages into a new one
 
 EDIT
-• Highlight in four colours, underline or strike through text
+• Highlight in four colors, underline or strike through text
 • Type text anywhere on a page
 • Draw with your finger or Apple Pencil
 • Reorder, rotate, crop, duplicate, extract and delete pages
@@ -70,7 +70,7 @@ FILL IN AND SIGN
 • Drag the signature onto the line, resize it, and place it
 • Signed documents look the same in every PDF reader
 
-ORGANISE
+ORGANIZE
 • Pin, rename, duplicate, share, print and delete documents
 • Your documents live in the PDFoundry folder of the Files app, so they are easy to back up
 
@@ -112,10 +112,10 @@ Open a document. Bottom bar:
 On the page: tap a mark to move, resize or delete it; tap a comment to read or edit it; tap a form field to fill it in, or a signature field to sign it.
 Top right: Search, and the ... menu with Share, Print, Contents, Document Info, Make Searchable, Page Numbers, Watermark, Protect with Password (Remove Password on a protected file), Revert to Original.
 Tools tab: Scan Document, Create from Photos, Export as Images, Merge PDFs, Extract Pages, Split PDF, Password-protect, Compress, Redact, Make Searchable, Page Numbers, Watermark.
-Settings: Appearance, Scroll Pages Sideways, saved Signatures, About.
+Settings: Appearance, Scroll Pages Sideways, saved Signatures and Initials, About.
 
 QUICK TEST
-1. Open the sample. Markup: press and hold a sentence on page 2, tap Highlight and pick a colour. Tap Redact, drag over the account number, tap Apply, then Apply again to confirm (the page becomes an image).
+1. Open the sample. Markup: press and hold a sentence on page 2, tap Highlight and pick a color. Tap Redact, drag over the account number, tap Apply, then Apply again to confirm (the page becomes an image).
 2. Page 3: tap a box and type. Fill & Sign > Signature: draw one, drag it to the line, tap Place.
 3. ... > Make Searchable > Start: it reads the scanned page 4, and page 2 if you redacted it. Then search for "lighthouse" (page 4).
 4. Documents: press and hold the sample, Duplicate. Tools > Merge PDFs.
