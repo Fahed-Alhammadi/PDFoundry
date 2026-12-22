@@ -154,4 +154,4 @@ iPhone and iPad (TestFlight build of 1.1.0)
 - Interrupted saves are finished or undone safely (recovery copies on iOS and desktop).
 - Redo, Contents, Document Info, pinned files and Crop in the page organizer.
 
-Earlier releases are listed in the README's Status table and in the git history.
+Earlier releases are in the [list of releases](https://github.com/Fahed-Alhammadi/PDFoundry/releases) (desktop) and in the git history.

@@ -10,7 +10,7 @@ still exists there.
 
 | App | Supported | Where to get it |
 |---|---|---|
-| iPhone and iPad | Latest release | App Store / TestFlight |
+| iPhone and iPad | Latest beta | [TestFlight](https://testflight.apple.com/join/grpTscFZ) (not on the App Store yet) |
 | Android | Latest release | Google Play |
 | macOS, Windows and Linux | Latest release | [Releases](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) (updates itself) |
 
@@ -54,7 +54,7 @@ Out of scope:
 - problems that need a jailbroken or rooted device, or an unlocked device in the attacker's hands;
 - bugs in the operating system's own PDF, camera or scanner components (PDFKit, PdfRenderer, VisionKit, the Google
   Play services document scanner); please report those to Apple or Google;
-- password-protected PDFs opening read-only: this is intended, so their protection is never removed;
+- PDFs whose owner restricts changes opening read-only: this is intended, so those restrictions are not removed;
 - reports from automated scanners without a working example.
 
 ## How PDFoundry protects your documents
@@ -67,14 +67,14 @@ Out of scope:
   never installed.
 - **Documents and signatures are stored on the device**, protected by the device's own file encryption. A document
   leaves the app only when you share or print it.
-- **Minimal permissions.** On iPhone and iPad, the camera, asked only when you tap Scan Document. On Android and
-  on the desktop, none.
+- **Minimal permissions.** On iPhone and iPad, the camera, asked only when you tap Scan Document, and adding to
+  your photo library, asked only when you tap Save Image after Export as Images. On Android and on the desktop, none.
 
 ## Running PDFoundry safely
 
 - **Keep the app and your device updated.** On the desktop, leave **Automatic updates** on in Settings, or use
   **Check for updates** now and then.
-- **Get the app only from the places above:** the App Store or TestFlight link, Google Play, or this repository's
+- **Get the app only from the places above:** the TestFlight link, Google Play, or this repository's
   [Releases](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) page. Copies from elsewhere are not
   checked by us.
 - **Treat PDFs from strangers with care,** as with any file. PDFoundry runs no scripts inside PDFs, but a reader

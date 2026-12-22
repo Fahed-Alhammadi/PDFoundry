@@ -1,0 +1,52 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. Please do not attach private documents or signatures; a made-up PDF is best.
+        **For a security problem, do not go on here:** [report it privately](https://github.com/Fahed-Alhammadi/PDFoundry/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Version of PDFoundry
+      description: Settings, About PDFoundry. A tap or click on the version copies it.
+      placeholder: "3.0.1"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what did you get instead? A picture helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      placeholder: |
+        1. Open a PDF that has a form
+        2. Tap Fill & Sign
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which app?
+      options:
+        - iPhone or iPad
+        - Android
+        - Mac
+        - Windows
+        - Linux
+        - Website or documentation
+    validations:
+      required: true
+  - type: textarea
+    id: around
+    attributes:
+      label: What is around it?
+      description: The device and its system version, where the file is kept (on the device, iCloud Drive, Google Drive), and which program made the PDF.
