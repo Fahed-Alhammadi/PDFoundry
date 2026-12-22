@@ -86,7 +86,7 @@ struct FillSignMarksTests {
         model.pdfView = view
         model.toolMode = .fillSign
 
-        model.beginPlacingDate()
+        model.beginPlacing(text: ReaderModel.todayText())
         guard case .text(let text) = model.placement?.content else {
             Issue.record("the date is placed as text")
             return

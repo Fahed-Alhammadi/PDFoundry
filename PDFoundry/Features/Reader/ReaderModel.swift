@@ -327,11 +327,6 @@ final class ReaderModel {
         beginPlacing(signature: mark.image())
     }
 
-    /// Places today's date as text.
-    func beginPlacingDate() {
-        beginPlacing(text: Self.todayText())
-    }
-
     /// Today's date in the device's medium date style for its language and region ("Nov 27, 2026"), no time.
     nonisolated static func todayText(_ date: Date = .now, locale: Locale = .current) -> String {
         let formatter = DateFormatter()

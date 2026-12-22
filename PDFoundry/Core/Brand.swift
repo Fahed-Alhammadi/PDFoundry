@@ -19,12 +19,6 @@ enum AppInfo {
     static let feedback = URL(string: "https://github.com/Fahed-Alhammadi/PDFoundry/issues")!
     static let website = URL(string: "https://fahed-alhammadi.github.io/PDFoundry/")!
     static let privacy = URL(string: "https://fahed-alhammadi.github.io/PDFoundry/privacy.html")!
-    /// The App Store ID; the "Rate" row on About uses it.
-    static let appStoreID: String? = "6839300028"
-
-    static var reviewURL: URL? {
-        appStoreID.flatMap { URL(string: "https://apps.apple.com/app/id\($0)?action=write-review") }
-    }
 
     /// The version number only (X.Y.Z), read from the bundle; About never shows the build number.
     static var version: String {

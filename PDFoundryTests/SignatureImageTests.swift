@@ -1,3 +1,4 @@
+import PencilKit
 import Testing
 import UIKit
 @testable import PDFoundry
@@ -22,6 +23,22 @@ struct SignatureImageTests {
             }
         }
         return Bitmap(width: width, height: height, pixels: pixels)
+    }
+
+    /// Black or Blue applies to the whole signature, also to what was drawn before the colour was chosen.
+    @Test func anotherInkColourChangesEveryStrokeAlreadyDrawn() {
+        let drawing = PKDrawing(strokes: [
+            MarkupFixture.stroke(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 80, y: 40)),
+            MarkupFixture.stroke(from: CGPoint(x: 90, y: 40), to: CGPoint(x: 160, y: 10)),
+        ])
+        let blue = drawing.recolored(UIColor(red: 0.05, green: 0.2, blue: 0.62, alpha: 1))
+        #expect(blue.strokes.count == 2)
+        #expect(blue.bounds == drawing.bounds, "only the colour changes")
+        for stroke in blue.strokes {
+            var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+            stroke.ink.color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            #expect(abs(r - 0.05) < 0.02 && abs(g - 0.2) < 0.02 && abs(b - 0.62) < 0.02 && a == 1)
+        }
     }
 
     @Test func whitePaperBecomesTransparentAndBlackInkStaysOpaque() {

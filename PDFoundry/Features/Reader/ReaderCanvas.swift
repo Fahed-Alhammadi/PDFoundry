@@ -262,6 +262,10 @@ struct PlacementOverlay: View {
     @State private var dragStart: CGRect?
     @State private var resizeStart: CGRect?
 
+    /// Drags are measured in the overlay, which stays still. Measured in the item itself, which moves with the
+    /// finger, a drag comes out about half as long as it was.
+    private static let space = "placement"
+
     var body: some View {
         GeometryReader { proxy in
             let rect = placement.rect
@@ -298,6 +302,7 @@ struct PlacementOverlay: View {
                         .accessibilityLabel("Item to place. Drag to move.")
                 }
             }
+            .coordinateSpace(.named(Self.space))
             .onAppear {
                 guard placement.rect.isEmpty else { return }
                 placement.rect = Self.startRect(aspect: placement.aspect, in: proxy.size, avoiding: avoiding)
@@ -323,7 +328,7 @@ struct PlacementOverlay: View {
     }
 
     private func move(in size: CGSize) -> some Gesture {
-        DragGesture()
+        DragGesture(coordinateSpace: .named(Self.space))
             .onChanged { value in
                 let start = dragStart ?? placement.rect
                 dragStart = start
@@ -336,7 +341,7 @@ struct PlacementOverlay: View {
     }
 
     private func resize(in size: CGSize) -> some Gesture {
-        DragGesture()
+        DragGesture(coordinateSpace: .named(Self.space))
             .onChanged { value in
                 let start = resizeStart ?? placement.rect
                 resizeStart = start

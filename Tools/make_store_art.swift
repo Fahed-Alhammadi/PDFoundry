@@ -205,7 +205,7 @@ let phoneWidth = phoneHeight * 1320 / 2868
 let gap: CGFloat = 52
 let phonesWidth = phoneWidth * 3 + gap * 2
 var x = searchSafe.maxX - 30 - phonesWidth
-for name in ["08-signed.png", "01-library.png", "05-pages.png"] {
+for name in ["08-fill-sign.png", "01-library.png", "05-pages.png"] {
     search.phone(name, in: CGRect(x: x, y: searchSafe.minY + 20, width: phoneWidth, height: phoneHeight))
     x += phoneWidth + gap
 }

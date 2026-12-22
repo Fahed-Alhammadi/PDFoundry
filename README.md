@@ -29,7 +29,7 @@
 
 PDFoundry is a small PDF app that does a few jobs well: reading, merging and splitting, marking up and redacting, filling in forms, signing, password protection, and making scanned pages searchable. It works entirely on the device. The iPhone and iPad app is native Swift and the Android app is native Kotlin. The computer app is one app for Mac, Windows and Linux, built with Tauri: a small Rust app around the system's own web view.
 
-> **Status:** the desktop app and the [Android app](https://play.google.com/store/apps/details?id=io.pdfoundry.app) are released. The iPhone and iPad app is in App Store review; until it is public you can try it through the [TestFlight beta](https://testflight.apple.com/join/grpTscFZ). Most testing so far has been on simulators and emulators; see [Known limitations](#known-limitations).
+> **Status:** the desktop app and the [Android app](https://play.google.com/store/apps/details?id=io.pdfoundry.app) are released. The iPhone and iPad app is not on the App Store yet; until it is you can try it through the [TestFlight beta](https://testflight.apple.com/join/grpTscFZ). Most testing so far has been on simulators and emulators; see [Known limitations](#known-limitations).
 
 ## Why PDFoundry
 
@@ -62,7 +62,7 @@ PDFoundry is a small PDF app that does a few jobs well: reading, merging and spl
 | App | What it does | Get it |
 |---|---|---|
 | Android (8 or later) | Read, mark up, fill in, sign and organize PDFs; scan paper with Google's document scanner; every tool in the Tools tab | <a href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
-| iPhone and iPad (iOS 26 or later) | The same, with Apple Pencil, the document camera and Files integration | In App Store review. Try it now: [join the TestFlight beta](https://testflight.apple.com/join/grpTscFZ) |
+| iPhone and iPad (iOS 26 or later) | The same, with Apple Pencil, the document camera and Files integration | Not on the App Store yet. Try it now: [join the TestFlight beta](https://testflight.apple.com/join/grpTscFZ) |
 | Mac, Windows and Linux | The same tools on a computer, in one [Tauri](https://tauri.app) app; files open in place and are written when you choose Save | [Releases page](https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest) |
 
 ### Android
@@ -93,7 +93,7 @@ Install PDFoundry from [Google Play](https://play.google.com/store/apps/details?
   <img src="screenshots/ios/ipad-13/02-fill-sign.png" width="32%" alt="A form filled in and signed on iPad">
 </p>
 
-Version 1.1.0 is in App Store review. It needs iOS 26 or later; the App Store link will be added here once the app is approved.
+The app is not on the App Store yet. It needs iOS 26 or later; the App Store link will be added here once Apple has approved it.
 
 To test it before then, install Apple's TestFlight app and [join the PDFoundry beta](https://testflight.apple.com/join/grpTscFZ). Beta builds may be newer than the App Store version; send feedback with a screenshot from the TestFlight app.
 

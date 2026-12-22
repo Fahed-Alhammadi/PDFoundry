@@ -109,6 +109,7 @@ Open a document. Bottom bar:
 - Fill & Sign: Signature and Initials (draw one, or Choose Image), Text, Date, Check, Cross.
 - Pages: Rotate, Crop, Duplicate, Extract, Delete; drag to reorder; + adds a blank page.
 - Undo, Redo.
+On the page: tap a mark to move, resize or delete it; tap a comment to read or edit it; tap a form field to fill it in, or a signature field to sign it.
 Top right: Search, and the ... menu with Share, Print, Contents, Document Info, Make Searchable, Page Numbers, Watermark, Protect with Password (Remove Password on a protected file), Revert to Original.
 Tools tab: Scan Document, Create from Photos, Export as Images, Merge PDFs, Extract Pages, Split PDF, Password-protect, Compress, Redact, Make Searchable, Page Numbers, Watermark.
 Settings: Appearance, Scroll Pages Sideways, saved Signatures, About.

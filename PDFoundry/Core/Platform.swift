@@ -51,13 +51,6 @@ extension NSValue {
     }
 }
 
-/// The system clipboard.
-enum PlatformPasteboard {
-    static func copy(_ text: String) {
-        UIPasteboard.general.string = text
-    }
-}
-
 /// Makes `ctx` the current graphics context while `draw` runs, so UIKit drawing (`setFill`, text and image
 /// drawing) goes into it.
 nonisolated func withGraphicsContext(_ ctx: CGContext, _ draw: () -> Void) {

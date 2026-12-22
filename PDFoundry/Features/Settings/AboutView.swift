@@ -17,9 +17,6 @@ struct AboutView: View {
             Section("Support") {
                 LinkRow(title: "Help and documentation", symbol: "book", url: AppInfo.help)
                 LinkRow(title: "Send feedback", symbol: "bubble.left.and.text.bubble.right", url: AppInfo.feedback)
-                if let review = AppInfo.reviewURL {
-                    LinkRow(title: "Rate \(AppInfo.name)", symbol: "star", url: review)
-                }
             }
 
             Section("Project") {

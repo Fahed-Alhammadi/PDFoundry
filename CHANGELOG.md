@@ -13,6 +13,9 @@ iPhone and iPad
 - Fixed: **Contents** led to the wrong page after Redact or Make Searchable had replaced a page, also in the saved file.
 - Fixed: **Make Searchable** said "Every page already has text" for a scanned page that had been on screen, so it could not be started.
 - When adding to Photos is turned off, Export as Images says the pictures weren't saved and offers **Open Settings**.
+- Fixed: choosing Black or Blue after drawing a signature or initials did not change what was already drawn.
+- Fixed: a signature, text or mark being placed followed the finger only about half the way, when moved and when resized.
+- About no longer has a **Rate PDFoundry** row: its link leads nowhere until the app is on the App Store.
 - A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.
 
 ## Desktop 3.0.1 (2026-12-21)

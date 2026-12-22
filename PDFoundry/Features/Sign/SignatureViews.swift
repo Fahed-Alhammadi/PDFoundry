@@ -210,11 +210,21 @@ struct SignaturePad: View {
     private func rendered() -> UIImage? {
         guard !drawing.strokes.isEmpty else { return nil }
         var image: UIImage?
-        let captured = drawing
+        // The colour is for the whole signature, whatever was chosen while a stroke was drawn.
+        let captured = drawing.recolored(ink.color)
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
             image = captured.image(from: captured.bounds.insetBy(dx: -6, dy: -6), scale: 3)
         }
         return image
+    }
+}
+
+extension PKDrawing {
+    /// The same strokes in another ink colour.
+    func recolored(_ color: UIColor) -> PKDrawing {
+        PKDrawing(strokes: strokes.map { stroke in
+            PKStroke(ink: PKInk(stroke.ink.inkType, color: color), path: stroke.path, transform: stroke.transform, mask: stroke.mask)
+        })
     }
 }
 
@@ -236,18 +246,29 @@ private struct SignatureCanvas: UIViewRepresentable {
 
     func updateUIView(_ canvas: PKCanvasView, context: Context) {
         canvas.tool = PKInkingTool(.pen, color: color, width: 4)
-        if canvas.drawing != drawing {
+        // Two drawings that differ only in colour count as equal, and the canvas doesn't redraw strokes it already
+        // shows. So a new colour is noticed by itself, and the canvas is emptied first (without telling the pad).
+        if context.coordinator.color != color {
+            context.coordinator.color = color
+            canvas.delegate = nil
+            canvas.drawing = PKDrawing()
+            canvas.drawing = drawing.recolored(color)
+            canvas.delegate = context.coordinator
+        } else if canvas.drawing != drawing {
             canvas.drawing = drawing
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(drawing: $drawing) }
+    func makeCoordinator() -> Coordinator { Coordinator(drawing: $drawing, color: color) }
 
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         private let drawing: Binding<PKDrawing>
+        /// The ink colour the canvas shows now.
+        var color: UIColor
 
-        init(drawing: Binding<PKDrawing>) {
+        init(drawing: Binding<PKDrawing>, color: UIColor) {
             self.drawing = drawing
+            self.color = color
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
