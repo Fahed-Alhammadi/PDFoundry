@@ -11,7 +11,8 @@ struct OCRSheet: View {
     @State private var outcome: String?
     @State private var errorMessage: String?
 
-    private var pages: Int { model.pagesNeedingText.count }
+    /// The pages without text; nil until they are counted.
+    @State private var pages: Int?
 
     var body: some View {
         NavigationStack {
@@ -49,12 +50,16 @@ struct OCRSheet: View {
                         dismiss()
                     }
                 }
-                if outcome == nil, progress == nil, pages > 0 {
+                if outcome == nil, progress == nil, let pages, pages > 0 {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Start", action: start)
+                        Button("Start") { start(pages) }
                     }
                 }
             }
+        }
+        .task {
+            pages = await model.countPagesNeedingText()
+            if pages == nil { outcome = "The pages couldn't be checked, so nothing was changed." }
         }
         .interactiveDismissDisabled(progress != nil)
         .alert("Couldn't Read the Pages", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
@@ -66,6 +71,7 @@ struct OCRSheet: View {
 
     private var headline: String {
         if let outcome { return outcome }
+        guard let pages else { return "Checking the pages…" }
         switch pages {
         case 0: return "Every page already has text."
         case 1: return "1 page has no text yet and will be read."
@@ -73,7 +79,7 @@ struct OCRSheet: View {
         }
     }
 
-    private func start() {
+    private func start(_ pages: Int) {
         progress = (0, pages)
         task = Task {
             do {

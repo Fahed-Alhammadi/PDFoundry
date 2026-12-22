@@ -1,6 +1,5 @@
 import PhotosUI
 import SwiftUI
-import VisionKit
 
 /// The Tools tab: a grid of whole-file tools, grouped.
 struct ToolsView: View {
@@ -9,7 +8,7 @@ struct ToolsView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showScanner = false
-    @State private var cameraBlocked = false
+    @State private var scanProblem: ScanProblem?
     @State private var showPhotoPicker = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var picker: PickerRequest?
@@ -25,8 +24,6 @@ struct ToolsView: View {
     @State private var errorMessage: String?
     @State private var confirmationTask: Task<Void, Never>?
 
-    private let scanAvailable = VNDocumentCameraViewController.isSupported
-
     private var columns: [GridItem] {
         if sizeClass == .regular {
             return [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16, alignment: .top)]
@@ -38,13 +35,13 @@ struct ToolsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
-                    ForEach(ToolSection.shown(scanAvailable: scanAvailable)) { section in
+                    ForEach(ToolSection.allCases) { section in
                         VStack(alignment: .leading, spacing: 12) {
                             Text(section.title)
                                 .font(.title3.weight(.semibold))
                                 .accessibilityAddTraits(.isHeader)
                             LazyVGrid(columns: columns, spacing: 14) {
-                                ForEach(section.tools(scanAvailable: scanAvailable)) { tool in
+                                ForEach(section.tools) { tool in
                                     Button { run(tool) } label: {
                                         ToolTile(tool: tool, tint: section.tint)
                                     }
@@ -68,13 +65,13 @@ struct ToolsView: View {
             photoItems = []
             perform { confirm(created: try await store.createFromPhotos(items)) }
         }
-        .fullScreenCover(isPresented: $showScanner, onDismiss: { cameraBlocked = CameraAccess.isBlocked }) {
+        .fullScreenCover(isPresented: $showScanner, onDismiss: { scanProblem = .current }) {
             DocumentScanner { images in
                 perform { confirm(created: try await store.createFromScan(images)) }
             }
             .ignoresSafeArea()
         }
-        .cameraBlockedAlert(isPresented: $cameraBlocked)
+        .scanProblemAlert($scanProblem)
         .sheet(item: $picker, onDismiss: openChosen) { request in
             DocumentPicker(
                 title: request.tool.title,
@@ -157,7 +154,9 @@ struct ToolsView: View {
 
     private func run(_ tool: PDFTool) {
         switch tool {
-        case .scan: if CameraAccess.isBlocked { cameraBlocked = true } else { showScanner = true }
+        case .scan:
+            scanProblem = .current
+            showScanner = scanProblem == nil
         case .photos: showPhotoPicker = true
         default: picker = PickerRequest(tool: tool)
         }

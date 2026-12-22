@@ -86,7 +86,7 @@ enum ReaderTool: Identifiable, Hashable {
     var id: Self { self }
 }
 
-/// The groups on the Tools tab. A group without tools yet is not shown.
+/// The groups on the Tools tab.
 enum ToolSection: CaseIterable, Identifiable {
     case create, combine, protect, enhance
 
@@ -111,12 +111,8 @@ enum ToolSection: CaseIterable, Identifiable {
         }
     }
 
-    /// The tools in this group. Scan is left out where the device can't scan documents.
-    func tools(scanAvailable: Bool) -> [PDFTool] {
-        PDFTool.allCases.filter { $0.section == self && ($0 != .scan || scanAvailable) }
-    }
-
-    static func shown(scanAvailable: Bool) -> [ToolSection] {
-        allCases.filter { !$0.tools(scanAvailable: scanAvailable).isEmpty }
+    /// The tools in this group, the same on every device: a tool the device can't use says why when it is tapped.
+    var tools: [PDFTool] {
+        PDFTool.allCases.filter { $0.section == self }
     }
 }

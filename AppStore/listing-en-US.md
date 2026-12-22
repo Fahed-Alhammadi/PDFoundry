@@ -32,40 +32,46 @@ READ
 • Open PDFs from Files, Mail, Safari or any app's share sheet
 • Search the text of a document
 • Scroll pages vertically or sideways
+• Jump through the table of contents of PDFs that have one
 • Scan paper with the camera, or build a PDF from your photos
 • Make scanned pages searchable: text recognition reads English and Arabic, fully offline
 
-MERGE
+MERGE AND SPLIT
 • Select two or more documents and join them into one
 • Drag the files into the order you want before merging
+• Split a PDF into several, or extract pages into a new one
 
 EDIT
 • Highlight in four colours, underline or strike through text
 • Type text anywhere on a page
 • Draw with your finger or Apple Pencil
-• Reorder, rotate, duplicate, extract and delete pages
+• Reorder, rotate, crop, duplicate, extract and delete pages
 • Add blank pages
 • Add rectangles, ellipses, lines and arrows, and leave comments as sticky notes
 • Every mark is a real PDF annotation that other PDF apps show. Tap it later, even after reopening the file, to move, resize or delete it
-• Undo your last change
+• Undo and redo, or revert to the document as it was when you opened it
+• Edit the title, author, subject and keywords
 • Add page numbers or a watermark
 
 REDACT
 • Draw boxes over anything, or select text, then Apply
 • Each redacted page becomes an image, so the hidden text is really gone from the file
 
-EXPORT AND COMPRESS
+PROTECT, EXPORT AND COMPRESS
+• Protect a PDF with a password, or remove one you know
 • Save pages as PNG or JPEG images, at screen or print quality
 • Make a smaller copy of a PDF; the text stays selectable
 
-SIGN
-• Draw your signature once and reuse it
+FILL IN AND SIGN
+• Fill in PDF forms: tap a field and type, or tick a box
+• Add your initials, the date, a check mark or a cross
+• Draw your signature once and reuse it, or use a picture of it
 • Choose black or blue ink
 • Drag the signature onto the line, resize it, and place it
 • Signed documents look the same in every PDF reader
 
 ORGANISE
-• Rename, duplicate, share, print and delete documents
+• Pin, rename, duplicate, share, print and delete documents
 • Your documents live in the PDFoundry folder of the Files app, so they are easy to back up
 
 PRIVATE BY DESIGN
@@ -92,19 +98,36 @@ PDFoundry is open source under the MIT License.
 
 **Notes for the reviewer:**
 
-PDFoundry works fully on the device. It has no account, no server and makes no network requests. Every feature is in the build itself and available to everyone from the first launch: nothing is unlocked later, by date, by region or remotely. The source code is public at https://github.com/Fahed-Alhammadi/PDFoundry.
+PDFoundry works fully on the device: no account, no server, no network requests. All features are available from the first launch and none are switched on later. Source code: https://github.com/Fahed-Alhammadi/PDFoundry
 
-How to test:
-1. Launch the app. The Documents tab already holds a sample document, "Welcome to PDFoundry". No setup is needed.
-2. Read: tap the document to open it. Tap the magnifying glass to search.
-3. Markup: tap Markup in the bottom bar. Press and hold text to select it, then pick Highlight. Try Shapes (draw a rectangle), Comment, or Draw. Tap a placed shape later to move, resize or delete it.
-4. Fill & Sign: tap Fill & Sign, then Signature. Draw a signature, use it, drag it into place and tap Place. Text, Date and the check mark work the same way.
-5. Redact: in Markup choose Redact, drag a box over a line of text, then tap Apply. Search for a word from that line: it is gone.
-6. Pages: tap Pages to reorder, rotate, duplicate, extract or delete pages.
-7. Tools tab: Merge PDFs (first press and hold the sample in Documents and choose Duplicate, then pick both and tap Merge), Split PDF, Extract Pages, Compress, Export as Images, Protect with Password, Make Searchable, Page Numbers and Watermark.
-8. Delete: in Documents, press and hold a document and choose Delete.
+The sample "Welcome to PDFoundry" in Documents (4 pages; if an earlier build was installed, the newest of the two) has everything needed to try each feature: text (page 2), a form (page 3), a scanned page (page 4) and a table of contents.
 
-Permissions: the camera and adding to the photo library. The system asks for the camera only when the user taps "+" then "Scan Document", and for adding to the photo library only when the user taps Save Image in the share sheet after Tools > Export as Images. If camera access was turned off, tapping Scan Document shows a short message with an Open Settings button instead. There is no onboarding or pre-permission screen. Photos are chosen with the system photo picker, which needs no permission.
+ALL FEATURES AND WHERE THEY ARE
+Documents: + has Open from Files, Scan Document, Create from Photos. Press and hold a document: Open, Pin, Rename, Duplicate, Merge with Others, Share, Delete. Select: merge, share or delete several.
+Open a document. Bottom bar:
+- Markup: Highlight, Underline, Strikethrough, Text, Draw, Shapes, Comment, Redact.
+- Fill & Sign: Signature and Initials (draw one, or Choose Image), Text, Date, Check, Cross.
+- Pages: Rotate, Crop, Duplicate, Extract, Delete; drag to reorder; + adds a blank page.
+- Undo, Redo.
+Top right: Search, and the ... menu with Share, Print, Contents, Document Info, Make Searchable, Page Numbers, Watermark, Protect with Password (Remove Password on a protected file), Revert to Original.
+Tools tab: Scan Document, Create from Photos, Export as Images, Merge PDFs, Extract Pages, Split PDF, Password-protect, Compress, Redact, Make Searchable, Page Numbers, Watermark.
+Settings: Appearance, Scroll Pages Sideways, saved Signatures, About.
+
+QUICK TEST
+1. Open the sample. Markup: press and hold a sentence on page 2, tap Highlight and pick a colour. Tap Redact, drag over the account number, tap Apply, then Apply again to confirm (the page becomes an image).
+2. Page 3: tap a box and type. Fill & Sign > Signature: draw one, drag it to the line, tap Place.
+3. ... > Make Searchable > Start: it reads the scanned page 4, and page 2 if you redacted it. Then search for "lighthouse" (page 4).
+4. Documents: press and hold the sample, Duplicate. Tools > Merge PDFs.
+
+WHAT DEPENDS ON THE DEVICE OR FILE
+- Scan Document needs a camera that can scan. Where there is none it is still listed and says so.
+- Contents is always listed; a PDF without one says so.
+- PDFs whose owner forbids changes open read-only, with a notice.
+- Files opened from the Files app stay where they are: their menu offers Save a Copy in PDFoundry and Remove from PDFoundry instead of Rename, Duplicate, Share and Delete.
+- Changes save automatically. If another app changed the file, the app asks: Save a Copy, Reload or Replace. An interrupted save can be undone at the next launch.
+
+PERMISSIONS
+Nothing is asked at launch. Camera: asked by the system after tapping Scan Document. Adding to Photos: asked after Tools > Export as Images > Export > Save Image. After a refusal the app says so and offers Open Settings. Photos and files are picked with the system pickers.
 
 **Contact:** fill in your name, phone and email in App Store Connect.
 

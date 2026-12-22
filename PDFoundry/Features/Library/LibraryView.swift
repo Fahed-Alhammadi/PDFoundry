@@ -16,7 +16,7 @@ struct LibraryView: View {
 
     @State private var showImporter = false
     @State private var showScanner = false
-    @State private var cameraBlocked = false
+    @State private var scanProblem: ScanProblem?
     @State private var showPhotoPicker = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var mergeCandidates: [PDFItem]?
@@ -58,13 +58,13 @@ struct LibraryView: View {
             photoItems = []
             perform { try await store.createFromPhotos(items) }
         }
-        .fullScreenCover(isPresented: $showScanner, onDismiss: { cameraBlocked = CameraAccess.isBlocked }) {
+        .fullScreenCover(isPresented: $showScanner, onDismiss: { scanProblem = .current }) {
             DocumentScanner { images in
                 perform { try await store.createFromScan(images) }
             }
             .ignoresSafeArea()
         }
-        .cameraBlockedAlert(isPresented: $cameraBlocked)
+        .scanProblemAlert($scanProblem)
         .sheet(item: Binding(get: { mergeCandidates.map(MergeRequest.init) }, set: { mergeCandidates = $0?.items })) { request in
             MergeSheet(items: request.items) { ordered, name, deleteOriginals in
                 perform {
@@ -270,10 +270,9 @@ struct LibraryView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Add", systemImage: "plus") {
                     Button("Open from Files", systemImage: "folder") { showImporter = true }
-                    if VNDocumentCameraViewController.isSupported {
-                        Button("Scan Document", systemImage: "document.viewfinder") {
-                            if CameraAccess.isBlocked { cameraBlocked = true } else { showScanner = true }
-                        }
+                    Button("Scan Document", systemImage: "document.viewfinder") {
+                        scanProblem = .current
+                        showScanner = scanProblem == nil
                     }
                     Button("Create from Photos", systemImage: "photo.on.rectangle") { showPhotoPicker = true }
                 }
@@ -483,26 +482,60 @@ struct MergeSheet: View {
 
 // MARK: - Scanner
 
-/// Camera access, checked only when the user taps Scan. Nothing is asked here: the document camera asks itself.
-enum CameraAccess {
-    static var isBlocked: Bool {
+/// Why Scan Document can't start, checked only when the user taps it. Nothing is asked here: the document camera
+/// asks for camera access itself.
+enum ScanProblem: Equatable {
+    /// The device has no camera that can scan documents.
+    case unsupported
+    /// Camera access was turned off.
+    case cameraOff
+
+    static func find(isSupported: Bool, isBlocked: Bool) -> ScanProblem? {
+        if !isSupported { return .unsupported }
+        return isBlocked ? .cameraOff : nil
+    }
+
+    static var current: ScanProblem? {
         let status = AVCaptureDevice.authorizationStatus(for: .video)
-        return status == .denied || status == .restricted
+        return find(isSupported: VNDocumentCameraViewController.isSupported, isBlocked: status == .denied || status == .restricted)
+    }
+
+    var title: String {
+        switch self {
+        case .unsupported: "Scanning isn't available here"
+        case .cameraOff: "Camera access is off"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .unsupported: "This device has no camera that can scan documents. Use Create from Photos to make a PDF from pictures instead."
+        case .cameraOff: "PDFoundry needs the camera to scan paper. You can turn it on in Settings."
+        }
     }
 }
 
 extension View {
-    /// Shown only after camera access was turned off: says why Scan can't work and offers Settings.
-    func cameraBlockedAlert(isPresented: Binding<Bool>) -> some View {
-        alert("Camera access is off", isPresented: isPresented) {
-            Button("Open Settings") {
-                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    /// Says why Scan Document can't start, and offers Settings when that is where to change it.
+    func scanProblemAlert(_ problem: Binding<ScanProblem?>) -> some View {
+        alert(problem.wrappedValue?.title ?? "",
+              isPresented: Binding(get: { problem.wrappedValue != nil }, set: { if !$0 { problem.wrappedValue = nil } }),
+              presenting: problem.wrappedValue) { problem in
+            if problem == .cameraOff {
+                Button("Open Settings", action: openAppSettings)
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("OK", role: .cancel) {}
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("PDFoundry needs the camera to scan paper. You can turn it on in Settings.")
+        } message: { problem in
+            Text(problem.message)
         }
     }
+}
+
+/// PDFoundry's own page in the Settings app.
+func openAppSettings() {
+    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
 }
 
 /// The system document camera. It asks for camera access itself, when the user taps Scan.

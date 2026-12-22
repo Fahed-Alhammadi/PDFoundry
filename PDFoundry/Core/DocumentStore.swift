@@ -652,8 +652,12 @@ final class DocumentStore {
     private func seedWelcomeGuideIfNeeded() {
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: SettingsKey.didSeedWelcome) else { return }
-        defaults.set(true, forKey: SettingsKey.didSeedWelcome)
-        try? PDFOperations.welcomeGuide().write(to: uniqueURL(named: "Welcome to PDFoundry"), options: .atomic)
+        do {
+            try WelcomeGuide.data().write(to: uniqueURL(named: "Welcome to PDFoundry"), options: .atomic)
+            defaults.set(true, forKey: SettingsKey.didSeedWelcome)
+        } catch {
+            // Not marked as done (the disk may be full): it is tried again at the next launch.
+        }
     }
 
     @concurrent

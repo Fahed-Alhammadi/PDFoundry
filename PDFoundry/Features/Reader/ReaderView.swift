@@ -31,6 +31,7 @@ struct ReaderView: View {
     /// The user tried to leave while the edits weren't saved: once the question is answered, the reader closes.
     @State private var leaveAfterResolving = false
     @State private var showContents = false
+    @State private var barHeight: CGFloat = 0
     @State private var showInfo = false
 
     init(url: URL) {
@@ -46,7 +47,9 @@ struct ReaderView: View {
                 || model.saveProblem != nil)
             .toolbar(.hidden, for: .tabBar)
             .toolbar { toolbar }
-            .safeAreaInset(edge: .bottom) { bottomBar }
+            .safeAreaInset(edge: .bottom) {
+                bottomBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+            }
             .sheet(isPresented: $showPages) {
                 PageOrganizerView(model: model)
                     .presentationSizing(.page)
@@ -307,7 +310,7 @@ struct ReaderView: View {
             lockedView
         } else {
             ZStack {
-                PDFKitView(model: model, horizontal: horizontalScroll)
+                PDFKitView(model: model, horizontal: horizontalScroll, barHeight: barHeight)
 
                 BoxOverlay(model: model)
                 if model.mode == .reading, model.selectedAnnotation != nil {
@@ -522,9 +525,7 @@ struct ReaderView: View {
                     if let url = model.temporaryCopy() { shared = SharedFile(url: url) }
                 }
                 Button("Print", systemImage: "printer") { model.printDocument() }
-                if !model.outline.isEmpty {
-                    Button("Contents", systemImage: "list.bullet.indent") { showContents = true }
-                }
+                Button("Contents", systemImage: "list.bullet.indent") { showContents = true }
                 Button("Document Info", systemImage: "info.circle") { showInfo = true }
                 if model.canEdit {
                     Divider()
