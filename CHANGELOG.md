@@ -26,13 +26,24 @@ iPhone and iPad
 - About no longer has a **Rate PDFoundry** row: its link leads nowhere until the app is on the App Store.
 - A PDF sent from another app that can't be opened now says so, with its name and the reason, and offers **Open from Files**. Before, nothing happened.
 
-Desktop
+## Desktop 3.0.2, Android 1.3.2 (2026-12-23)
 
-- Fixed on Linux: selected text, and the highlight, underline, strikethrough or redaction made from it, could sit up to several letters beside the words. The further along a line, the more it was off.
+**Selected text on Linux lines up with the words, and Android shows the whole page count.**
+
+**Check your documents (Linux):** if you redacted text by selecting it in an earlier desktop version on Linux, check that the black areas cover the right words.
+
+Linux
+
+- Fixed: selected text, and the highlight, underline, strikethrough or redaction made from it, could sit up to several letters beside the words. The further along a line, the more it was off.
+
+Mac and Windows
+
+- Nothing changes for you in this release, except the version number.
 
 Android
 
 - Fixed: the bottom left corner of a document's card cut into the page count.
+- Newer versions of Google's building blocks for the app's screens (AndroidX Activity, Lifecycle and Core).
 
 ## Desktop 3.0.1 (2026-12-21)
 

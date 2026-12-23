@@ -1,4 +1,7 @@
-PDFoundry 3.0.1 for Mac, Windows and Linux:
+PDFoundry 3.0.2 for Mac, Windows and Linux:
+• Linux: selecting, highlighting or redacting text now covers exactly the words you chose. Before, it could sit a few letters beside them. If you redacted selected text on Linux, check those documents.
+
+From 3.0.1:
 • Updates now come only through PDFoundry's own updater, the same on every computer.
 
 From 3.0.0:
