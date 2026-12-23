@@ -92,7 +92,7 @@ export class ToolsView {
       if (tool === 'images') return void (await this.library.createFromImages());
       if (tool === 'merge') {
         const files = await pickDocuments({
-          title: 'Merge PDFs', mode: 'several', action: 'Next',
+          title: 'Merge PDFs', mode: 'several', action: 'Next', open: this.host.openFile(),
           hint: 'Choose two or more files, in the order to join them. The files themselves are not changed.',
           browse: async () => {
             const result = await api.openDialog(); // opened files join the recent list, as with Open
@@ -113,7 +113,7 @@ export class ToolsView {
         export: 'Choose the PDF whose pages to save as pictures. It is not changed, and it is not opened.',
       };
       const picked = await pickDocuments({
-        title: name, mode: 'one', hint: hints[tool]!,
+        title: name, mode: 'one', hint: hints[tool]!, open: this.host.openFile(),
         browse: () => api.pickPdf(name), // read once; not added to the recent list
       });
       if (!picked) return;
@@ -140,7 +140,7 @@ export class ToolsView {
    */
   private async inReader(tool: ReaderTool): Promise<void> {
     const picked = await pickDocuments({
-      title: TOOLS.find((t) => t.id === tool)!.title, mode: 'one', hint: READER_HINTS[tool],
+      title: TOOLS.find((t) => t.id === tool)!.title, mode: 'one', hint: READER_HINTS[tool], open: this.host.openFile(),
       browse: async () => {
         const result = await api.openDialog(); // opened in place: it joins the recent list, as with Open
         for (const error of result.errors) toast(error, true);
@@ -156,7 +156,7 @@ export class ToolsView {
    */
   private async protect(): Promise<void> {
     const picked = await pickDocuments({
-      title: 'Password-protect', mode: 'one',
+      title: 'Password-protect', mode: 'one', open: this.host.openFile(),
       hint: 'Choose the PDF to protect. The file itself is changed: from then on it needs the password to open.',
       browse: async () => {
         const result = await api.openDialog(); // opened in place: it joins the recent list, as with Open

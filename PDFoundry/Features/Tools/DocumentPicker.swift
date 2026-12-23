@@ -168,7 +168,7 @@ struct DocumentPicker: View {
         if opensInPlace, notice != nil {
             // Already says which files couldn't be opened.
         } else if let first = locked.first {
-            notice = locked.count == 1 ? lockedNotice(first) : "\(locked.count) files are password protected, so they can't be merged. Use More › Remove Password first."
+            notice = locked.count == 1 ? lockedNotice(first) : "\(locked.count) files are password protected, so their pages can't be added to another PDF. Use More › Remove Password first."
         } else {
             notice = items.count < urls.count ? "Some files couldn't be read as PDFs." : nil
         }
@@ -215,7 +215,7 @@ struct DocumentPicker: View {
                     .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.quaternary) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).lineLimit(1)
-                    Text([item.detail, item.location].compactMap(\.self).joined(separator: " · "))
+                    Text([item.detail, item.place].compactMap(\.self).joined(separator: " · "))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

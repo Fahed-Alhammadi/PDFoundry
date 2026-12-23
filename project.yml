@@ -65,6 +65,19 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: io.pdfoundry.app.tests
+  PDFoundryUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - PDFoundryUITests
+    dependencies:
+      - target: PDFoundry
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.pdfoundry.app.uitests
+        # XCTestCase itself is not on the main actor.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
 schemes:
   PDFoundry:
     build:
@@ -76,3 +89,4 @@ schemes:
       config: Debug
       targets:
         - PDFoundryTests
+        - PDFoundryUITests

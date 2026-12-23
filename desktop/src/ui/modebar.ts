@@ -56,7 +56,7 @@ export type ModeBarActions = {
 
 function tool(name: string, label: string, onclick: (e: MouseEvent) => void, options: { disabled?: boolean; pressed?: boolean; menu?: boolean; title?: string } = {}): HTMLButtonElement {
   return h('button.tool', {
-    type: 'button', disabled: options.disabled, onclick, title: options.title,
+    type: 'button', disabled: options.disabled, onclick, title: options.title ?? label,
     'aria-pressed': options.pressed === undefined ? undefined : String(options.pressed),
     'aria-haspopup': options.menu ? 'menu' : undefined,
   }, icon(name, 22), h('span.tool-label', label, options.menu ? icon('caret', 12) : null));

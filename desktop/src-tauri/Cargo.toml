@@ -54,6 +54,10 @@ tauri-plugin-updater = { version = "2.14.1", default-features = false, features 
 # The package download itself (updater.rs), so it goes to a file with a size limit; the updater plugin's own client.
 reqwest = { version = "0.13.5", default-features = false }
 
+# Extended attributes and access lists of a file that is saved (store.rs). Tauri and the standard library use it too.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 # Debug builds only use these (dev.rs: the screenshots take a picture of the web view). They are the web view crates
 # Tauri itself is built on, at the same versions, so nothing new is downloaded or shipped.
 [target.'cfg(target_os = "macos")'.dependencies]

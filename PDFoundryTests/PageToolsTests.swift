@@ -187,6 +187,10 @@ struct PageToolsTests {
         return try MarkupFixture.write(data, named: name, in: folder)
     }
 
+    private func compress(_ url: URL, password: String? = nil, level: Compress.Level = .smaller) async throws -> Data? {
+        try await Compress.run(data: try Data(contentsOf: url), password: password, level: level, name: "Test")
+    }
+
     @Test func compressSmallerKeepsTextSourceUnchanged() async throws {
         let url = try photoPDF()
         let original = try Data(contentsOf: url)
@@ -197,7 +201,7 @@ struct PageToolsTests {
                                                                 PDFDocumentWriteOption.optimizeImagesForScreenOption: true])
         #expect(Double(withOptions?.count ?? 0) > Double(original.count) * 0.95)
 
-        let result = try #require(try await Compress.run(url, password: nil))
+        let result = try #require(try await compress(url))
         #expect(Double(result.count) < Double(original.count) * 0.95, "\(result.count) vs \(original.count)")
         let compressed = try #require(PDFDocument(data: result))
         #expect(compressed.string?.contains("Holiday photos") == true, "text stays text")
@@ -208,13 +212,13 @@ struct PageToolsTests {
         let after = try #require(PageImage.image(of: firstAfter, dpi: 36))
         #expect(MarkupFixture.difference(before, after) < 0.05)
 
-        let smallest = try #require(try await Compress.run(url, password: nil, level: .smallest))
+        let smallest = try #require(try await compress(url, level: .smallest))
         #expect(smallest.count < result.count)
     }
 
     @Test func compressNoGainReturnsNil() async throws {
         let url = try MarkupFixture.write(MarkupFixture.textPDF(["Only words here"]), named: "Words.pdf", in: folder)
-        #expect(try await Compress.run(url, password: nil) == nil)
+        #expect(try await compress(url) == nil)
         #expect(Compress.noGainMessage == "This file is already as small as it can be.")
     }
 
@@ -224,8 +228,8 @@ struct PageToolsTests {
         let document = try #require(PDFDocument(url: source))
         #expect(document.write(to: url, withOptions: PDFOperations.writeOptions(password: "zip-it")))
 
-        await #expect(throws: PDFoundryError.self) { try await Compress.run(url, password: nil) }
-        let result = try #require(try await Compress.run(url, password: "zip-it"))
+        await #expect(throws: PDFoundryError.self) { try await compress(url) }
+        let result = try #require(try await compress(url, password: "zip-it"))
         let compressed = try #require(PDFDocument(data: result))
         #expect(compressed.isEncrypted && compressed.isLocked)
         #expect(compressed.unlock(withPassword: "zip-it"))
@@ -244,7 +248,7 @@ struct PageToolsTests {
 
     @Test func exportNamesAndCount() async throws {
         let url = try blank(pages: 12)
-        let document = try #require(PDFDocument(url: url))
+        let document = try Data(contentsOf: url)
         let files = try await ExportImages.run(document, pages: Array(0..<12), png: true, dpi: 300, baseName: "Report")
         defer { ExportImages.cleanUp(files) }
         #expect(files.map(\.lastPathComponent) == (1...12).map { String(format: "Report page %02d.png", $0) })
@@ -260,7 +264,7 @@ struct PageToolsTests {
 
     @Test func exportOfAShortFileIsNotPadded() async throws {
         let url = try blank(pages: 3, rotation: 90)
-        let document = try #require(PDFDocument(url: url))
+        let document = try Data(contentsOf: url)
         let files = try await ExportImages.run(document, pages: [0], png: true, dpi: 150, baseName: "Short")
         defer { ExportImages.cleanUp(files) }
         #expect(files.map(\.lastPathComponent) == ["Short page 1.png"])

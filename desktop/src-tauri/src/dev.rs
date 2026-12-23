@@ -45,6 +45,11 @@ fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(resolve)
 }
 
+pub fn test_run() -> bool {
+    let tests = ["PDFOUNDRY_SELFTEST", "PDFOUNDRY_SHOTS", "PDFOUNDRY_REOPEN"];
+    tests.iter().any(|name| env_path(name).is_some())
+}
+
 /// Registers the development commands for the window and remembers the data folder.
 pub fn setup<R: Runtime>(app: &tauri::App<R>, folder: PathBuf) -> tauri::Result<()> {
     app.add_capability(
@@ -74,8 +79,7 @@ pub fn window<'a, R: Runtime, M: Manager<R>>(
     let builder = builder
         .data_directory(data.join("WebView"))
         .incognito(cfg!(target_os = "macos"));
-    let tests = ["PDFOUNDRY_SELFTEST", "PDFOUNDRY_SHOTS", "PDFOUNDRY_REOPEN"];
-    if tests.iter().any(|name| env_path(name).is_some()) {
+    if test_run() {
         builder.inner_size(TEST_WINDOW.0, TEST_WINDOW.1).resizable(false)
     } else {
         builder
@@ -86,8 +90,7 @@ pub fn window<'a, R: Runtime, M: Manager<R>>(
 /// a test window opens behind the windows the developer is working in, so the run would stall. Test runs keep it
 /// running at full speed. A private WebKit switch, so debug builds only (this module) and only when it is there.
 pub fn keep_awake<R: Runtime>(window: &WebviewWindow<R>) {
-    let tests = ["PDFOUNDRY_SELFTEST", "PDFOUNDRY_SHOTS", "PDFOUNDRY_REOPEN"];
-    if !tests.iter().any(|name| env_path(name).is_some()) {
+    if !test_run() {
         return;
     }
     #[cfg(target_os = "macos")]
@@ -167,11 +170,12 @@ pub fn dev_read(path: String) -> Result<Response, String> {
     fs::read(path).map(Response::new).map_err(|e| e.to_string())
 }
 
-/// The `call` names of this module: `devCapture` name, `devDone` result.
+/// The `call` names of this module: `devCapture` name, `devMenu` (what the menu bar shows), `devDone` result.
 pub fn call<R: Runtime>(app: &AppHandle<R>, name: &str, args: &Value) -> Option<Result<Value, String>> {
     let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
     match name {
         "devCapture" => Some(capture_to_file(app, arg(0).as_str().unwrap_or("")).map(|_| Value::Null)),
+        "devMenu" => Some(Ok(crate::menu::describe(app))),
         "devDone" => {
             done(app, arg(0));
             Some(Ok(Value::Null))

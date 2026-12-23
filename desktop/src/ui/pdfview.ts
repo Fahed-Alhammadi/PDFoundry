@@ -1,11 +1,16 @@
 // Showing PDFs with pdf.js: opening (with a password when needed), page sizes, rendering and text search.
 // Everything pdf.js loads at run time (worker, character maps, fonts, decoders) ships inside the app.
 import * as pdfjs from 'pdfjs-dist';
-import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
+import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask } from 'pdfjs-dist';
+import { findText } from '../core/find.ts';
+import type { PieceRange } from '../core/find.ts';
+import type { PagePoint, PageRect } from '../core/geometry.ts';
+import { findDestination } from '../core/outline.ts';
+import { h } from './dom.ts';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.mjs', location.href).toString();
 
-export type { PDFDocumentProxy, PDFPageProxy };
+export type { PDFDocumentProxy, PDFPageProxy, RenderTask };
 export type Size = { width: number; height: number };
 
 export class PasswordNeeded extends Error {}
@@ -54,13 +59,15 @@ export async function pageSizes(doc: PDFDocumentProxy): Promise<Size[]> {
  * Draws page `index` (0-based) into `canvas`, `width` CSS pixels wide. Returns the task so it can be cancelled.
  * Form fields are drawn as they are saved (their appearances), unless `forms` is given: then they are left to the
  * form layer (`renderFormLayer`), and `forms` collects the pictures of checkboxes and radio buttons it needs.
+ * `turn`: degrees to turn the page further, clockwise.
  */
-export async function renderPage(doc: PDFDocumentProxy, index: number, canvas: HTMLCanvasElement, width: number, pixelRatio = window.devicePixelRatio || 1, forms?: Map<string, HTMLCanvasElement>): Promise<RenderTask> {
+export async function renderPage(doc: PDFDocumentProxy, index: number, canvas: HTMLCanvasElement, width: number, pixelRatio = window.devicePixelRatio || 1, forms?: Map<string, HTMLCanvasElement>, turn = 0): Promise<RenderTask> {
   const page = await doc.getPage(index + 1);
-  const base = page.getViewport({ scale: 1 });
+  const rotation = (page.rotate + turn) % 360;
+  const base = page.getViewport({ scale: 1, rotation });
   // Sharp on high-density screens, but never more than ~16 megapixels per page.
   const scale = Math.min((width / base.width) * pixelRatio, Math.sqrt(16_000_000 / (base.width * base.height)));
-  const viewport = page.getViewport({ scale });
+  const viewport = page.getViewport({ scale, rotation });
   canvas.width = Math.round(viewport.width);
   canvas.height = Math.round(viewport.height);
   const task = page.render({
@@ -86,7 +93,7 @@ export type Widget = {
   readOnly?: boolean;
 };
 
-// Links in a form layer are not followed (the window never navigates); only the fields are put in it.
+// The form layer holds only the fields: links are the reader's own (`pageLinks`), and the window never navigates.
 const noLinks = {
   externalLinkEnabled: false,
   addLinkAttributes: () => {},
@@ -108,7 +115,10 @@ export async function renderFormLayer(doc: PDFDocumentProxy, index: number, cont
   // Form widgets, and the marks pdf.js draws on canvases of their own instead of on the page's picture (comments, and
   // anything marked "no rotate"): only this layer puts those canvases on the page, so without them they never show.
   const all = await page.getAnnotations({ intent: 'display' });
-  const widgets = all.filter((a) => a.annotationType === pdfjs.AnnotationType.WIDGET);
+  // pdf.js shows a field's printed text (`textContent`) rather than what was typed since: without it, a page drawn again
+  // after typing would show the old text.
+  const widgets = all.filter((a) => a.annotationType === pdfjs.AnnotationType.WIDGET)
+    .map((a) => (doc.annotationStorage.has(a.id) ? { ...a, textContent: undefined } : a));
   const ownCanvas = all.filter((a) => a.annotationType !== pdfjs.AnnotationType.WIDGET && a.hasOwnCanvas && forms.has(a.id));
   const annotations = [...widgets, ...ownCanvas];
   const pictures = ownCanvas.map((a) => [a, forms.get(a.id)] as const);
@@ -180,44 +190,123 @@ export async function thumbnail(bytes: Uint8Array, width = 360): Promise<{ url: 
   }
 }
 
-export type Match = { page: number; rects: { x: number; y: number; width: number; height: number }[] };
+/** A match on a page (0-based): a box, as fractions of the page, for each piece of text it is made of. */
+export type Match = { page: number; rects: PageRect[] };
 
-/** Pages whose text contains `query` (ignoring case), with where each match sits as fractions of the page. */
-export async function search(doc: PDFDocumentProxy, query: string): Promise<Match[]> {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
+/** Every place `query` is in the document, in reading order (see core/find.ts). `stopped`: no longer wanted. */
+export async function search(doc: PDFDocumentProxy, query: string, stopped: () => boolean = () => false): Promise<Match[]> {
   const matches: Match[] = [];
-  for (let n = 1; n <= doc.numPages; n++) {
-    const page = await doc.getPage(n);
-    const viewport = page.getViewport({ scale: 1 });
-    const content = await page.getTextContent();
-    const rects: Match['rects'] = [];
-    for (const item of content.items) {
-      if (!('str' in item) || !item.str) continue;
-      const text = item.str.toLowerCase();
-      for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + needle.length)) {
-        // The item's box in page space, narrowed to the matched characters by their share of the string.
-        const start = (at / text.length) * item.width;
-        const length = (needle.length / text.length) * item.width;
-        const height = item.height || Math.hypot(item.transform[2], item.transform[3]);
-        const angle = Math.atan2(item.transform[1], item.transform[0]);
-        const x = item.transform[4] + Math.cos(angle) * start;
-        const y = item.transform[5] + Math.sin(angle) * start;
-        const corners = [
-          [x, y - height * 0.2],
-          [x + Math.cos(angle) * length - Math.sin(angle) * height, y + Math.sin(angle) * length + Math.cos(angle) * height],
-        ].map(([px, py]) => viewport.convertToViewportPoint(px, py));
-        const left = Math.min(corners[0][0], corners[1][0]);
-        const top = Math.min(corners[0][1], corners[1][1]);
-        rects.push({
-          x: left / viewport.width,
-          y: top / viewport.height,
-          width: Math.abs(corners[0][0] - corners[1][0]) / viewport.width,
-          height: Math.abs(corners[0][1] - corners[1][1]) / viewport.height,
-        });
-      }
-    }
-    if (rects.length) matches.push({ page: n - 1, rects });
+  if (!query.trim()) return matches;
+  for (let index = 0; index < doc.numPages; index++) {
+    matches.push(...(await searchPage(doc, index, query)));
+    if (stopped()) return [];
   }
   return matches;
+}
+
+/** Every place `query` is on page `index` (0-based). */
+export async function searchPage(doc: PDFDocumentProxy, index: number, query: string): Promise<Match[]> {
+  const page = await doc.getPage(index + 1);
+  const viewport = page.getViewport({ scale: 1 });
+  const { items, styles } = await page.getTextContent();
+  const pieces = items.filter((item) => 'str' in item);
+  const found = findText(pieces, query);
+  if (!found.length) return [];
+  const shares = measureText(page, pieces, styles, found.flat());
+  /** The box in page space of some of a piece's characters. */
+  const box = (range: PieceRange): PageRect => {
+    const item = pieces[range.piece];
+    const [start, end] = shares.get(range)!.map((share) => share * item.width);
+    const height = item.height || Math.hypot(item.transform[2], item.transform[3]);
+    const angle = Math.atan2(item.transform[1], item.transform[0]);
+    /** A place `along` the line and `up` from it. */
+    const at = (along: number, up: number) => [
+      item.transform[4] + Math.cos(angle) * along - Math.sin(angle) * up,
+      item.transform[5] + Math.sin(angle) * along + Math.cos(angle) * up,
+    ];
+    return displayedBox(viewport, [...at(start, height * -0.2), ...at(end, height)]);
+  };
+  return found.map((ranges) => ({ page: index, rects: ranges.map(box) }));
+}
+
+/**
+ * Where each range starts and ends, as shares of its piece's width from the left. pdf.js gives only the width of a whole
+ * piece, so the web view lays the pieces out, out of sight: narrow and wide letters, joined ones and text from right to
+ * left then all count as they are. The font is the one the page is drawn with; until a page with that font has been
+ * drawn it is a similar one, and the places are a little less exact.
+ */
+function measureText(page: PDFPageProxy, pieces: { str: string; dir: string; fontName: string }[], styles: Record<string, { fontFamily: string }>, ranges: PieceRange[]): Map<PieceRange, [number, number]> {
+  const lines = new Map<number, HTMLElement>();
+  for (const { piece } of ranges) {
+    if (lines.has(piece)) continue;
+    const { str, dir, fontName } = pieces[piece];
+    const line = h('span', { dir }, str);
+    const font = page.commonObjs.has(fontName) ? page.commonObjs.get(fontName) : null;
+    line.style.fontFamily = font?.systemFontInfo?.css || `"${fontName}", ${styles[fontName]?.fontFamily ?? 'sans-serif'}`;
+    line.style.fontWeight = font?.black ? '900' : font?.bold ? 'bold' : 'normal';
+    line.style.fontStyle = font?.italic ? 'italic' : 'normal';
+    lines.set(piece, line);
+  }
+  const ruler = h('div.text-ruler', { 'aria-hidden': 'true' }, ...lines.values());
+  document.body.append(ruler);
+  const shares = new Map<PieceRange, [number, number]>();
+  for (const range of ranges) {
+    const line = lines.get(range.piece)!;
+    const part = document.createRange();
+    part.setStart(line.firstChild!, range.from);
+    part.setEnd(line.firstChild!, range.to);
+    const [all, box] = [line.getBoundingClientRect(), part.getBoundingClientRect()];
+    shares.set(range, all.width ? [(box.left - all.left) / all.width, (box.right - all.left) / all.width] : [0, 1]);
+  }
+  ruler.remove();
+  return shares;
+}
+
+/** A box in the page's own coordinates (two opposite corners) as fractions of the page as it is shown. */
+function displayedBox(viewport: PageViewport, [x1, y1, x2, y2]: number[]): PageRect {
+  const [ax, ay] = viewport.convertToViewportPoint(x1, y1);
+  const [bx, by] = viewport.convertToViewportPoint(x2, y2);
+  return { x: Math.min(ax, bx) / viewport.width, y: Math.min(ay, by) / viewport.height, width: Math.abs(ax - bx) / viewport.width, height: Math.abs(ay - by) / viewport.height };
+}
+
+/** A link on a page: where it is, and its web or mail address, or its place in this document. */
+export type PageLink = { rect: PageRect; url?: string; dest?: string | unknown[]; action?: string };
+
+/** The page's links that PDFoundry can follow. */
+export async function pageLinks(doc: PDFDocumentProxy, index: number): Promise<PageLink[]> {
+  const page = await doc.getPage(index + 1);
+  const viewport = page.getViewport({ scale: 1 });
+  return (await page.getAnnotations({ intent: 'display' }))
+    .filter((a) => a.annotationType === pdfjs.AnnotationType.LINK && (a.url ? /^(https?|mailto):/i.test(a.url) : a.dest || a.action))
+    .map((a) => ({ rect: displayedBox(viewport, a.rect), url: a.url, dest: a.dest, action: a.action }));
+}
+
+/** Where a link inside the document goes: the page (0-based) and how far down it (0 to 1; null: its top). */
+export async function linkTarget(doc: PDFDocumentProxy, link: PageLink, from: number): Promise<{ page: number; y: number | null } | null> {
+  const named: Record<string, number> = { NextPage: from + 1, PrevPage: from - 1, FirstPage: 0, LastPage: doc.numPages - 1 };
+  if (link.action) return named[link.action] >= 0 && named[link.action] < doc.numPages ? { page: named[link.action], y: null } : null;
+  const found = await findDestination(doc as never, link.dest ?? null);
+  if (!found || found.page < 0 || found.page >= doc.numPages) return null;
+  const [, how, first, second] = found.dest as [unknown, { name?: string } | undefined, unknown, unknown];
+  const top = how?.name === 'XYZ' ? second : how?.name === 'FitH' || how?.name === 'FitBH' ? first : null;
+  if (typeof top !== 'number') return { page: found.page, y: null };
+  const viewport = (await doc.getPage(found.page + 1)).getViewport({ scale: 1 });
+  const y = viewport.convertToViewportPoint(how?.name === 'XYZ' && typeof first === 'number' ? first : 0, top)[1] / viewport.height;
+  return { page: found.page, y: Math.min(1, Math.max(0, y)) };
+}
+
+/** Is there an annotation other than a link or a form field at a point of the page, give or take `slack` (all in fractions)? */
+export async function annotationAt(doc: PDFDocumentProxy, index: number, point: PagePoint, slack: PagePoint): Promise<boolean> {
+  const page = await doc.getPage(index + 1);
+  const viewport = page.getViewport({ scale: 1 });
+  const { LINK, WIDGET } = pdfjs.AnnotationType;
+  return (await page.getAnnotations({ intent: 'display' })).some((a) => {
+    if (a.annotationType === LINK || a.annotationType === WIDGET || !a.rect) return false;
+    return within(displayedBox(viewport, a.rect), point, slack);
+  });
+}
+
+/** Is `point` in `rect`, give or take `slack`? */
+export function within(rect: PageRect, point: PagePoint, slack: PagePoint): boolean {
+  return point.x >= rect.x - slack.x && point.x <= rect.x + rect.width + slack.x && point.y >= rect.y - slack.y && point.y <= rect.y + rect.height + slack.y;
 }

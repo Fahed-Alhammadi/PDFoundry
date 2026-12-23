@@ -13,6 +13,8 @@ struct CompressView: View {
     @State private var source = ToolSource()
     @State private var level = Compress.Level.smaller
     @State private var isWorking = false
+    /// The work, so Cancel stops it; what it has written so far is removed.
+    @State private var task: Task<Void, Never>?
     @State private var result: String?
     @State private var errorMessage: String?
 
@@ -27,7 +29,10 @@ struct CompressView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button(result == nil ? "Cancel" : "Done") { dismiss() }
+                        Button(result == nil ? "Cancel" : "Done") {
+                            task?.cancel()
+                            dismiss()
+                        }
                     }
                     if source.pageCount != nil, result == nil {
                         ToolbarItem(placement: .confirmationAction) {
@@ -38,6 +43,8 @@ struct CompressView: View {
                 }
         }
         .task { await source.load(item) }
+        .interactiveDismissDisabled(isWorking)
+        .onDisappear { task?.cancel() }
         .alert("Couldn't Compress", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -82,18 +89,19 @@ struct CompressView: View {
     private func compress() {
         guard let data = source.data else { return }
         isWorking = true
-        Task {
+        task = Task {
             defer { isWorking = false }
             do {
                 guard let smaller = try await Compress.run(data: data, password: source.password, level: level, name: item.name) else {
                     result = Compress.noGainMessage
                     return
                 }
+                try Task.checkCancellation()
                 let saved = try await store.saveCompressed(smaller, named: item.name)
                 result = "\(Self.size(data.count)) → \(Self.size(smaller.count)). Saved as “\(saved.name)” in Documents."
                 onSaved(saved)
             } catch {
-                errorMessage = error.localizedDescription
+                if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
         }
     }

@@ -34,4 +34,17 @@ nonisolated final class FileAccess: Sendable {
             return data
         }
     }
+
+    /// Copies a file through a file coordinator in the same way. The copy can be read while the device is locked.
+    static func copyCoordinated(_ url: URL, to copy: URL) -> Bool {
+        with(url) {
+            var isCopied = false
+            var error: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { source in
+                isCopied = (try? FileManager.default.copyItem(at: source, to: copy)) != nil
+            }
+            try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: copy.path)
+            return isCopied
+        }
+    }
 }

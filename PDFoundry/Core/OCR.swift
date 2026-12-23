@@ -112,23 +112,6 @@ enum OCR {
         return results
     }
 
-    /// Recognises the text on `pages` and puts the rebuilt pages in place, carrying each page's annotations over.
-    /// Returns how many pages got text. When cancelled, `document` is left exactly as it was.
-    @discardableResult
-    static func run(_ document: PDFDocument, pages: [Int], progress: (Int, Int) -> Void) async throws -> Int {
-        let rebuilt = try await rebuild(document, pages: pages, progress: progress)
-        for (index, page) in rebuilt {
-            guard let old = document.page(at: index) else { continue }
-            for annotation in old.annotations {
-                old.removeAnnotation(annotation)
-                page.addAnnotation(annotation)
-            }
-            document.removePage(at: index)
-            document.insert(page, at: index)
-        }
-        return rebuilt.count
-    }
-
     /// Draws, reads and rebuilds one page away from the main thread: the new page's PDF bytes, or nil when no text
     /// was found.
     @concurrent

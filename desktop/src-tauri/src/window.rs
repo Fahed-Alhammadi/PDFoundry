@@ -1,19 +1,18 @@
-// The window's life (main.ts's window handling): its title, the question before it closes, PDFs the system hands
-// over ("Open with", a second launch, a drop on the window) and the welcome guide on the first start.
+// The window's life (main.ts's window handling): its title, its place on the screen, the question before it closes,
+// files the system hands over ("Open with", a second launch, a drop on the window) and the welcome guide on the first
+// start.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use serde_json::{json, Value};
+use tauri::{LogicalPosition, LogicalSize, Monitor, PhysicalPosition, Position, Runtime, WebviewWindow};
 
 use crate::commands::{AppState, Fifo, Job, OpenDocument};
-use crate::store::{resolve, Store};
+use crate::store::{resolve, Place, Store};
 
 /// The title bar: the open document's name (with "(edited)" where the system shows no edited mark), then the app.
 pub fn window_title(file: Option<&str>, edited: bool, mac: bool) -> String {
-    let name = file
-        .and_then(|f| Path::new(f).file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = file.map(file_name).unwrap_or_default();
     if name.is_empty() {
         return "PDFoundry".into();
     }
@@ -21,20 +20,119 @@ pub fn window_title(file: Option<&str>, edited: bool, mac: bool) -> String {
     format!("{name}{mark} - PDFoundry")
 }
 
-fn is_pdf_name(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+fn file_name(file: &str) -> String {
+    Path::new(file)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
-/// The PDFs on a command line ("Open with", a second launch): every argument after the program that names an
-/// existing `.pdf` file, made absolute against the folder it was started in.
-pub fn pdfs_from_argv(argv: &[String], cwd: &Path) -> Vec<String> {
-    pdfs(argv.iter().skip(1).map(|arg| cwd.join(arg)))
+/// The window's size on the first start, without the frame.
+pub const SIZE: (f64, f64) = (1100.0, 760.0);
+
+/// A screen, or the window on it: left, top, width, height.
+type Area = (f64, f64, f64, f64);
+
+/// Places are kept in the coordinates that mean the same on every screen: points on macOS, pixels elsewhere.
+fn position(at: &PhysicalPosition<i32>, scale: f64) -> (f64, f64) {
+    let scale = if cfg!(target_os = "macos") { scale } else { 1.0 };
+    (f64::from(at.x) / scale, f64::from(at.y) / scale)
 }
 
-/// The PDFs among files the system named (macOS hands them over as file URLs: `RunEvent::Opened`).
-pub fn pdfs(paths: impl Iterator<Item = PathBuf>) -> Vec<String> {
+fn area(screen: &Monitor) -> Area {
+    let (x, y) = position(screen.position(), screen.scale_factor());
+    let scale = if cfg!(target_os = "macos") {
+        screen.scale_factor()
+    } else {
+        1.0
+    };
+    let size = screen.size();
+    (x, y, f64::from(size.width) / scale, f64::from(size.height) / scale)
+}
+
+/// Can the window be seen and moved there: is enough of its top edge on one of the screens?
+pub fn reachable(place: &Place, screens: &[Area]) -> bool {
+    screens.iter().any(|&(x, y, width, height)| {
+        let across = (place.x + place.width).min(x + width) - place.x.max(x);
+        across >= 120.0 && place.y >= y - 10.0 && place.y <= y + height - 60.0
+    })
+}
+
+/// What to keep when the window closes. `now`: where it is, unless it fills the screen: then that screen and its size
+/// from before are kept, for when the user makes it smaller again (a little in from the corner). Minimized or in full screen says nothing about its place.
+pub fn next_place(before: Option<Place>, now: Place, hidden: bool) -> Option<Place> {
+    if hidden || now.width < 1.0 || now.height < 1.0 {
+        return before;
+    }
+    if !now.maximized {
+        return Some(now);
+    }
+    let (width, height) = before.map_or(SIZE, |b| (b.width, b.height));
+    Some(Place {
+        x: now.x + 40.0,
+        y: now.y + 40.0,
+        width,
+        height,
+        maximized: true,
+    })
+}
+
+/// Keeps the window's place for the next start. Not on the main thread, which answers these questions.
+pub fn keep_place<R: Runtime>(state: &AppState, window: &WebviewWindow<R>) {
+    let now = || -> tauri::Result<(Place, bool)> {
+        let scale = window.scale_factor()?;
+        let (x, y) = position(&window.outer_position()?, scale);
+        let size = window.inner_size()?.to_logical::<f64>(scale);
+        let place = Place {
+            x,
+            y,
+            width: size.width,
+            height: size.height,
+            maximized: window.is_maximized()?,
+        };
+        Ok((place, window.is_minimized()? || window.is_fullscreen()?))
+    };
+    let Ok((now, hidden)) = now() else {
+        return;
+    };
+    let store = state.store();
+    let before = store.place();
+    let next = next_place(before, now, hidden);
+    if let (Some(place), true) = (next, next != before) {
+        if let Err(e) = store.set_place(place) {
+            eprintln!("pdfoundry: the window's place could not be kept: {e}");
+        }
+    }
+}
+
+/// Puts the new window (not shown yet) where it was at the last close, if that screen is still there.
+pub fn restore_place<R: Runtime>(window: &WebviewWindow<R>, place: Place) -> tauri::Result<()> {
+    let screens: Vec<Area> = window.available_monitors()?.iter().map(area).collect();
+    if reachable(&place, &screens) {
+        window.set_position(if cfg!(target_os = "macos") {
+            Position::Logical(LogicalPosition::new(place.x, place.y))
+        } else {
+            Position::Physical(PhysicalPosition::new(place.x as i32, place.y as i32))
+        })?;
+        window.set_size(LogicalSize::new(place.width, place.height))?;
+    }
+    if place.maximized {
+        window.maximize()?;
+    }
+    Ok(())
+}
+
+/// The files on a command line ("Open with", a second launch): every argument after the program that names an
+/// existing file, made absolute against the folder it was started in. One that is not a PDF is refused, by name, when
+/// it is opened.
+pub fn files_from_argv(argv: &[String], cwd: &Path) -> Vec<String> {
+    files(argv.iter().skip(1).map(|arg| cwd.join(arg)))
+}
+
+/// The existing files among those the system named (macOS hands them over as file URLs: `RunEvent::Opened`).
+pub fn files(paths: impl Iterator<Item = PathBuf>) -> Vec<String> {
     paths
-        .filter(|path| is_pdf_name(path) && path.is_file())
+        .filter(|path| path.is_file())
         .map(|path| resolve(path).to_string_lossy().into_owned())
         .collect()
 }
@@ -79,11 +177,12 @@ pub enum CloseQuestion {
 }
 
 impl CloseQuestion {
-    pub fn message(self) -> &'static str {
+    pub fn message(self, document: &OpenDocument) -> String {
+        let name = document.file.as_deref().map(file_name).unwrap_or_default();
         match self {
-            CloseQuestion::Redactions => "Apply the redactions?",
+            CloseQuestion::Redactions => format!("Apply the redactions in “{name}”?"),
             CloseQuestion::Save => {
-                "Do you want to save the changes you made?\n\nYour changes will be lost if you don’t save them."
+                format!("Save the changes to “{name}”?\n\nYour changes will be lost if you don’t save them.")
             }
         }
     }

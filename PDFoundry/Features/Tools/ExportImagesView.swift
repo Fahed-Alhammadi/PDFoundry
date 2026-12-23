@@ -11,6 +11,9 @@ struct ExportImagesView: View {
     @State private var source = ToolSource()
     @State private var plan: ExportPlan?
     @State private var isWorking = false
+    /// The work, so Cancel stops it; what it has written so far is removed.
+    @State private var task: Task<Void, Never>?
+    @State private var progress: (done: Int, total: Int)?
     @State private var shared: [URL]?
     @State private var errorMessage: String?
     /// Save Image was chosen but adding to Photos is turned off: said once the share sheet has closed.
@@ -24,7 +27,10 @@ struct ExportImagesView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                        Button("Cancel") {
+                            task?.cancel()
+                            dismiss()
+                        }
                     }
                     if plan != nil {
                         ToolbarItem(placement: .confirmationAction) {
@@ -50,6 +56,8 @@ struct ExportImagesView: View {
         } message: {
             Text("The pictures weren't saved. Turn on Photos for PDFoundry in Settings, or export again and choose Save to Files.")
         }
+        .interactiveDismissDisabled(isWorking)
+        .onDisappear { task?.cancel() }
         .alert("Couldn't Export", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -100,7 +108,11 @@ struct ExportImagesView: View {
 
             Section {
                 if isWorking {
-                    ProgressView("Making pictures…")
+                    if let progress {
+                        ProgressView("Making picture \(progress.done + 1) of \(progress.total)…", value: Double(progress.done), total: Double(progress.total))
+                    } else {
+                        ProgressView("Making pictures…")
+                    }
                 } else if let error = plan.wrappedValue.error {
                     Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
                 } else if let summary = plan.wrappedValue.summary {
@@ -113,16 +125,18 @@ struct ExportImagesView: View {
     }
 
     private func export() {
-        guard let plan, case .success(let pages) = plan.chosen, let data = source.data,
-              let document = PDFDocument(data: data) else { return }
-        if document.isLocked, let password = source.password { _ = document.unlock(withPassword: password) }
+        guard let plan, case .success(let pages) = plan.chosen, let data = source.data else { return }
         isWorking = true
-        Task {
-            defer { isWorking = false }
+        task = Task {
+            defer {
+                isWorking = false
+                progress = nil
+            }
             do {
-                shared = try await ExportImages.run(document, pages: pages, png: plan.png, dpi: plan.dpi, baseName: item.name)
+                shared = try await ExportImages.run(data, password: source.password, pages: pages, png: plan.png, dpi: plan.dpi,
+                                                    baseName: item.name) { done, total in progress = (done, total) }
             } catch {
-                errorMessage = error.localizedDescription
+                if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
         }
     }

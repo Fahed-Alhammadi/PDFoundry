@@ -4,7 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy policy · PDFoundry</title>
+<meta name="description" content="What PDFoundry keeps on your device, what it never does, and how to delete everything. No account, no analytics, no ads.">
+<meta property="og:title" content="Privacy policy · PDFoundry">
+<meta property="og:description" content="What PDFoundry keeps on your device, what it never does, and how to delete everything.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://fahed-alhammadi.github.io/PDFoundry/privacy.html">
+<meta property="og:image" content="https://fahed-alhammadi.github.io/PDFoundry/assets/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PDFoundry: a page with a highlight, a redaction and a signature, next to the app on a computer and an iPhone">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://fahed-alhammadi.github.io/PDFoundry/privacy.html">
 <link rel="icon" href="assets/icon.png">
+<link rel="apple-touch-icon" href="assets/icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -17,15 +29,21 @@
 
 <main class="policy">
   <h1>Privacy policy</h1>
-  <p class="updated">Last updated: 22 December 2026</p>
+  <p class="updated">Last updated: 23 December 2026</p>
 
   <p>PDFoundry does not collect, store or share any personal data. The app works entirely on your device. This policy covers PDFoundry for iPhone, iPad, Android, Mac, Windows and Linux.</p>
 
   <h2>Your documents</h2>
-  <p>PDFs you import, scan or create are stored only on your device: in PDFoundry's folder in the Files app on iPhone and iPad, and in the app's own storage on Android. On iPhone and iPad, a PDF you open with Open from Files stays where you keep it (for example On My iPhone or iCloud Drive) and changes are saved back to the same file; the app keeps only a link to it. On Android, a PDF you open with Open PDF stays where you keep it and changes are saved back to the same file; the app keeps a working copy in its own storage. On a computer, PDFoundry opens your files where you keep them and saves changes back to the same file; it keeps only a list of recently opened and pinned files. Nothing is ever uploaded. A document leaves the app only when you choose to share or print it.</p>
+  <p>PDFs you import, scan or create are stored only on your device: in PDFoundry's folder in the Files app on iPhone and iPad, and in the app's own storage on Android. On iPhone and iPad, a PDF you open with Open from Files stays where you keep it (for example On My iPhone or iCloud Drive) and changes are saved back to the same file; the app keeps a link to it and, only while it saves, a copy of the old version, so that an interrupted save can be undone. On Android, a PDF you open with Open PDF stays where you keep it and changes are saved back to the same file; the app keeps a working copy in its own storage. On a computer, PDFoundry opens your files where you keep them and saves changes back to the same file; it keeps a list of recently opened and pinned files, and recovery copies of unsaved changes (see below). For each document, the app also remembers the page you read last. PDFoundry never uploads anything. A document leaves the app only when you choose to share or print it.</p>
+
+  <h2>Recovery copies on computers</h2>
+  <p>On a Mac, Windows and Linux, a document changes only when you press Save. So that a crash does not lose your work, PDFoundry keeps a copy of the open document with its unsaved changes in the app's data folder on your computer, a few seconds after each edit. The copy is deleted when you save the document or choose not to save it. If the app closed before that, the copy stays until you open PDFoundry again and choose Recover or Discard; a recovered copy is deleted once you save the document or choose not to. PDFoundry never keeps a recovery copy of a document you opened with a password.</p>
 
   <h2>Your signatures</h2>
   <p>Signatures and initials you save are stored only on your device, in the app's private storage, and are protected by the device's file encryption. You can delete them at any time: signatures in Settings, and signatures or initials in the list that opens when you add one to a document. On iPhone and iPad, initials are in Settings too.</p>
+
+  <h2>Backups of your phone</h2>
+  <p>On Android, PDFoundry's documents and signatures are left out of Google's cloud backup. When you set up a new phone directly from the old one, they may move to it in that transfer. Versions up to 1.3.2 did not leave them out: a Google backup made with one of them may still contain them until your phone makes the next one. On iPhone and iPad, if you back up your device with iCloud or a computer, Apple's backup can include the documents and signatures stored in PDFoundry. PDFoundry has no part in these backups and cannot see them.</p>
 
   <h2>Camera</h2>
   <p>On iPhone and iPad, PDFoundry asks for camera access only when you tap Scan Document. The camera is used to scan paper into a PDF. Scans stay on your device.</p>
@@ -43,7 +61,15 @@
   <p>On a Mac, Windows and Linux, the desktop app checks for a new version about once a day, and when you ask it to in Settings. To do that it reads a small file (latest.json) from the latest release on GitHub, where PDFoundry's releases are published, and downloads the update from there. Every update is signed, and the app checks the signature before installing it. As with any website, GitHub sees your IP address when the app does this; <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a> applies to that. On every computer, PDFoundry sends nothing about you or your documents. This is the only time the desktop app uses the internet, and you can switch the daily check off in Settings under Automatic updates.</p>
 
   <h2>Deleting your data</h2>
-  <p>Delete a document or signature in the app to remove it. Deleting the app removes everything it stored.</p>
+  <p>Delete a document or signature in the app to remove it. A file you opened from another place stays there.</p>
+  <p>On iPhone, iPad and Android, deleting the app removes everything it stored on the device.</p>
+  <p>On a computer, removing the app can leave its data folder behind, with your saved signatures, the list of recent files and any recovery copy. To remove that too, close PDFoundry, then:</p>
+  <ul>
+    <li><strong>Mac:</strong> move PDFoundry to the Trash. In the Finder, choose Go, then Go to Folder, and delete these: <code>~/Library/Application Support/io.pdfoundry.desktop</code>, <code>~/Library/Caches/io.pdfoundry.desktop</code>, <code>~/Library/WebKit/io.pdfoundry.desktop</code> and <code>~/Library/Preferences/io.pdfoundry.desktop.plist</code>.</li>
+    <li><strong>Windows:</strong> uninstall PDFoundry and tick the box to delete the application data. If you did not, delete the folders <code>%APPDATA%\io.pdfoundry.desktop</code> and <code>%LOCALAPPDATA%\io.pdfoundry.desktop</code>.</li>
+    <li><strong>Linux:</strong> remove the package or the AppImage, then delete the folders <code>~/.local/share/io.pdfoundry.desktop</code> and <code>~/.cache/io.pdfoundry.desktop</code>.</li>
+  </ul>
+  <p>Versions before 1.1 kept a copy of every document in that folder, under Documents. If you used one of them, move the PDFs you want to keep first.</p>
 
   <h2>Changes</h2>
   <p>If this policy changes, the new version will be published on this page with a new date.</p>

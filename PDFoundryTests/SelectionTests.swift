@@ -69,11 +69,11 @@ struct SelectionTests {
 
         model.select(at: viewCentre(of: stamp, in: view))
         #expect(model.selectedAnnotation?.annotation === stamp)
-        #expect(model.selectionIsMovable)
+        #expect(model.selectedAnnotation?.isMovable == true)
 
-        model.moveSelected(to: original.offsetBy(dx: 40, dy: -60))
-        #expect(stamp.bounds == original.offsetBy(dx: 40, dy: -60))
-        model.moveSelected(to: CGRect(origin: stamp.bounds.origin, size: CGSize(width: original.width * 1.5, height: original.height * 1.5)))
+        MarkupFixture.drag(model, to: original.offsetBy(dx: 40, dy: -60))
+        #expect(MarkupFixture.same(stamp.bounds, original.offsetBy(dx: 40, dy: -60)))
+        MarkupFixture.drag(model, to: CGRect(origin: stamp.bounds.origin, size: CGSize(width: original.width * 1.5, height: original.height * 1.5)))
         #expect(abs(stamp.bounds.width - original.width * 1.5) < 0.01)
         // Saved after each finished change.
         let moved = try #require(PDFDocument(url: url)?.page(at: 0)?.annotations.first)
@@ -110,7 +110,7 @@ struct SelectionTests {
         #expect(Annotations.isMovable(stamp))
         model.select(at: viewCentre(of: stamp, in: view))
         let target = CGRect(x: 300, y: 100, width: 200, height: 80)
-        model.moveSelected(to: target)
+        MarkupFixture.drag(model, to: target)
 
         let reloaded = try #require(PDFDocument(url: url)?.page(at: 0))
         let image = try #require(PageImage.image(of: reloaded, dpi: 72))
@@ -131,9 +131,9 @@ struct SelectionTests {
 
         model.select(at: viewCentre(of: highlight, in: view))
         #expect(model.selectedAnnotation?.annotation === highlight)
-        #expect(!model.selectionIsMovable)
+        #expect(model.selectedAnnotation?.isMovable == false)
         let bounds = highlight.bounds
-        model.moveSelected(to: bounds.offsetBy(dx: 50, dy: 50))
+        MarkupFixture.drag(model, to: bounds.offsetBy(dx: 50, dy: 50))
         #expect(highlight.bounds == bounds, "text markup stays on its text")
         model.deleteSelectedAnnotation()
         #expect(page.annotations.isEmpty)
@@ -192,7 +192,8 @@ struct SelectionTests {
         // Moved in the view, as a drag does: the box goes right and down on screen.
         let shown = view.convert(stamp.bounds, from: page)
         let startFraction = MarkupFixture.displayedFraction(of: CGPoint(x: stamp.bounds.midX, y: stamp.bounds.midY), on: page)
-        model.moveSelected(toViewRect: shown.offsetBy(dx: 120, dy: 90))
+        model.dragSelected(toViewRect: shown.offsetBy(dx: 120, dy: 90))
+        model.finishDrag()
         let target = stamp.bounds
         let targetFraction = MarkupFixture.displayedFraction(of: CGPoint(x: target.midX, y: target.midY), on: page)
         #expect(targetFraction.x > startFraction.x + 0.1 && targetFraction.y > startFraction.y + 0.1, "right and down as the reader sees it")

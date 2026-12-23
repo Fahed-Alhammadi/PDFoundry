@@ -29,7 +29,6 @@ export function h<K extends keyof HTMLElementTagNameMap>(spec: K | `${K}.${strin
 const ICONS: Record<string, string> = {
   documents: 'M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M14 3v5h5 M9 13h6 M9 17h6',
   settings: 'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M19.4 13a7.6 7.6 0 0 0 0-2l2-1.5-2-3.4-2.3 1a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.3-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2 1.5 2 3.4 2.3-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.3 1 2-3.4z',
-  plus: 'M12 5v14 M5 12h14',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-3.8-3.8',
   back: 'M15 5l-7 7 7 7',
   forward: 'M9 5l7 7-7 7',
@@ -78,6 +77,9 @@ const ICONS: Record<string, string> = {
   import: 'M12 4v11 M8 11l4 4 4-4 M5 15v4h14v-4',
   print: 'M7 9V4h10v5 M7 17H4v-7h16v7h-3 M7 14h10v6H7z',
   rename: 'M4 20h4L19 9l-4-4L4 16z M13 7l4 4',
+  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  eyeOff: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M4 4l16 16',
+  panel: 'M4 5h16v14H4z M10 5v14 M6.5 9h1 M6.5 12.5h1',
   save: 'M12 4v11 M8 11l4 4 4-4 M5 20h14',
   pages: 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z',
   markup: 'M4 20h4L19 9l-4-4L4 16z M13 7l4 4 M14 20h6',
@@ -127,10 +129,6 @@ export function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function formatDate(ms: number): string {
-  return new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
-
 export function pages(n: number): string {
   return n === 1 ? '1 page' : `${n} pages`;
 }
@@ -150,9 +148,13 @@ export function toast(message: string, error = false): void {
 
 export type MenuItem = { label: string; icon?: string; swatch?: string; danger?: boolean; disabled?: boolean; action: () => void } | 'separator';
 
-/** A pop-up menu anchored under (or above) a button. */
+/** The button the open menu belongs to: it gets the keyboard back. */
+let menuAnchor: HTMLElement | null = null;
+
+/** A pop-up menu anchored under (or above) a button. Up, Down, Home and End move in it; Escape and Tab close it. */
 export function showMenu(anchor: HTMLElement, items: MenuItem[]): void {
   closeMenu();
+  menuAnchor = anchor;
   const menu = h('div.menu', { role: 'menu' });
   for (const item of items) {
     if (item === 'separator') {
@@ -162,7 +164,7 @@ export function showMenu(anchor: HTMLElement, items: MenuItem[]): void {
     menu.append(
       h('button', {
         type: 'button', role: 'menuitem', disabled: item.disabled, class: item.danger ? 'danger' : '',
-        onclick: () => { closeMenu(); item.action(); },
+        onclick: () => { closeMenu(true); item.action(); },
       }, item.icon ? icon(item.icon, 18) : null, item.swatch ? swatchDot(item.swatch) : null, item.label),
     );
   }
@@ -174,8 +176,9 @@ export function showMenu(anchor: HTMLElement, items: MenuItem[]): void {
   menu.style.left = `${Math.max(8, Math.min(a.right - m.width, window.innerWidth - m.width - 8))}px`;
   (menu.querySelector('button:not(:disabled)') as HTMLElement | null)?.focus();
   setTimeout(() => {
+    if (!menu.isConnected) return; // closed already
     document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('keydown', escape, true);
+    document.addEventListener('keydown', menuKey, true);
   });
 }
 
@@ -189,41 +192,110 @@ function swatchDot(colour: string): HTMLElement {
 function outside(e: Event): void {
   if (!(e.target as HTMLElement).closest('.menu')) closeMenu();
 }
-function escape(e: KeyboardEvent): void {
-  if (e.key === 'Escape') closeMenu();
+function menuKey(e: KeyboardEvent): void {
+  if (e.key === 'Tab' || !document.querySelector('.menu')) return closeMenu(e.key === 'Tab');
+  const items = [...document.querySelectorAll<HTMLElement>('.menu button:not(:disabled)')];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const next = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[e.key];
+  if (next === undefined && e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (next === undefined) closeMenu(true);
+  else items.at(next % items.length)?.focus();
 }
-export function closeMenu(): void {
+/** `keyboard`: the button the menu belongs to gets the keyboard back (not after a click somewhere else). */
+export function closeMenu(keyboard = false): void {
   document.querySelector('.menu')?.remove();
   document.removeEventListener('pointerdown', outside, true);
-  document.removeEventListener('keydown', escape, true);
+  document.removeEventListener('keydown', menuKey, true);
+  if (keyboard) menuAnchor?.focus({ preventScroll: true });
 }
 
-export type Dialog = { el: HTMLElement; body: HTMLElement; close: () => void };
+/** `menu`: what the dialog does with a command of the menu bar (undo, redo, …). Without it they do nothing while it is open. */
+export type Dialog = { el: HTMLElement; body: HTMLElement; close: () => void; menu?: (command: string) => void };
 
-/** A modal dialog. `actions` are its buttons, right-aligned; Escape and the backdrop close it. */
-export function dialog(title: string, body: Child[], actions: Child[], options: { wide?: boolean; onClose?: () => void } = {}): Dialog {
+/** The dialogs on screen, the one on top last. */
+const openDialogs: Dialog[] = [];
+const waiting: (() => void)[] = [];
+
+export function topDialog(): Dialog | undefined {
+  return openDialogs[openDialogs.length - 1];
+}
+
+/** Resolves once no dialog is open (a question that leads to the next one counts as one). */
+export async function whenNoDialog(): Promise<void> {
+  while (openDialogs.length) {
+    await new Promise<void>((resolve) => waiting.push(resolve));
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+/** Sent to the document when a dialog opens or closes. */
+export const DIALOGS = 'pdfoundry:dialogs';
+
+/** Only the dialog on top can be used: the window and the dialogs under it are out of reach, for the keyboard too. */
+function holdBackground(): void {
+  document.dispatchEvent(new Event(DIALOGS));
+  document.getElementById('app')!.inert = openDialogs.length > 0;
+  openDialogs.forEach((d, i) => (d.el.parentElement!.inert = i < openDialogs.length - 1));
+}
+
+/** What Tab can reach in a dialog. */
+const REACHABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+
+/**
+ * A modal dialog. `actions` are its buttons, right-aligned; Escape closes it. `light`: a click beside it does too, for
+ * dialogs in which nothing is typed, drawn, chosen or running.
+ */
+export function dialog(title: string, body: Child[], actions: Child[], options: { wide?: boolean; light?: boolean; onClose?: () => void } = {}): Dialog {
   const bodyEl = h('div.dialog-body', ...body);
-  const panel = h('div.dialog', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, class: options.wide ? 'wide' : '' },
+  const panel = h('div.dialog', { role: 'dialog', tabIndex: -1, 'aria-modal': 'true', 'aria-label': title, class: options.wide ? 'wide' : '' },
     h('h2', title), bodyEl, actions.length ? h('div.dialog-actions', ...actions) : null);
   const backdrop = h('div.backdrop', panel);
+  const opener = document.activeElement as HTMLElement | null;
   const close = () => {
+    const at = openDialogs.indexOf(made);
+    if (at < 0) return; // closed already
+    openDialogs.splice(at, 1);
     backdrop.remove();
     document.removeEventListener('keydown', onKey, true);
+    holdBackground();
+    if (opener?.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
+    else topDialog()?.el.focus({ preventScroll: true });
     options.onClose?.();
+    if (openDialogs.length) return;
+    for (const go of waiting.splice(0)) go();
   };
+  const made: Dialog = { el: panel, body: bodyEl, close };
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && !document.querySelector('.menu')) {
+    if (topDialog() !== made || document.querySelector('.menu')) return;
+    if (e.key === 'Escape') {
       e.stopPropagation();
+      e.preventDefault();
       close();
+    } else if (e.key === 'Tab') {
+      // From the last control on to the first, and back.
+      const all = [...panel.querySelectorAll<HTMLElement>(REACHABLE)].filter((el) => el.offsetParent);
+      const [first, last] = [all[0], all[all.length - 1]];
+      const at = document.activeElement;
+      if (first && (e.shiftKey ? at === first || at === panel : at === last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
     }
   };
   backdrop.addEventListener('pointerdown', (e) => {
-    if (e.target === backdrop) close();
+    if (e.target === backdrop && options.light) close();
   });
   document.addEventListener('keydown', onKey, true);
   document.body.append(backdrop);
-  (panel.querySelector('input, textarea, button.primary') as HTMLElement | null)?.focus();
-  return { el: panel, body: bodyEl, close };
+  openDialogs.push(made);
+  // The keyboard goes into the dialog: its first field, its main button, or (before something is deleted) Cancel. A
+  // field left behind reports what was typed in it, so this comes before the background is put out of reach.
+  const start = panel.querySelector<HTMLElement>('input:not(:disabled, [hidden]), textarea, button.primary:not(:disabled)') ?? panel.querySelector<HTMLElement>('.dialog-actions button:not(.danger, :disabled)');
+  (start ?? panel).focus();
+  holdBackground();
+  return made;
 }
 
 export function button(label: string, onclick: () => void, kind: '' | 'primary' | 'danger' = ''): HTMLButtonElement {
@@ -237,7 +309,7 @@ export function confirm(title: string, message: string, action: string, danger =
     const d = dialog(title, [h('p', message)], [
       button('Cancel', () => d.close()),
       button(action, () => { answer = true; d.close(); }, danger ? 'danger' : 'primary'),
-    ], { onClose: () => resolve(answer) });
+    ], { light: true, onClose: () => resolve(answer) });
   });
 }
 
@@ -245,25 +317,38 @@ export function confirm(title: string, message: string, action: string, danger =
 export function choose<T extends string>(title: string, message: string, answers: { label: string; value: T; kind?: '' | 'primary' | 'danger' }[], fallback: T = answers[0].value): Promise<T> {
   return new Promise((resolve) => {
     let answer = fallback;
-    const d = dialog(title, [h('p', message)], answers.map((a) => button(a.label, () => { answer = a.value; d.close(); }, a.kind ?? '')), { onClose: () => resolve(answer) });
+    const d = dialog(title, [h('p', message)], answers.map((a) => button(a.label, () => { answer = a.value; d.close(); }, a.kind ?? '')), { light: true, onClose: () => resolve(answer) });
   });
 }
 
-/** Asks for one line of text. Resolves null when cancelled. */
-export function prompt(title: string, label: string, value: string, action: string, type = 'text'): Promise<string | null> {
+/** A field for a password, with a button that shows what is typed. */
+export function passwordField(label: string, autocomplete: 'off' | 'new-password' = 'off'): { el: HTMLElement; input: HTMLInputElement } {
+  const input = h('input', { type: 'password', placeholder: label, 'aria-label': label, autocomplete });
+  const show = iconButton('eye', 'Show password', () => {
+    const shown = input.type === 'password';
+    input.type = shown ? 'text' : 'password';
+    show.title = shown ? 'Hide password' : 'Show password';
+    show.setAttribute('aria-label', show.title);
+    show.replaceChildren(icon(shown ? 'eyeOff' : 'eye'));
+    input.focus();
+  });
+  return { el: h('div.password-field', input, show), input };
+}
+
+/** Asks for a password. Resolves it exactly as typed (spaces count), or null when cancelled. */
+export function promptPassword(title: string, label: string): Promise<string | null> {
   return new Promise((resolve) => {
     let answer: string | null = null;
-    const input = h('input', { type, value, 'aria-label': label, placeholder: label, autocomplete: 'off' });
+    const { el, input } = passwordField(label);
     const submit = () => {
-      if (!input.value.trim()) return;
+      if (!input.value) return;
       answer = input.value;
       d.close();
     };
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') submit();
     });
-    const d = dialog(title, [input], [button('Cancel', () => d.close()), button(action, submit, 'primary')], { onClose: () => resolve(answer) });
-    input.select();
+    const d = dialog(title, [el], [button('Cancel', () => d.close()), button('Unlock', submit, 'primary')], { onClose: () => resolve(answer) });
   });
 }
 

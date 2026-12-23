@@ -12,7 +12,10 @@ Where your PDFs are, when they are written, and how to keep them safe.
 
 On Android, a file stays where it is when you pick it with **Open PDF** in PDFoundry. A PDF opened from another app, also from a file
 manager with "Open with", is copied into the app, and your changes go to that copy. The same happens when the place a file is in does
-not allow changes.
+not allow changes; PDFoundry then says that it works on a copy.
+
+You can also share several PDFs to PDFoundry on Android, to merge them, or photos, to make a PDF. If a drawing or redaction boxes are
+not on the page yet when another file arrives, both phone apps ask before they leave the document.
 
 A file opened where it is can be taken off the list with **Remove from PDFoundry** (on a computer: **Remove from list**). The file
 itself is not touched. On the phones, **Save a Copy in PDFoundry** puts a copy into the app.
@@ -27,8 +30,7 @@ with your unsaved changes.
 opened it. Undo and Revert work until you close the document. After that you can still tap a mark and choose **Delete**, but
 page numbers, watermarks, redactions and page changes stay.
 
-On iPhone and iPad, moving, rotating, duplicating, adding or deleting pages, or removing a password, also empties the Undo list. Use
-**Revert to Original** to take those back.
+On iPhone and iPad, removing a password empties the Undo list. Page changes can be undone like any other edit.
 
 ## When something else changed the file
 
@@ -37,6 +39,9 @@ Before each save, PDFoundry looks whether another app or device changed the file
 - **Save a Copy** keeps both versions.
 - **Reload** opens the changed file and drops your edits.
 - **Replace** writes your version over the other one.
+
+If a file can't be saved at all, because the device is full or the file can't be reached or changed, PDFoundry says why. Your edits stay
+on screen, and it asks before it closes the document.
 
 ## When a save was interrupted
 
@@ -63,7 +68,8 @@ PDFoundry has no account and no cloud copy. Your documents are as safe as the pl
 
 - **Files you open** are backed up with the place they are in: iCloud Drive, Google Drive, a folder on your computer.
 - **iPhone and iPad:** the PDFoundry folder in Files is part of the device backup.
-- **Android:** scans, new PDFs and received files are inside the app. Use **Share** to put a copy elsewhere. Android's own device
-  backup may include them if it is turned on.
-- **Signatures and initials** stay in each app and are not synced. On a new device without a backup, draw them again or choose a
+- **Android:** scans, new PDFs and received files are inside the app. Use **Share** to put a copy elsewhere. They are not part of
+  Google's cloud backup, only the app's settings are. The direct transfer from an old phone to a new one can move them. Versions up to
+  1.3.2 did not leave them out of the cloud backup.
+- **Signatures and initials** stay in each app and are not synced. On a new device they may be missing: draw them again or choose a
   picture of them.

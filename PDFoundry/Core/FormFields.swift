@@ -39,6 +39,41 @@ enum FormFields {
         }
     }
 
+    // MARK: Spoken names
+
+    private static let toolTipKey = PDFAnnotationKey(rawValue: "/TU")
+    /// An invisible character at the end of the names given here, which tells them from the file's own.
+    private static let given = "\u{2060}"
+
+    /// Gives every field without a description of its own its name as one, which is what VoiceOver says. Only in memory:
+    /// `withoutSpokenNames` keeps them out of the file.
+    static func addSpokenNames(_ document: PDFDocument) {
+        for widget in allWidgets(in: document) where ((widget.value(forAnnotationKey: toolTipKey) as? String) ?? "").isEmpty {
+            if let name = spokenName(widget.fieldName) { widget.setValue(name + given, forAnnotationKey: toolTipKey) }
+        }
+    }
+
+    /// "topmostSubform[0].Page1[0].First_Name[0]" is spoken as "First Name".
+    static func spokenName(_ name: String?) -> String? {
+        let last = (name ?? "").split(separator: ".").last.map(String.init) ?? ""
+        let clean = last.replacing(/\[\d+\]/, with: "").replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
+        return clean.isEmpty ? nil : clean
+    }
+
+    /// Runs `write` while the names given by `addSpokenNames` are out of the document.
+    static func withoutSpokenNames<T>(_ document: PDFDocument, _ write: () -> T) -> T {
+        let named = allWidgets(in: document).compactMap { widget in
+            (widget.value(forAnnotationKey: toolTipKey) as? String).flatMap { $0.hasSuffix(given) ? (widget, $0) : nil }
+        }
+        for (widget, _) in named { widget.removeValue(forAnnotationKey: toolTipKey) }
+        defer { for (widget, name) in named { widget.setValue(name, forAnnotationKey: toolTipKey) } }
+        return write()
+    }
+
+    private static func allWidgets(in document: PDFDocument) -> [PDFAnnotation] {
+        (0..<document.pageCount).flatMap { index in document.page(at: index)?.annotations.filter { $0.type == "Widget" } ?? [] }
+    }
+
     static func isSignatureField(_ annotation: PDFAnnotation) -> Bool {
         annotation.type == "Widget" && annotation.widgetFieldType == .signature
     }

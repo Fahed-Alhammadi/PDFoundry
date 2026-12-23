@@ -14,7 +14,8 @@ updates:
       android-minor:
         update-types: [minor, patch]
 
-  # Windows and Linux app, window side (TypeScript, pdf.js, pdf-lib, tesseract.js, Tauri's JS API and CLI)
+  # Desktop app (macOS, Windows and Linux), window side (TypeScript, pdf.js, pdf-lib,
+  # tesseract.js, Tauri's JS API and CLI)
   - package-ecosystem: npm
     directory: /desktop
     schedule: { interval: weekly, day: monday }
@@ -27,7 +28,7 @@ updates:
       desktop-minor:
         update-types: [minor, patch]
 
-  # Windows and Linux app, Rust side (Tauri and its plugins)
+  # Desktop app (macOS, Windows and Linux), Rust side (Tauri and its plugins)
   - package-ecosystem: cargo
     directory: /desktop/src-tauri
     schedule: { interval: weekly, day: monday }

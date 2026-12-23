@@ -15,16 +15,6 @@ enum Redaction {
         PageImage.dpi(dpi, for: size, maximumPixels: maximumPixels)
     }
 
-    /// Replaces every page that has boxes in `boxes` (page index → boxes in page space). Returns `document`.
-    @discardableResult
-    static func apply(to document: PDFDocument, boxes: [Int: [CGRect]]) -> PDFDocument {
-        for (index, page) in replacements(in: document, boxes: boxes) {
-            document.removePage(at: index)
-            document.insert(page, at: index)
-        }
-        return document
-    }
-
     /// The redacted page for each page index with boxes, without changing the document.
     static func replacements(in document: PDFDocument, boxes: [Int: [CGRect]]) -> [(Int, PDFPage)] {
         boxes.keys.sorted().compactMap { index in
@@ -73,9 +63,7 @@ enum Redaction {
         // Drawn unrotated: the new page carries the same rotation, so it shows the same way.
         let rotation = page.rotation
         page.rotation = 0
-        context.saveGState()
-        page.draw(with: .mediaBox, to: context)
-        context.restoreGState()
+        PageImage.draw(page, box: .mediaBox, to: context)
         page.rotation = rotation
 
         context.translateBy(x: -media.minX, y: -media.minY)

@@ -4,6 +4,7 @@ import SwiftUI
 struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(DocumentStore.self) private var store
     @Environment(SignatureStore.self) private var signatures
@@ -13,11 +14,12 @@ struct ReaderView: View {
     @State private var showPages = false
     @State private var showSignatures = false
     @State private var showInitials = false
-    @State private var showTextPrompt = false
-    @State private var textPromptTitle = "Add Text"
-    @State private var newText = ""
+    /// Text about to be typed for the page: the sheet's title and what it starts with.
+    @State private var newText: NewText?
+    @State private var showGoToPage = false
     @State private var password = ""
     @State private var wrongPassword = false
+    @FocusState private var passwordFocused: Bool
     @State private var askToRevert = false
     @State private var showProtect = false
     @State private var askToRemovePassword = false
@@ -29,14 +31,21 @@ struct ReaderView: View {
     @State private var waitingTool: ReaderTool?
     @State private var askToReload = false
     @State private var askToReplace = false
-    /// The user tried to leave while the edits weren't saved: once the question is answered, the reader closes.
-    @State private var leaveAfterResolving = false
     @State private var showContents = false
     @State private var barHeight: CGFloat = 0
     @State private var showInfo = false
+    /// Another document is waiting and what covers the page is closing: the question comes after that.
+    @State private var isMakingWay = false
 
-    init(url: URL) {
-        _model = State(initialValue: ReaderModel(url: url))
+    private struct NewText: Identifiable {
+        let title: String
+        var text = ""
+        var id: String { title }
+    }
+
+    /// `model`: a reader closed before its edits could be saved, shown again as it was.
+    init(url: URL, model: ReaderModel? = nil) {
+        _model = State(initialValue: model ?? ReaderModel(url: url))
     }
 
     var body: some View {
@@ -52,6 +61,10 @@ struct ReaderView: View {
                 bottomBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
             }
             .sheet(isPresented: $showPages) {
+                model.isOrganizing = false
+                // The sheet showed only that the edits aren't saved; what to do is asked here.
+                if model.saveProblem != nil, !isMakingWay { model.showSaveProblem = true }
+            } content: {
                 PageOrganizerView(model: model)
                     .presentationSizing(.page)
             }
@@ -68,18 +81,29 @@ struct ReaderView: View {
             }
             .sheet(isPresented: $showInitials) {
                 SignatureSheet(kind: .initials) { image in
-                    model.beginPlacing(signature: image)
+                    model.beginPlacing(initials: image)
                 }
             }
-            .alert(textPromptTitle, isPresented: $showTextPrompt) {
-                TextField("Text", text: $newText)
-                Button("Cancel", role: .cancel) {}
-                Button("Add") { model.beginPlacing(text: newText) }
-            } message: {
-                Text("Type the text, then drag it into place.")
+            .sheet(item: $newText) { new in
+                TextSheet(title: new.title, confirm: "Add", typed: TypedText(text: new.text)) { typed in
+                    model.beginPlacing(text: typed.text, size: typed.size, color: typed.color)
+                }
             }
-            .alert("Couldn't Save", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
-                Button("Save a Copy in PDFoundry") { saveCopy() }
+            .sheet(isPresented: Binding(get: { model.editedText != nil }, set: { if !$0 { model.editedText = nil } })) {
+                if let mark = model.editedText, let typed = mark.typed {
+                    TextSheet(title: "Edit Text", confirm: "Done", typed: typed) { model.updateText(mark, to: $0) }
+                }
+            }
+            .sheet(isPresented: $showGoToPage) {
+                GoToPageSheet(pageCount: model.pageCount) { model.go(toPage: $0) }
+            }
+            .alert("Open this link?", isPresented: Binding(get: { model.tappedLink != nil }, set: { if !$0 { model.tappedLink = nil } }), presenting: model.tappedLink) { link in
+                Button("Open") { openURL(link) }
+                Button("Cancel", role: .cancel) {}
+            } message: { link in
+                Text(link.absoluteString)
+            }
+            .alert(model.errorTitle, isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(model.errorMessage ?? "")
@@ -109,24 +133,25 @@ struct ReaderView: View {
                 Button("Apply", role: .destructive) { model.applyRedactions() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(Self.redactionWarning)
+                Text(ReaderModel.redactionWarning)
             }
-            .alert("Apply the redactions?", isPresented: Binding(get: { model.leaveRequest != nil }, set: { if !$0 { model.leaveRequest = nil } })) {
+            .alert("Apply the redactions?", isPresented: Binding(get: { model.leaveRequest != nil }, set: { if !$0 { model.leaveRequest = nil } }), presenting: model.leaveRequest) { request in
                 Button("Apply") {
-                    let request = model.leaveRequest
                     // Not redacted: the reader says so, and stays with the boxes.
-                    guard model.applyRedactions() else { return }
+                    guard model.applyRedactions() else {
+                        store.stay()
+                        return
+                    }
                     // Undo right after Apply would only take the redactions back again.
                     if request != .undo, request != .redo { finishLeaving(request) }
                 }
                 Button("Discard", role: .destructive) {
-                    let request = model.leaveRequest
                     model.discardRedactions()
                     finishLeaving(request)
                 }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(Self.redactionWarning)
+                Button("Cancel", role: .cancel) { store.stay() }
+            } message: { request in
+                Text(ReaderModel.redactionQuestion(before: request))
             }
             .alert("Nothing Was Redacted", isPresented: $model.redactionFailed) {
                 Button("OK", role: .cancel) {}
@@ -145,7 +170,7 @@ struct ReaderView: View {
                 }
                 .presentationDetents([.medium, .large])
             }
-            .alert(saveProblemTitle, isPresented: Binding(get: { model.showSaveProblem }, set: { model.showSaveProblem = $0 })) {
+            .alert(model.saveProblem?.title(model.title) ?? "", isPresented: Binding(get: { model.showSaveProblem && !model.isOrganizing }, set: { model.showSaveProblem = $0 })) {
                 Button("Save a Copy") { saveCopyAndContinue() }
                     .keyboardShortcut(.defaultAction)
                 if model.saveProblem == .changedElsewhere {
@@ -153,13 +178,27 @@ struct ReaderView: View {
                     Button("Replace", role: .destructive) { askToReplace = true }
                 } else {
                     Button("Try Again") {
-                        model.retrySave()
-                        if model.saveProblem == nil { finishResolving() }
+                        // Closed only once the edits are certainly in the file; a second failure asks again.
+                        Task {
+                            if await model.retrySave() {
+                                finishResolving()
+                            } else {
+                                // This alert is still closing, which would swallow the next one.
+                                try? await Task.sleep(for: .milliseconds(600))
+                                model.showSaveProblem = model.saveProblem != nil
+                            }
+                        }
+                    }
+                    if model.isLeaving {
+                        Button("Close Without Saving", role: .destructive) {
+                            model.closeWithoutSaving()
+                            finishResolving()
+                        }
                     }
                 }
-                Button("Cancel", role: .cancel) { leaveAfterResolving = false }
+                Button("Cancel", role: .cancel) { stay() }
             } message: {
-                Text(saveProblemMessage)
+                Text(model.saveProblem?.message(model.title) ?? "")
             }
             .alert("Discard your edits and open the changed file?", isPresented: $askToReload) {
                 Button("Reload", role: .destructive) {
@@ -168,13 +207,13 @@ struct ReaderView: View {
                         if model.saveProblem == nil { finishResolving() }
                     }
                 }
-                Button("Cancel", role: .cancel) { leaveAfterResolving = false }
+                Button("Cancel", role: .cancel) { stay() }
             }
             .alert("Replace the other version with yours?", isPresented: $askToReplace) {
                 Button("Replace", role: .destructive) {
-                    if model.replaceSource() { finishResolving() }
+                    if model.replaceSource() { finishResolving() } else { stay() }
                 }
-                Button("Cancel", role: .cancel) { leaveAfterResolving = false }
+                Button("Cancel", role: .cancel) { stay() }
             } message: {
                 Text("The changes made elsewhere will be lost.")
             }
@@ -197,10 +236,14 @@ struct ReaderView: View {
                 case .redact: EmptyView()
                 }
             }
+            .focusedSceneValue(\.printDocument, printAction)
             .task {
                 // So Protect on the Tools tab can hand this reader the password (it may still be alive in its tab).
                 store.attach(model)
+                model.isOrganizing = false
+                model.startIndex = store.lastPage(of: model.url)
                 await model.load()
+                if model.saveProblem != nil { model.showSaveProblem = true }
                 if let tool = store.takeReaderTool(for: model.url) {
                     if model.isLocked { waitingTool = tool } else { open(tool) }
                 }
@@ -215,16 +258,73 @@ struct ReaderView: View {
                 // Leaving the foreground: the last edit is written now, under a background task. Coming back:
                 // anything left waiting when background time ran out is written.
                 model.flushSaves()
+                rememberPage()
             }
-            .onDisappear {
-                model.syncFields()
-                // The Documents list refreshes at once; once the last save is on disk it refreshes again, so the
-                // thumbnail and size show the saved file.
+            .onChange(of: model.wantsToLeave) { _, wants in
+                guard wants else { return }
+                model.wantsToLeave = false
+                let wasCovered = closeSheets()
+                if wasCovered {
+                    isMakingWay = true
+                    model.showSaveProblem = false
+                }
                 Task {
-                    await model.saved()
-                    await store.refresh()
+                    // A question can't be shown while a sheet is still closing.
+                    if wasCovered { try? await Task.sleep(for: .milliseconds(600)) }
+                    isMakingWay = false
+                    if !model.askBeforeLeaving() { leave() }
                 }
             }
+            .onChange(of: model.mode) {
+                if let text = bannerText { AccessibilityNotification.Announcement(text).post() }
+            }
+            .onDisappear {
+                rememberPage()
+                store.keep(model)
+                model.syncFields()
+                // The Documents list refreshes at once; once the last save is on disk it refreshes again, so the
+                // thumbnail and size show the saved file. If that save fails after the reader has closed, the store says so.
+                Task {
+                    await model.saved()
+                    await store.settleReaders()
+                }
+            }
+    }
+
+    /// The document opens on this page next time.
+    private func rememberPage() {
+        if model.document != nil, !model.isLocked, model.pageCount > 0 { store.setLastPage(model.pageIndex, of: model.url) }
+    }
+
+    /// Closes whatever covers the page. Returns whether something did.
+    private func closeSheets() -> Bool {
+        let isOpen = showPages || showSignatures || showInitials || newText != nil || showGoToPage || model.editedText != nil || showProtect || showContents || showInfo
+            || shared != nil || toolSheet != nil || model.signingField != nil || model.commentDraft != nil
+        showPages = false
+        showSignatures = false
+        showInitials = false
+        newText = nil
+        showGoToPage = false
+        model.editedText = nil
+        showProtect = false
+        showContents = false
+        showInfo = false
+        if shared != nil { finishSharing() }
+        toolSheet = nil
+        model.signingField = nil
+        model.commentDraft = nil
+        return isOpen
+    }
+
+    /// Closes the reader, or goes on to the document that was waiting for it.
+    private func leave() {
+        if !store.openWaiting() { dismiss() }
+    }
+
+    /// The question on the way out was cancelled.
+    private func stay() {
+        model.isLeaving = false
+        store.stay()
     }
 
     /// Opens a tool on the document. A document that can't be changed shows the read-only notice instead.
@@ -240,17 +340,17 @@ struct ReaderView: View {
         }
     }
 
-    static let redactionWarning = "Redacting removes everything under the boxes for good. Each redacted page becomes an image, so its text can no longer be selected or searched, and its form fields and marks are pressed into it."
-
     private func finishLeaving(_ request: ReaderModel.LeaveRequest?) {
         switch request {
         case .closeRedact: model.toolMode = .none
-        case .leaveDocument: dismiss()
+        case .leaveDocument: if !model.askBeforeLeaving() { leave() }
         case .revert: askToRevert = true
         case .removePassword: askToRemovePassword = true
         case .undo: model.undo()
         case .redo: model.redo()
         case .organizePages: showPages = true
+        case .share: share()
+        case .print: model.printDocument()
         case nil: break
         }
     }
@@ -261,29 +361,23 @@ struct ReaderView: View {
         model.commentDraft = ReaderModel.CommentDraft(comment: comment)
     }
 
-    private var saveProblemTitle: String {
-        model.saveProblem == .unreachable ? "Couldn't Save" : "“\(model.title)” was changed outside PDFoundry"
+    private func share() {
+        if let url = model.temporaryCopy() {
+            shared = url
+        } else {
+            model.fail("Couldn't Share", "The document couldn't be shared. Check that the device has free storage.")
+        }
     }
 
-    private var saveProblemMessage: String {
-        model.saveProblem == .unreachable
-            ? "“\(model.title)” can't be reached right now."
-            : "Another app or device changed this file after you opened it. Your edits haven't been saved to it."
-    }
-
-    /// Save a Copy, after a conflict: the edited document becomes a new document in PDFoundry and the reader carries
-    /// on with it. The original file is not touched.
     private func saveCopyAndContinue() {
-        guard let document = model.document else { return }
         Task {
             do {
-                // A protected document's copy keeps its password.
-                let copy = try await store.save(document, named: model.title, password: model.password)
-                model.continueOn(copy)
+                try await model.saveCopy(in: store)
                 finishResolving()
+                await store.refresh()
             } catch {
-                leaveAfterResolving = false
-                model.errorMessage = error.localizedDescription
+                stay()
+                model.fail("Couldn't Save a Copy", error.localizedDescription)
             }
         }
     }
@@ -296,22 +390,9 @@ struct ReaderView: View {
 
     /// The question about unsaved edits was answered: if it was asked on the way out, the reader closes now.
     private func finishResolving() {
-        if leaveAfterResolving { dismiss() }
-        leaveAfterResolving = false
-    }
-
-    /// When the file can't be changed where it is, the edited document is kept as a new one inside PDFoundry.
-    private func saveCopy() {
-        guard let document = model.document else { return }
-        Task {
-            // A protected document's copy keeps its password.
-            do {
-                try await store.save(document, named: model.title, password: model.password)
-                dismiss()
-            } catch {
-                model.errorMessage = error.localizedDescription
-            }
-        }
+        guard model.isLeaving else { return }
+        model.isLeaving = false
+        leave()
     }
 
     // MARK: Content
@@ -332,15 +413,13 @@ struct ReaderView: View {
 
                 BoxOverlay(model: model)
                 if model.mode == .reading, model.selectedAnnotation != nil {
-                    SelectionOverlay(model: model) { comment in openComment(comment) }
+                    SelectionOverlay(model: model) { comment in openComment(comment) } onEditText: { model.editedText = $0 }
                 }
                 if model.mode == .drawing {
-                    DrawingCanvas(drawing: $model.drawing)
+                    DrawingCanvas(model: model)
                 }
-                if model.mode == .placing, let current = model.placement {
-                    // The binding can be read once more after the placement is cleared, so it falls back to the last value.
-                    PlacementOverlay(placement: Binding(get: { model.placement ?? current }, set: { model.placement = $0 }),
-                                     avoiding: model.lastPlacedRect)
+                if model.mode == .placing, let placement = model.placement {
+                    PlacementOverlay(model: model, placement: placement)
                 }
             }
             .ignoresSafeArea()
@@ -351,6 +430,7 @@ struct ReaderView: View {
                 }
             }
             .overlay(alignment: .bottomLeading) { pageBadge }
+            .background { shortcuts }
             .animation(reduceMotion ? nil : .snappy, value: model.hint)
         }
     }
@@ -372,49 +452,70 @@ struct ReaderView: View {
     @ViewBuilder
     private var saveProblemNotice: some View {
         if let problem = model.saveProblem {
-            Button {
-                model.showSaveProblem = true
-            } label: {
-                Label(problem == .unreachable ? "Not saved: file can't be reached" : "Not saved: file changed elsewhere",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .symbolRenderingMode(.multicolor)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .contentShape(.capsule)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(.top, 8)
-            .padding(.horizontal, 16)
-            .accessibilityHint("Shows what you can do with your edits")
+            SaveProblemNotice(problem: problem) { model.showSaveProblem = true }
         }
     }
 
     private var bannerText: String? {
         switch model.mode {
-        case .drawing: "Draw on the page, then tap Done."
+        case .drawing: "Draw on the page, then tap Done. Scroll with two fingers."
         case .placing: "Drag to move. Use the handle to resize."
         case .shaping: model.shapeKind.drawHint
         case .commenting: "Tap where the comment goes."
+        case .marking: model.hint ?? model.markerHint
         case .reading:
             model.hint ?? (model.toolMode == .redact && model.pendingRedactionCount == 0
                 ? "Drag over what to black out. Scroll with two fingers." : nil)
         }
     }
 
+    /// The page counter, which also goes to a page.
     @ViewBuilder
     private var pageBadge: some View {
-        if model.mode == .reading, model.pageCount > 0 {
-            Text("\(model.pageIndex + 1) of \(model.pageCount)")
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .glassEffect()
-                .padding(.leading, 16)
-                .padding(.bottom, 10)
-                .accessibilityLabel("Page \(model.pageIndex + 1) of \(model.pageCount)")
+        if model.mode == .reading, model.pageCount > 0, !model.isSearching {
+            Button { showGoToPage = true } label: {
+                Text("\(model.pageIndex + 1) of \(model.pageCount)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .glassEffect(.regular)
+                    // Larger to the finger than it looks.
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 10)
+            .padding(.bottom, 2)
+            .accessibilityLabel("Page \(model.pageIndex + 1) of \(model.pageCount)")
+            .accessibilityHint("Goes to a page")
+            .keyboardShortcut("g", modifiers: [.command, .option])
+        }
+    }
+
+    private var printAction: (() -> Void)? {
+        guard model.document != nil, !model.isLocked, model.mode == .reading else { return nil }
+        return { printDocument() }
+    }
+
+    private func printDocument() {
+        if !model.askAboutRedactions(before: .print) { model.printDocument() }
+    }
+
+    /// What a hardware keyboard does while reading, beside the shortcuts of the buttons on screen.
+    @ViewBuilder
+    private var shortcuts: some View {
+        KeyboardShortcuts {
+            if model.mode == .reading, let selected = model.selectedAnnotation {
+                Button("Deselect") { model.selectedAnnotation = nil }
+                    .keyboardShortcut(.cancelAction)
+                if selected.isMovable {
+                    ForEach(Nudge.allCases.filter { $0.key != nil }, id: \.self) { nudge in
+                        Button(nudge.title) { model.nudgeSelected(nudge.delta(4)) }
+                            .keyboardShortcut(nudge.key ?? .space, modifiers: [])
+                    }
+                }
+            }
         }
     }
 
@@ -430,6 +531,7 @@ struct ReaderView: View {
             SecureField("Password", text: $password)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 280)
+                .focused($passwordFocused)
                 .onSubmit(unlock)
             if wrongPassword {
                 Text("That password didn't work. Try again.")
@@ -441,35 +543,36 @@ struct ReaderView: View {
                 .disabled(password.isEmpty)
         }
         .padding()
+        .onAppear { passwordFocused = true }
     }
 
     private func unlock() {
         wrongPassword = !model.unlock(with: password)
         password = ""
+        guard wrongPassword else { return }
+        AccessibilityNotification.Announcement("That password didn't work. Try again.").post()
+        // Return takes the focus away after this.
+        DispatchQueue.main.async { passwordFocused = true }
     }
 
     // MARK: Bottom bar
 
-    /// The mode bar while reading. Drawing and placing use the top bar's Cancel and Done / Place instead.
+    /// The mode bar while reading, and not while searching: the find bar takes its place. Drawing and placing use the top bar's Cancel and Done / Place instead.
     @ViewBuilder
     private var bottomBar: some View {
-        if model.document != nil, !model.isLocked, model.mode == .reading {
+        if model.document != nil, !model.isLocked, model.mode == .reading, !model.isSearching {
             if model.canEdit {
                 ModeBar(model: model) {
                     if !model.askAboutRedactions(before: .organizePages) { showPages = true }
                 } onText: {
-                    newText = ""
-                    textPromptTitle = "Add Text"
-                    showTextPrompt = true
+                    newText = NewText(title: "Add Text")
                 } onSignature: {
                     showSignatures = true
                 } onInitials: {
                     showInitials = true
                 } onDate: {
                     // Today's date, which can be changed before it is placed.
-                    newText = ReaderModel.todayText()
-                    textPromptTitle = "Add Date"
-                    showTextPrompt = true
+                    newText = NewText(title: "Add Date", text: ReaderModel.todayText())
                 } onApplyRedactions: {
                     askToApplyRedactions = true
                 }
@@ -495,28 +598,46 @@ struct ReaderView: View {
             case .reading:
                 readingToolbar
             case .drawing:
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { model.cancelMode() }
-                }
+                cancelButton
+                undoButtons(canUndo: model.canUndoStroke, canRedo: model.canRedoStroke, undo: model.undoStroke, redo: model.redoStroke)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { model.commitDrawing() }
+                        .keyboardShortcut(.defaultAction)
                 }
             case .placing:
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { model.cancelMode() }
-                }
+                cancelButton
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Place") { model.commitPlacement() }
+                        .keyboardShortcut(.defaultAction)
                 }
-            case .shaping:
+            case .shaping, .marking:
+                undoButtons(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { model.cancelMode() }
+                        .keyboardShortcut(.defaultAction)
                 }
             case .commenting:
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { model.cancelMode() }
-                }
+                cancelButton
             }
+        }
+    }
+
+    private var cancelButton: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") { model.cancelMode() }
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    /// Undo and Redo while a tool is on, when the bottom bar that has them is away.
+    private func undoButtons(canUndo: Bool, canRedo: Bool, undo: @escaping () -> Void, redo: @escaping () -> Void) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button("Undo", systemImage: "arrow.uturn.backward", action: undo)
+                .disabled(!canUndo)
+                .keyboardShortcut("z", modifiers: .command)
+            Button("Redo", systemImage: "arrow.uturn.forward", action: redo)
+                .disabled(!canRedo)
+                .keyboardShortcut("z", modifiers: [.command, .shift])
         }
     }
 
@@ -525,28 +646,21 @@ struct ReaderView: View {
         if model.toolMode == .redact || model.pendingRedactionCount > 0 || model.saveProblem != nil {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Back", systemImage: "chevron.backward") {
-                    if model.shouldAskBeforeLeaving() { return }
-                    if model.saveProblem != nil {
-                        // The edits aren't in the file: the same question as before, then the reader closes.
-                        leaveAfterResolving = true
-                        model.showSaveProblem = true
-                    } else {
-                        dismiss()
-                    }
+                    // With edits that aren't in the file: the same question as before, then the reader closes.
+                    if !model.askBeforeLeaving() { dismiss() }
                 }
             }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button("Search", systemImage: "magnifyingglass") { model.showSearch() }
+                .keyboardShortcut("f")
             Menu("More", systemImage: "ellipsis") {
                 Button("Share", systemImage: "square.and.arrow.up") {
-                    if let url = model.temporaryCopy() {
-                        shared = url
-                    } else {
-                        model.errorMessage = "The document couldn't be shared. Check that the device has free storage."
-                    }
+                    if !model.askAboutRedactions(before: .share) { share() }
                 }
-                Button("Print", systemImage: "printer") { model.printDocument() }
+                Button("Print", systemImage: "printer") {
+                    printDocument()
+                }
                 Button("Contents", systemImage: "list.bullet.indent") { showContents = true }
                 Button("Document Info", systemImage: "info.circle") { showInfo = true }
                 if model.canEdit {
@@ -569,3 +683,25 @@ struct ReaderView: View {
     }
 }
 
+/// Says that the edits aren't in the file. Tapping it brings the question what to do.
+struct SaveProblemNotice: View {
+    let problem: ReaderModel.SaveProblem
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(problem.notice, systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .symbolRenderingMode(.multicolor)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.top, 8)
+        .padding(.horizontal, 16)
+        .accessibilityHint("Shows what you can do with your edits")
+    }
+}

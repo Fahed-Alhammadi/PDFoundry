@@ -6,8 +6,8 @@
 // taken apart by `route` (dialogs.rs) before they reach a command. A name the app does not know is refused with
 // "Not available yet: <name>" (for example `devAnswer` in a release build).
 //
-// The window may read or write only files on the recent list (the store's allow-list) and new files in a folder the
-// user picked. It cannot add a file to that list by naming it: files join it only from a dialog, a drop on the window,
+// The window may read or write only files on the recent list (the store's allow-list), the document it has open and new
+// files in a folder the user picked. It cannot add a file to that list by naming it: files join it only from a dialog, a drop on the window,
 // "Open with" or a second launch (all handled here, in Rust), or by Save As.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use percent_encoding::percent_decode_str;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::http::HeaderMap;
 use tauri::ipc::{Invoke, InvokeBody, Request, Response};
@@ -23,6 +24,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::dialogs::{self, Question};
+use crate::menu::{self, Available};
 use crate::store::{resolve, Appearance, InkKind, Part, Settings, Store};
 use crate::updater::{self, Updates};
 use crate::window::{self, Arrivals};
@@ -44,6 +46,20 @@ pub fn link(name: &str) -> Option<String> {
         "source" => REPO.to_string(),
         _ => return None,
     })
+}
+
+/// A web or mail address from a document, as it is handed to the system once the user said Open. Only http, https and
+/// mailto: anything else (a file, a script, another app's scheme) is refused.
+pub fn document_link(address: &str) -> Result<String, String> {
+    tauri::Url::parse(address)
+        .ok()
+        .filter(|url| match url.scheme() {
+            "http" | "https" => url.has_host(),
+            "mailto" => true,
+            _ => false,
+        })
+        .map(String::from)
+        .ok_or_else(|| "PDFoundry can’t open this link.".to_string())
 }
 
 /// The window theme an appearance asks for: none follows the system.
@@ -200,6 +216,7 @@ pub fn app_info(version: &str, settings: &Settings, dark: bool, env: impl Fn(&st
         "update": { "state": "idle" },
         "canUpdate": false,
         "dark": dark,
+        "shortcuts": menu::shortcuts(),
         "selfTest": switch("PDFOUNDRY_SELFTEST"),
         "shots": switch("PDFOUNDRY_SHOTS"),
     })
@@ -279,6 +296,11 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
             }
             Ok(Value::Null)
         }
+        "openLink" => {
+            let url = document_link(arg(&args, 0).as_str().unwrap_or(""))?;
+            app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
         "copyText" => {
             let text = arg(&args, 0)
                 .as_str()
@@ -294,6 +316,17 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
                 apply_appearance(&window, appearance);
             }
             Ok(json!(settings))
+        }
+        // Which commands of the menu bar can be chosen now.
+        "setMenu" => {
+            let available = Available::deserialize(arg(&args, 0)).map_err(|e| e.to_string())?;
+            menu::show_available(&app, available);
+            Ok(Value::Null)
+        }
+        // A shortcut of the menu bar pressed in the web view (Windows).
+        "shortcut" => {
+            menu::press(&app, arg(&args, 0).as_str().unwrap_or("").to_string());
+            Ok(Value::Null)
         }
         // The window can take events now: hand over what the system asked to open meanwhile.
         "ready" => {
@@ -349,7 +382,9 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
         }
         // Development only: a picture of the window, and the end of the self-test (dev.rs).
         #[cfg(debug_assertions)]
-        "devCapture" | "devDone" => crate::dev::call(&app, &name, &args).unwrap_or_else(|| Err(not_yet(&name))),
+        "devCapture" | "devDone" | "devMenu" => {
+            crate::dev::call(&app, &name, &args).unwrap_or_else(|| Err(not_yet(&name)))
+        }
         _ => Err(not_yet(&name)),
     }
 }
@@ -371,9 +406,16 @@ fn file_arg(args: &Value, index: usize) -> Result<&str, String> {
 /// commands goes through the store's queue. `devAnswer` (debug builds only) is answered at once so the dialog the
 /// self-test asks for next (routed when it arrives) finds it.
 #[cfg(debug_assertions)]
-const QUICK_CALLS: &[&str] = &["open", "copyText", "checkForUpdates", "devAnswer"];
+const QUICK_CALLS: &[&str] = &[
+    "open",
+    "openLink",
+    "copyText",
+    "checkForUpdates",
+    "setMenu",
+    "devAnswer",
+];
 #[cfg(not(debug_assertions))]
-const QUICK_CALLS: &[&str] = &["open", "copyText", "checkForUpdates"];
+const QUICK_CALLS: &[&str] = &["open", "openLink", "copyText", "checkForUpdates", "setMenu"];
 
 /// The app's commands that touch files or the store (in development builds also the self-test's, dev.rs).
 #[cfg(debug_assertions)]
@@ -584,6 +626,9 @@ pub fn store_call(state: &AppState, name: &str, args: &Value) -> Option<Result<V
         "forget" => file_arg(args, 0).and_then(|f| done(state.store().forget(f))),
         "pin" => file_arg(args, 0).and_then(|f| done(state.store().pin(f))),
         "unpin" => file_arg(args, 0).and_then(|f| done(state.store().unpin(f))),
+        "setPage" => {
+            file_arg(args, 0).and_then(|f| done(state.store().set_page(f, arg(args, 1).as_u64().unwrap_or(0))))
+        }
         "clearRecent" => done(state.store().clear_recent()),
         "recoveries" => Ok(json!(state.store().recoveries())),
         // This run's kept changes of the file are no longer needed. A record of an earlier run is never removed here.
@@ -869,7 +914,7 @@ mod tests {
 
     #[test]
     fn info_reports_version_and_platform() {
-        let context = crate::context();
+        let context = crate::context::<tauri::Wry>();
         let version = context.package_info().version.to_string();
         let info = app_info(&version, &Settings::default(), true, |_| None);
         assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
@@ -898,6 +943,32 @@ mod tests {
         };
         assert_eq!(info["selfTest"], expected);
         assert_eq!(info["shots"], Value::Null);
+    }
+
+    #[test]
+    fn a_document_opens_only_web_and_mail_addresses() {
+        assert_eq!(
+            document_link("https://example.com/a?b=c").unwrap(),
+            "https://example.com/a?b=c"
+        );
+        assert_eq!(document_link("HTTP://example.com").unwrap(), "http://example.com/");
+        assert_eq!(
+            document_link("mailto:ada@example.com").unwrap(),
+            "mailto:ada@example.com"
+        );
+        for bad in [
+            "",
+            "example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://example.com/",
+            "smb://host/share",
+            "ms-settings:",
+            "https://",
+            "C:\\Windows\\notepad.exe",
+        ] {
+            assert!(document_link(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -1110,6 +1181,9 @@ mod tests {
         assert_eq!(recent[0]["pin"], -1);
         t.call("pin", json!([a])).unwrap();
         assert_eq!(t.call("recent", json!([])).unwrap()[0]["pin"], 0);
+        assert_eq!(recent[0]["page"], 0);
+        t.call("setPage", json!([a, 7])).unwrap();
+        assert_eq!(t.call("recent", json!([])).unwrap()[0]["page"], 7);
         t.call("forget", json!([a])).unwrap();
         assert_eq!(t.call("recent", json!([])).unwrap(), json!([]));
         assert_eq!(t.open(json!([])), json!({ "opened": [], "errors": [] }));
@@ -1332,7 +1406,7 @@ mod tests {
         for name in names {
             assert!(queued("call", &call(name)), "{name}");
         }
-        for name in ["open", "copyText", "checkForUpdates"] {
+        for name in ["open", "openLink", "copyText", "checkForUpdates", "setMenu"] {
             assert!(!queued("call", &call(name)), "{name}");
         }
         // Release builds have no devAnswer: it goes the normal way and answers "Not available yet".

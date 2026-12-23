@@ -45,6 +45,8 @@ internal class FolderFiles(context: Context) : OutsideFiles(context) {
     var failAfterWrite = false
     /** Plays a provider that reports no modification date (some cloud apps). */
     var noDate = false
+    /** Plays a slow cloud app: how long a save takes, in milliseconds. */
+    @Volatile var writeDelay = 0L
     /** How many writes reached the file. */
     var writes = 0
     /** Copying the file fails (a cloud app hiccup), although its hash could be read. */
@@ -60,6 +62,7 @@ internal class FolderFiles(context: Context) : OutsideFiles(context) {
             File(uri.path!!).writeBytes(source.readBytes().copyOf((source.length() / 2).toInt()))
             throw IOException("This file couldn't be saved where it is.")
         }
+        if (writeDelay > 0) Thread.sleep(writeDelay)
         super.write(source, uri)
         writes++
         if (failAfterWrite) throw IOException("This file couldn't be saved where it is.")

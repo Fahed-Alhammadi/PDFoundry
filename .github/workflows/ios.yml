@@ -1,7 +1,7 @@
-# - Push to main / pull request: unit tests on the simulator (unsigned).
+# - Push to main / pull request touching the iOS app: unit tests on the simulator (unsigned).
 # - Push a tag ios-X.Y.Z (must match the iOS target's MARKETING_VERSION in project.yml): archives the signed app
-#   and uploads it to App Store Connect (TestFlight).
-# - "Run workflow" (manual): archives only; tick "upload" to also send it to TestFlight.
+#   and uploads it to App Store Connect (TestFlight), once the unit tests passed on the same commit.
+# - "Run workflow" (manual): the unit tests, then an archive; tick "upload" to also send it to TestFlight.
 # Every upload reaches the internal group automatically, with the notes in
 # AppStore/whatsnew/en-US.txt. External testers are done by hand in App Store Connect: add the
 # build to the external group "Testing" and send it to Beta App Review.
@@ -16,8 +16,17 @@ on:
   push:
     branches: [main]
     tags: ["ios-[0-9]*.*.*"]
-    paths-ignore: ["Website/**", "screenshots/**", "**.md"]
+    # What the app and its tests are built from. The runners are often busy, so nothing else starts them. (Path
+    # filters don't apply to tags; no ruleset requires this check, so a skipped run holds up no pull request.)
+    paths: &paths
+      - "PDFoundry/**"
+      - "PDFoundryTests/**"
+      - "PDFoundryUITests/**"
+      - "project.yml"
+      - "LICENSE"
+      - ".github/workflows/ios.yml"
   pull_request:
+    paths: *paths
   workflow_dispatch:
     inputs:
       upload:
@@ -30,11 +39,10 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
   test:
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
     # Apple requires the iOS 27 SDK for App Store uploads, so both jobs use the Xcode 27 image.
     runs-on: xcode-27
     timeout-minutes: 45
@@ -58,6 +66,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
   archive:
+    needs: test
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: xcode-27
     timeout-minutes: 90

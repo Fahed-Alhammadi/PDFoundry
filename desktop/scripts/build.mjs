@@ -1,11 +1,13 @@
 // Bundles the window with esbuild into out/ui (the folder the Tauri app serves), and copies what pdf.js loads at run
 // time (its worker, character maps, standard fonts and image decoders) and what Make Searchable loads (tesseract.js's
 // worker, engine and language data), so the window never needs the network.
+//   --selftest   with the self-test in the window (scripts/selftest.mjs); never in a build people install
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
 import { copyOcrFiles } from './ocrdata.mjs';
 import { rustLicenses } from './crates.mjs';
+import { windowBuild } from './window.mjs';
 import { welcomeGuide } from '../src/core/pdf.ts';
 
 const production = process.env.NODE_ENV !== 'development';
@@ -14,19 +16,7 @@ mkdirSync('out/ui', { recursive: true });
 
 const bundled = new Set();
 const note = (result) => Object.keys(result.metafile.inputs).forEach((input) => bundled.add(input));
-note(await build({
-  metafile: true,
-  bundle: true,
-  platform: 'browser',
-  format: 'esm',
-  // The system web views: WebView2 (Chromium) on Windows, WebKitGTK on Linux.
-  target: ['chrome120', 'safari17'],
-  sourcemap: !production,
-  minify: production,
-  logLevel: 'warning',
-  entryPoints: ['src/ui/app.ts'],
-  outfile: 'out/ui/app.js',
-}));
+note(await build(windowBuild({ selfTest: process.argv.includes('--selftest'), production })));
 cpSync('src/ui/index.html', 'out/ui/index.html');
 cpSync('src/ui/app.css', 'out/ui/app.css');
 cpSync('assets/logo.png', 'out/ui/logo.png');

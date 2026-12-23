@@ -167,7 +167,7 @@ class ReaderModeTest {
         settled(version)
 
         assertEquals(ToolMode.Markup, state.toolMode)
-        assertNull(state.editMode)
+        assertEquals("the tool stays open for the next words, until Done", EditMode.TextMark(TextMark.Underline, Color.RED), state.editMode)
         assertTrue(state.canUndo)
     }
 }

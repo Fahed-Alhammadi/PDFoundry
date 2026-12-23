@@ -85,7 +85,7 @@ fun PageNumbersSheet(state: ReaderState, onDismiss: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text("Format", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NumberFormat.entries.forEach { option -> FilterChip(selected = format == option, onClick = { format = option }, label = { Text(option.label) }) }
+                NumberFormat.entries.forEach { option -> FilterChip(selected = format == option, onClick = { format = option }, label = { Text(style.copy(format = option).example(state.pageCount)) }) }
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

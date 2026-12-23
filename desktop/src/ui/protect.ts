@@ -2,7 +2,7 @@
 // around them. A password lives only in memory (the open document, or the tool that is running); it is never sent to
 // the main process, stored or logged.
 import { title } from './api.ts';
-import { button, dialog, h, message as errorText, prompt, toast } from './dom.ts';
+import { button, dialog, h, message as errorText, passwordField, promptPassword, toast } from './dom.ts';
 import * as pdf from '../core/pdf.ts';
 
 /** Shown under the password fields, word for word as on the phones. */
@@ -12,9 +12,8 @@ export const FORGET_WARNING = "If you forget the password, the file can't be ope
 export function protectSheet(name: string): Promise<string | null> {
   return new Promise((resolve) => {
     let answer: string | null = null;
-    const field = (label: string) => h('input', { type: 'password', placeholder: label, 'aria-label': label, autocomplete: 'new-password' });
-    const password = field('Password');
-    const again = field('Confirm');
+    const [first, second] = [passwordField('Password', 'new-password'), passwordField('Confirm', 'new-password')];
+    const [password, again] = [first.input, second.input];
     const mismatch = h('p.field-error', { role: 'status' });
     const protect = button('Protect', () => {
       if (!ready()) return;
@@ -34,7 +33,7 @@ export function protectSheet(name: string): Promise<string | null> {
     }
     const d = dialog('Protect with Password', [
       h('p', `“${title(name)}” will need this password to open, in PDFoundry and in every other app.`),
-      h('div.password-fields', password, again),
+      h('div.password-fields', first.el, second.el),
       mismatch,
       h('p.hint.warning', FORGET_WARNING),
     ], [button('Cancel', () => d.close()), protect], { onClose: () => resolve(answer) });
@@ -43,12 +42,15 @@ export function protectSheet(name: string): Promise<string | null> {
   });
 }
 
+/** The title of the password question: which file, and whether the last try failed. */
+export const passwordTitle = (name: string, wrong: boolean): string => (wrong ? `That password didn’t work for “${title(name)}”` : `“${title(name)}” is protected`);
+
 /** Asks for a protected file's password until it works. Null when the user gives up. */
 export async function askPassword(name: string, bytes: Uint8Array, restricted = false): Promise<{ bytes: Uint8Array; password: string; full: boolean } | null> {
   for (let wrong = false; ; wrong = true) {
     // `restricted`: it opens without a password but may not be changed; only its owner password allows that.
-    const heading = wrong ? 'That password didn’t work' : restricted ? `“${title(name)}” can only be read` : `“${title(name)}” is protected`;
-    const password = await prompt(heading, restricted ? 'Owner password' : 'Password', '', 'Unlock', 'password');
+    const heading = restricted && !wrong ? `“${title(name)}” can only be read` : passwordTitle(name, wrong);
+    const password = await promptPassword(heading, restricted ? 'Owner password' : 'Password');
     if (password === null) return null;
     const unlocked = await pdf.unlock(bytes, password);
     if (unlocked) return { ...unlocked, password };
@@ -88,5 +90,5 @@ export async function unlockSource(source: { name: string; bytes: Uint8Array; pa
 export function alreadyProtected(name: string): void {
   const d = dialog('Already protected', [
     h('p', `“${title(name)}” is already protected with a password. To take it off, open it and choose More › Remove Password.`),
-  ], [button('OK', () => d.close(), 'primary')]);
+  ], [button('OK', () => d.close(), 'primary')], { light: true });
 }

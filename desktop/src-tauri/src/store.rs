@@ -1,6 +1,7 @@
 // What PDFoundry keeps on this computer: the list of recently opened files, saved signatures and settings.
 // Documents themselves stay wherever the user keeps them: a PDF is opened in place and saved back to the same file.
 // A port of the Electron app's src/main/store.ts, with the same rules, file names and messages.
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -94,7 +95,8 @@ pub enum FileState {
     Missing,
 }
 
-/// `pin`: its place among the pinned files (0 = pinned first), or -1 when it is not pinned.
+/// `pin`: its place among the pinned files (0 = pinned first), or -1 when it is not pinned. `page`: the page it was last
+/// read at (0 = the first).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RecentFile {
     pub path: String,
@@ -104,6 +106,7 @@ pub struct RecentFile {
     pub modified: f64,
     pub opened: f64,
     pub pin: i64,
+    pub page: u64,
 }
 
 /// Unsaved changes kept from an earlier run (the data folder's Recovery).
@@ -145,6 +148,7 @@ pub(crate) struct Stamp {
 struct Entry {
     path: String,
     opened: f64,
+    page: u64,
 }
 
 /// The app's data folder: Tauri's app data folder. Debug builds (development runs, the self-test) take
@@ -386,41 +390,129 @@ fn write_error(e: io::Error) -> String {
     }
 }
 
-/// Writes a file durably: a new temporary file beside it (created exclusively, with the target's mode, 0600 for a new
-/// file), flushed to the disk, renamed over the target, then the folder flushed (where the system allows it).
-/// A link is followed: the file it points to is replaced and the link stays. Returns the written file's stamp (the
-/// rename keeps it).
+/// Writes one of the user's files. A new one gets the permissions any app's new file gets there.
 fn write_file(file: &Path, bytes: &[u8]) -> Result<Stamp, String> {
+    write_durably(file, bytes, 0o666).map_err(write_error)
+}
+
+/// Writes a file in the app's own data folder: a new one is readable only by the user.
+fn write_private(file: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_durably(file, bytes, 0o600).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Writes a file durably: a new temporary file beside it (created exclusively), flushed to the disk, renamed over the
+/// target, then the folder flushed (where the system allows it). A file that is replaced passes on its mode and what
+/// the system keeps with it (`keep_attributes`); a new one gets `new_mode`, less the umask. A link is followed: the
+/// file it points to is replaced and the link stays. Returns the written file's stamp (the rename keeps it).
+fn write_durably(file: &Path, bytes: &[u8], new_mode: u32) -> io::Result<Stamp> {
     let target = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf()); // a new file: as it is
     let folder = target.parent().map(Path::to_path_buf).unwrap_or_default();
     let partial = folder.join(format!(".{}.{}.part", base_name(&target), uuid::Uuid::new_v4()));
-    write_file_at(&target, &partial, bytes)
+    write_file_at(&target, &partial, bytes, new_mode)
 }
 
-/// `write_file` with the temporary file's name given. A file already there under that name is never written into.
-pub(crate) fn write_file_at(target: &Path, partial: &Path, bytes: &[u8]) -> Result<Stamp, String> {
-    #[cfg(unix)]
-    let mode = {
-        use std::os::unix::fs::PermissionsExt;
-        fs::metadata(target)
-            .map(|m| m.permissions().mode() & 0o777)
-            .unwrap_or(0o600)
-    };
+/// The file about to be replaced, opened. None: there is none yet. On macOS and Linux a rename needs only the folder's
+/// permission, so a file the user may not write (marked read-only) is refused here; Windows refuses the rename itself.
+fn replaced_file(target: &Path) -> io::Result<Option<File>> {
+    if cfg!(unix) {
+        if let Err(e) = OpenOptions::new().write(true).open(target) {
+            return if e.kind() == io::ErrorKind::NotFound {
+                Ok(None)
+            } else {
+                Err(e)
+            };
+        }
+    }
+    Ok(File::open(target).ok())
+}
+
+/// Gives the file that takes `old`'s place what the system keeps with it: the date it was created, and on macOS and
+/// Linux its extended attributes (Finder tags and comments) and access list. As far as the disk can: a disk without
+/// them must not stop a save.
+fn keep_attributes(old: &File, new: &File) {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        #[cfg(target_os = "macos")]
+        use std::os::macos::fs::FileTimesExt;
+        #[cfg(windows)]
+        use std::os::windows::fs::FileTimesExt;
+        if let Ok(created) = old.metadata().and_then(|m| m.created()) {
+            let _ = new.set_times(fs::FileTimes::new().set_created(created));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: both files are open for the call; without a state copyfile uses its defaults.
+        unsafe {
+            libc::fcopyfile(
+                old.as_raw_fd(),
+                new.as_raw_fd(),
+                std::ptr::null_mut(),
+                libc::COPYFILE_XATTR | libc::COPYFILE_ACL,
+            );
+        }
+    }
+    #[cfg(target_os = "linux")]
+    copy_attributes(old, new);
+}
+
+/// The attributes a Linux user or file manager sets (`user.*`, tags among them) and the access list.
+#[cfg(target_os = "linux")]
+fn copy_attributes(old: &File, new: &File) {
+    use std::ffi::CStr;
+    use std::os::fd::AsRawFd;
+    let (from, to) = (old.as_raw_fd(), new.as_raw_fd());
+    /// Asks for the size first, then for the bytes.
+    fn read(call: impl Fn(*mut u8, usize) -> isize) -> Option<Vec<u8>> {
+        let size = usize::try_from(call(std::ptr::null_mut(), 0)).ok()?;
+        let mut bytes = vec![0u8; size];
+        let read = usize::try_from(call(bytes.as_mut_ptr(), size)).ok()?;
+        bytes.truncate(read);
+        Some(bytes)
+    }
+    // SAFETY: both files are open, and every buffer is as long as it is said to be.
+    let names = read(|buffer, size| unsafe { libc::flistxattr(from, buffer.cast(), size) }).unwrap_or_default();
+    for name in names.split_inclusive(|b| *b == 0) {
+        let Ok(name) = CStr::from_bytes_with_nul(name) else {
+            continue;
+        };
+        if !name.to_bytes().starts_with(b"user.") && name != c"system.posix_acl_access" {
+            continue;
+        }
+        // SAFETY: as above; the name ends with a zero byte.
+        if let Some(value) = read(|buffer, size| unsafe { libc::fgetxattr(from, name.as_ptr(), buffer.cast(), size) }) {
+            unsafe { libc::fsetxattr(to, name.as_ptr(), value.as_ptr().cast(), value.len(), 0) };
+        }
+    }
+}
+
+/// `write_durably` with the temporary file's name given. A file already there under that name is never written into.
+pub(crate) fn write_file_at(target: &Path, partial: &Path, bytes: &[u8], new_mode: u32) -> io::Result<Stamp> {
+    let old = replaced_file(target)?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(mode);
-    }
-    let mut out = options.open(partial).map_err(write_error)?;
+    let old_mode = {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mode = fs::metadata(target).ok().map(|m| m.permissions().mode() & 0o777);
+        options.mode(mode.unwrap_or(new_mode));
+        mode
+    };
+    #[cfg(not(unix))]
+    let _ = new_mode;
+    let mut out = options.open(partial)?;
     trace::step("create exclusive");
     let written = (|| -> io::Result<Stamp> {
         #[cfg(unix)]
-        {
+        if let Some(mode) = old_mode {
             use std::os::unix::fs::PermissionsExt;
-            let _ = out.set_permissions(fs::Permissions::from_mode(mode)); // the mode asked for, whatever the umask
+            let _ = out.set_permissions(fs::Permissions::from_mode(mode)); // the old file's mode, whatever the umask
         }
+        if let Some(old) = &old {
+            keep_attributes(old, &out);
+        }
+        drop(old); // Windows replaces only a file nobody holds open
         let half = bytes.len() / 2;
         out.write_all(&bytes[..half])?;
         trace::may_fail("write")?; // the disk fills up half way through
@@ -444,19 +536,20 @@ pub(crate) fn write_file_at(target: &Path, partial: &Path, bytes: &[u8]) -> Resu
         }
         Err(e) => {
             let _ = fs::remove_file(partial);
-            Err(write_error(e))
+            Err(e)
         }
     }
 }
 
 pub struct Store {
-    /// Where documents of versions before 1.1 were kept (and the welcome guide).
+    /// Where the welcome guide is written on the first start.
     own_folder: PathBuf,
     signatures: PathBuf,
     initials: PathBuf,
     settings_file: PathBuf,
     recent_file: PathBuf,
     pins_file: PathBuf,
+    place_file: PathBuf,
     recovery_folder: PathBuf,
     /// Per file the window has open for editing: what it was when read or last written (check before every write).
     baselines: HashMap<String, Baseline>,
@@ -465,8 +558,21 @@ pub struct Store {
     /// Recovery records this run wrote or recovered. Only these are replaced or removed by the document's own saves
     /// and edits; a record left by an earlier run stays until the user answers (Recover or Discard).
     own_recoveries: HashSet<String>,
-    /// The document open in the window: it stays on the list (so it can still be saved) however long the list gets.
+    /// The document open in the window. It can be read and saved for as long as it is open, on the list or not.
     current: Option<String>,
+    /// The list was written since `take_listed` was last asked.
+    listed: Cell<bool>,
+}
+
+/// Where the window was when it was closed: its top left corner in the system's own coordinates (see window.rs), its
+/// size without the frame, and whether it filled the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub maximized: bool,
 }
 
 impl Store {
@@ -478,26 +584,26 @@ impl Store {
             settings_file: root.join("settings.json"),
             recent_file: root.join("recent.json"),
             pins_file: root.join("pins.json"),
+            place_file: root.join("window.json"),
             recovery_folder: root.join("Recovery"),
             baselines: HashMap::new(),
             recovered_baselines: HashMap::new(),
             own_recoveries: HashSet::new(),
             current: None,
+            listed: Cell::new(true),
         };
         for folder in [&store.own_folder, &store.signatures, &store.initials] {
             fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         }
-        store.adopt_old_library()?;
         Ok(store)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // the welcome guide is written here on first start
     pub fn own_folder(&self) -> &Path {
         &self.own_folder
     }
 
     // Recent files. This list is also what the window is allowed to touch: it can read and save only files the
-    // user opened (or created) through a system dialog, a drop, or "Open with".
+    // user opened (or created) through a system dialog, a drop, or "Open with", and the document open in it.
 
     fn saved(&self) -> Vec<Entry> {
         let Ok(raw) = fs::read_to_string(&self.recent_file) else {
@@ -511,12 +617,14 @@ impl Store {
                 Some(Entry {
                     path: e.get("path")?.as_str()?.to_string(),
                     opened: e.get("opened")?.as_f64()?,
+                    page: e.get("page").and_then(Value::as_u64).unwrap_or(0), // lists of 3.0 and before have none
                 })
             })
             .collect()
     }
 
-    /// Tells the store which document the window has open (None: none). Only a file on the list can be the current one.
+    /// Tells the store which document the window has open (None: none). Only a file on the list can become the current
+    /// one; it stays that when it is taken off the list.
     pub fn set_current(&mut self, file: Option<&str>) {
         self.current = file.filter(|f| self.knows(f)).map(resolved);
     }
@@ -532,10 +640,11 @@ impl Store {
         }
         let json: Vec<Value> = kept
             .iter()
-            .map(|e| json!({ "path": e.path, "opened": e.opened }))
+            .map(|e| json!({ "path": e.path, "opened": e.opened, "page": e.page }))
             .collect();
         let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
-        fs::write(&self.recent_file, text).map_err(|e| e.to_string())?;
+        write_private(&self.recent_file, text.as_bytes())?;
+        self.listed.set(true);
         // A pin goes with its file.
         let listed: Vec<String> = pins
             .iter()
@@ -561,7 +670,7 @@ impl Store {
 
     fn write_pins(&self, pins: &[String]) -> Result<(), String> {
         let text = serde_json::to_string_pretty(pins).map_err(|e| e.to_string())?;
-        fs::write(&self.pins_file, text).map_err(|e| e.to_string())
+        write_private(&self.pins_file, text.as_bytes())
     }
 
     /// Pins a file on the recent list (it goes last among the pinned). Never copies or moves the file.
@@ -584,26 +693,11 @@ impl Store {
         self.write_pins(&pins)
     }
 
-    /// Versions before 1.1 copied every document into the app's folder. Those copies are listed as recent files.
-    fn adopt_old_library(&self) -> Result<(), String> {
-        if self.recent_file.exists() {
-            return Ok(());
-        }
-        let mut old: Vec<Entry> = fs::read_dir(&self.own_folder)
-            .map_err(|e| e.to_string())?
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let meta = entry.metadata().ok()?;
-                let pdf = name.to_lowercase().ends_with(".pdf") && !name.starts_with('.');
-                (meta.is_file() && pdf).then(|| Entry {
-                    path: text(&entry.path()),
-                    opened: modified_ms(&meta),
-                })
-            })
-            .collect();
-        old.sort_by(|a, b| b.opened.total_cmp(&a.opened));
-        self.write(&old)
+    /// The newest files on the list, when it was written since this was last asked (File > Open Recent).
+    pub fn take_listed(&self, count: usize) -> Option<Vec<String>> {
+        self.listed
+            .replace(false)
+            .then(|| self.saved().into_iter().take(count).map(|e| e.path).collect())
     }
 
     /// Recently opened files that still exist, newest first.
@@ -622,6 +716,7 @@ impl Store {
                     modified: modified_ms(&meta),
                     opened: entry.opened,
                     pin: -1,
+                    page: entry.page,
                 }),
                 // moved or deleted since: simply not shown, and its pin is dropped
                 _ => gone.push(entry.path),
@@ -641,32 +736,47 @@ impl Store {
         files
     }
 
-    /// May the window read and save this file? Only files on the recent list.
+    /// May the window read and save this file? Only files on the recent list, and the document it has open.
     pub fn knows(&self, file: &str) -> bool {
         let wanted = resolved(file);
-        self.saved().iter().any(|e| e.path == wanted)
+        self.current.as_deref() == Some(wanted.as_str()) || self.saved().iter().any(|e| e.path == wanted)
     }
 
     /// Puts a PDF at the top of the recent list. Refuses files that are not PDFs.
     pub fn remember(&mut self, file: &str) -> Result<String, String> {
         let file = resolved(file);
         check_pdf(Path::new(&file))?;
+        let saved = self.saved();
         let mut list = vec![Entry {
             path: file.clone(),
             opened: now_ms(),
+            page: saved.iter().find(|e| e.path == file).map_or(0, |e| e.page),
         }];
-        list.extend(self.saved().into_iter().filter(|e| e.path != file));
+        list.extend(saved.into_iter().filter(|e| e.path != file));
         self.write(&list)?;
         Ok(file)
     }
 
-    /// Takes a file off the list. The file itself is not touched.
+    /// Keeps the page a file on the list was last read at. Any other file is ignored.
+    pub fn set_page(&mut self, file: &str, page: u64) -> Result<(), String> {
+        let file = resolved(file);
+        let mut list = self.saved();
+        match list.iter_mut().find(|e| e.path == file) {
+            Some(entry) if entry.page != page => entry.page = page,
+            _ => return Ok(()),
+        }
+        self.write(&list)
+    }
+
+    /// Takes a file off the list. The file itself is not touched, and the open document can still be saved.
     pub fn forget(&mut self, file: &str) -> Result<(), String> {
         let file = resolved(file);
         let list: Vec<Entry> = self.saved().into_iter().filter(|e| e.path != file).collect();
         self.write(&list)?;
         self.unpin(&file)?;
-        self.baselines.remove(&file);
+        if self.current.as_deref() != Some(file.as_str()) {
+            self.baselines.remove(&file);
+        }
         Ok(())
     }
 
@@ -677,7 +787,6 @@ impl Store {
 
     /// Reads a PDF the user has just picked in an open dialog, for a tool that only reads it (Extract Pages). It is
     /// not listed as recent, so this gives the window no lasting access to the file: it can never read or save it again.
-    #[cfg_attr(not(test), allow(dead_code))] // Extract Pages' open dialog (pickPdf) is ported with the dialogs
     pub fn read_once(&self, file: &str) -> Result<Vec<u8>, String> {
         let path = Path::new(file);
         if !path.is_absolute() {
@@ -857,7 +966,8 @@ impl Store {
             .iter()
             .any(|t| protected.iter().any(|k| !k.is_empty() && same_file(&text(t), k)))
         {
-            return Err("A part would replace the file it is made from, the open document or one of your recent files. Choose Keep Both or another folder.".into());
+            let what = if ext == "pdf" { "A part" } else { "A picture" };
+            return Err(format!("{what} would replace the file it is made from, the open document or one of your recent files. Choose Keep Both or another folder."));
         }
         for (target, part) in targets.iter().zip(parts) {
             write_file(target, part.bytes)?;
@@ -887,9 +997,9 @@ impl Store {
             return Ok(());
         }
         fs::create_dir_all(&self.recovery_folder).map_err(|e| e.to_string())?;
-        write_file(&self.recovery_folder.join(format!("{id}.pdf")), bytes)?;
+        write_private(&self.recovery_folder.join(format!("{id}.pdf")), bytes)?;
         let record = json!({ "path": file, "time": now_ms(), "baseline": self.baselines.get(&file) });
-        write_file(&json_file, record.to_string().as_bytes())?;
+        write_private(&json_file, record.to_string().as_bytes())?;
         if own {
             self.own_recoveries.insert(id);
         }
@@ -1070,8 +1180,19 @@ impl Store {
         let mut next = self.settings();
         change(&mut next);
         let text = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
-        fs::write(&self.settings_file, text).map_err(|e| e.to_string())?;
+        write_private(&self.settings_file, text.as_bytes())?;
         Ok(next)
+    }
+
+    // The window's place
+
+    /// None on the first start, or when what was kept can't be read.
+    pub fn place(&self) -> Option<Place> {
+        serde_json::from_slice(&fs::read(&self.place_file).ok()?).ok()
+    }
+
+    pub fn set_place(&self, place: Place) -> Result<(), String> {
+        write_private(&self.place_file, json!(place).to_string().as_bytes())
     }
 }
 

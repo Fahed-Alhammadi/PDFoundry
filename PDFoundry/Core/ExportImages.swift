@@ -10,41 +10,47 @@ enum ExportImages {
     nonisolated static let jpegQuality: CGFloat = 0.9
 
     /// The file names: "<name> page 1.png", zero-padded to the page count's width when it has more than 9 pages.
-    static func fileName(base: String, page index: Int, of count: Int, png: Bool) -> String {
+    nonisolated static func fileName(base: String, page index: Int, of count: Int, png: Bool) -> String {
         let width = count > 9 ? String(count).count : 1
         let number = String(index + 1)
         let padded = String(repeating: "0", count: max(0, width - number.count)) + number
         return "\(base) page \(padded).\(png ? "png" : "jpg")"
     }
 
-    /// Renders `pages` (zero-based) of `document` at `dpi`. Each page is drawn on the main actor (PDFKit's document
-    /// is not shared across threads) and encoded away from it.
-    static func run(_ document: PDFDocument, pages: [Int], png: Bool, dpi: CGFloat, baseName: String) async throws -> [URL] {
+    /// Renders `pages` (zero-based) of the PDF in `data` at `dpi`, one after another, away from the main thread.
+    /// `progress` is told before each page. Cancelling removes what was written.
+    @concurrent
+    nonisolated static func run(_ data: Data, password: String? = nil, pages: [Int], png: Bool, dpi: CGFloat, baseName: String,
+                                progress: @MainActor @Sendable (Int, Int) -> Void = { _, _ in }) async throws -> [URL] {
+        let document = try PDFOperations.fullAccess(data, password: password, name: baseName)
+        let wanted = pages.filter { $0 >= 0 && $0 < document.pageCount }
+        guard !wanted.isEmpty else { throw PDFoundryError.nothingToSave }
         let folder = FileManager.default.temporaryDirectory.appending(path: "Export-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var written: [URL] = []
         do {
-            for index in pages where index >= 0 && index < document.pageCount {
+            for (step, index) in wanted.enumerated() {
                 try Task.checkCancellation()
-                guard let page = document.page(at: index), let image = PageImage.image(of: page, dpi: dpi) else { continue }
+                await progress(step, wanted.count)
                 let url = folder.appending(path: fileName(base: baseName, page: index, of: document.pageCount, png: png))
-                // A very large page is drawn at less than `dpi`; the file says what it really has.
-                try await encode(image, to: url, png: png, dpi: PageImage.dpi(dpi, for: PageImage.displayedSize(of: page)))
+                try autoreleasepool {
+                    guard let page = document.page(at: index), let image = PageImage.image(of: page, dpi: dpi) else {
+                        throw PDFoundryError.unreadablePage(index + 1)
+                    }
+                    // A very large page is drawn at less than `dpi`; the file says what it really has.
+                    try encode(image, to: url, png: png, dpi: PageImage.dpi(dpi, for: PageImage.displayedSize(of: page)))
+                }
                 written.append(url)
             }
+            try Task.checkCancellation()
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
-        guard !written.isEmpty else {
-            try? FileManager.default.removeItem(at: folder)
-            throw PDFoundryError.nothingToSave
-        }
         return written
     }
 
-    @concurrent
-    private nonisolated static func encode(_ image: CGImage, to url: URL, png: Bool, dpi: CGFloat) async throws {
+    private nonisolated static func encode(_ image: CGImage, to url: URL, png: Bool, dpi: CGFloat) throws {
         let type = (png ? UTType.png : UTType.jpeg).identifier as CFString
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else { throw PDFoundryError.writeFailed }
         var properties: [CFString: Any] = [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi]
@@ -60,9 +66,25 @@ enum ExportImages {
 }
 
 /// The copies made for the share sheet, each in its own folder in the temporary directory: "Share-…" for a document,
-/// "Export-…" for pictures of pages.
+/// "Export-…" for pictures of pages, "New-…" for a document being made.
 nonisolated enum TemporaryFiles {
-    private static let prefixes = ["Share-", "Export-"]
+    private static let prefixes = ["Share-", "Export-", "New-"]
+
+    /// A place for a document while it is being made.
+    static func newFile() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "New-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appending(path: "Document.pdf")
+    }
+
+    /// A temporary copy to share, under the document's name.
+    static func share(_ data: Data, named name: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Share-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appending(path: name + ".pdf")
+        try data.write(to: copy)
+        return copy
+    }
 
     private static func isOurs(_ folder: URL) -> Bool {
         prefixes.contains { folder.lastPathComponent.hasPrefix($0) }

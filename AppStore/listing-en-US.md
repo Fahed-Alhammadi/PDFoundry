@@ -32,7 +32,8 @@ READ
 • Open PDFs from Files, Mail, Safari or any app's share sheet
 • Search the text of a document
 • Scroll pages vertically or sideways
-• Jump through the table of contents of PDFs that have one
+• Go to a page by its number, follow links, and jump through the table of contents
+• Open a document again on the page you last read
 • Scan paper with the camera, or build a PDF from your photos
 • Make scanned pages searchable: text recognition reads English and Arabic, fully offline
 
@@ -43,10 +44,10 @@ MERGE AND SPLIT
 
 EDIT
 • Highlight in four colors, underline or strike through text
-• Type text anywhere on a page
+• Type text anywhere on a page, choose its size and color, and change it later
 • Draw with your finger or Apple Pencil
 • Reorder, rotate, crop, duplicate, extract and delete pages
-• Add blank pages
+• Add blank pages, or pages from another PDF, your photos or a scan
 • Add rectangles, ellipses, lines and arrows, and leave comments as sticky notes
 • Every mark is a real PDF annotation that other PDF apps show. Tap it later, even after reopening the file, to move, resize or delete it
 • Undo and redo, or revert to the document as it was when you opened it
@@ -107,15 +108,15 @@ Documents: + has Open from Files, Scan Document, Create from Photos. Press and h
 Open a document. Bottom bar:
 - Markup: Highlight, Underline, Strikethrough, Text, Draw, Shapes, Comment, Redact.
 - Fill & Sign: Signature and Initials (draw one, or Choose Image), Text, Date, Check, Cross.
-- Pages: Rotate, Crop, Duplicate, Extract, Delete; drag to reorder; + adds a blank page.
-- Undo, Redo.
-On the page: tap a mark to move, resize or delete it; tap a comment to read or edit it; tap a form field to fill it in, or a signature field to sign it.
+- Pages: Select All, Rotate, Crop, Duplicate, Extract, Delete, Move to; drag to reorder; + adds a blank page, or pages from a PDF, photos or a scan; Undo, Redo.
+- Undo, Redo. Page counter: Go to Page.
+On the page: tap a mark to move, resize or delete it, or to edit typed text; tap a comment, a form field, or a signature field. Tap a link: a page link jumps; a web or mail address is shown in full and opens in the browser or Mail only after Open.
 Top right: Search, and the ... menu with Share, Print, Contents, Document Info, Make Searchable, Page Numbers, Watermark, Protect with Password (Remove Password on a protected file), Revert to Original.
 Tools tab: Scan Document, Create from Photos, Export as Images, Merge PDFs, Extract Pages, Split PDF, Password-protect, Compress, Redact, Make Searchable, Page Numbers, Watermark.
 Settings: Appearance, Scroll Pages Sideways, saved Signatures and Initials, About.
 
 QUICK TEST
-1. Open the sample. Markup: press and hold a sentence on page 2, tap Highlight and pick a color. Tap Redact, drag over the account number, tap Apply, then Apply again to confirm (the page becomes an image).
+1. Open the sample. Markup > Highlight: pick a color, drag over a sentence on page 2, tap Done. Tap Redact, drag over the account number, tap Apply, then Apply again to confirm (the page becomes an image).
 2. Page 3: tap a box and type. Fill & Sign > Signature: draw one, drag it to the line, tap Place.
 3. ... > Make Searchable > Start: it reads the scanned page 4, and page 2 if you redacted it. Then search for "lighthouse" (page 4).
 4. Documents: press and hold the sample, Duplicate. Tools > Merge PDFs.
@@ -125,10 +126,11 @@ WHAT DEPENDS ON THE DEVICE OR FILE
 - Contents is always listed; a PDF without one says so.
 - PDFs whose owner forbids changes open read-only, with a notice.
 - Files opened from the Files app stay where they are: their menu offers Save a Copy in PDFoundry and Remove from PDFoundry instead of Rename, Duplicate, Share and Delete.
-- Changes save automatically. If another app changed the file, the app asks: Save a Copy, Reload or Replace. An interrupted save can be undone at the next launch.
+- Changes save automatically. If another app changed the file, or it can't be saved, the app asks what to do. An interrupted save can be undone at the next launch.
+- Documents reopen on the page last read.
 
 PERMISSIONS
-Nothing is asked at launch. Camera: asked by the system after tapping Scan Document. Adding to Photos: asked after Tools > Export as Images > Export > Save Image. After a refusal the app says so and offers Open Settings. Photos and files are picked with the system pickers.
+Nothing is asked at launch. Camera: asked by the system after tapping Scan Document, or Scan Pages in Pages. Adding to Photos: asked after Tools > Export as Images > Export > Save Image. After a refusal the app says so and offers Open Settings. Photos and files are picked with the system pickers.
 
 **Contact:** fill in your name, phone and email in App Store Connect.
 

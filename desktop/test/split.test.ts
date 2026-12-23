@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { PDFDocument } from '@cantoo/pdf-lib';
+import { PDFDict, PDFDocument, PDFName } from '@cantoo/pdf-lib';
 import { everyN, parseRanges } from '../src/core/ranges.ts';
 import * as pdf from '../src/core/pdf.ts';
 
@@ -62,4 +62,50 @@ test('splitNeverWritesTheSource', async () => {
   const parts = await pdf.split(source, everyN(5, 2));
   assert.deepEqual(await Promise.all(parts.map(widths)), [[100, 200], [300, 400], [500]]);
   assert.equal(md5(source), before, 'the source is byte for byte the same');
+});
+
+test('a long document whose pages share one resource list is split without freezing the window', async () => {
+  const doc = await PDFDocument.create();
+  const { context } = doc;
+  const drawings = context.obj({}) as PDFDict;
+  const pages = 500;
+  for (let i = 0; i < pages; i++) drawings.set(PDFName.of(`Im${i}`), context.register(context.formXObject([], { BBox: [0, 0, 9, 9], Resources: {} } as never)));
+  const shared = context.register(context.obj({ XObject: drawings }));
+  for (let i = 0; i < pages; i++) {
+    const page = doc.addPage([100, 100]);
+    page.node.set(PDFName.of('Resources'), shared);
+    page.node.set(PDFName.of('Contents'), context.register(context.flateStream(`/Im${i} Do`)));
+  }
+  const source = await doc.save();
+  // Each drawing is looked at a few times for each part, not once more for every page left out (125 million times).
+  let looked = 0;
+  const add = Set.prototype.add;
+  Set.prototype.add = function (value) {
+    looked++;
+    return add.call(this, value);
+  };
+  let parts;
+  try {
+    parts = await pdf.split(source, everyN(pages, 1));
+  } finally {
+    Set.prototype.add = add;
+  }
+  assert.equal(parts!.length, pages);
+  assert.ok(looked < 10 * pages * pages, `${looked}`);
+  const kept = (await PDFDocument.load(parts![7])).getPage(0).node.Resources()!.lookup(PDFName.of('XObject'), PDFDict);
+  assert.deepEqual(kept.keys().map(String), ['/Im7']);
+});
+
+test('a split lets the window go on between the parts, and can be stopped there', async () => {
+  const source = await sample(5);
+  let stopped = false;
+  const done: number[] = [];
+  const parts = await pdf.split(source, everyN(5, 1), null, (made) => {
+    done.push(made);
+    if (made === 1) setTimeout(() => (stopped = true), 0); // Cancel: a click that waits for its turn
+    for (const start = Date.now(); Date.now() - start < 40; ); // a part that takes long
+    return !stopped;
+  });
+  assert.equal(parts, null);
+  assert.deepEqual(done, [0, 1, 2]);
 });

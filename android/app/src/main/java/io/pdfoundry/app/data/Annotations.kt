@@ -26,9 +26,10 @@ enum class MarkKind { Highlight, Underline, Strikethrough, Ink, Stamp, FreeText,
 
 /**
  * A mark on a page. [id] is its `/NM` (or `#<index>` in the page's annotations for an old mark
- * without one); [rect] is in fractions of the displayed page from the top-left.
+ * without one); [rect] is in fractions of the displayed page from the top-left. [typed]: the mark is typed
+ * text that can be edited.
  */
-data class MarkInfo(val id: String, val kind: MarkKind, val rect: RectF, val movable: Boolean)
+data class MarkInfo(val id: String, val kind: MarkKind, val rect: RectF, val movable: Boolean, val typed: TypedText? = null)
 
 /** The shapes in Markup › Shapes. */
 enum class ShapeKind(val label: String) { Rectangle("Rectangle"), Ellipse("Ellipse"), Line("Line"), Arrow("Arrow") }
@@ -217,8 +218,7 @@ internal fun PDPage.annotation(id: String): PDAnnotation? {
  * A mark's id: its `/NM`, or for an old mark without one its subtype and rect ("#Stamp@100.0,100.0,200.0,150.0"),
  * which, unlike its place in the page's list, stays the same when another mark is deleted first.
  */
-@Suppress("UNUSED_PARAMETER")
-internal fun idOf(annotation: PDAnnotation, index: Int): String = annotation.annotationName?.takeIf { it.isNotEmpty() } ?: signature(annotation)
+internal fun idOf(annotation: PDAnnotation): String = annotation.annotationName?.takeIf { it.isNotEmpty() } ?: signature(annotation)
 
 private fun signature(annotation: PDAnnotation): String {
     val r = annotation.rectangle

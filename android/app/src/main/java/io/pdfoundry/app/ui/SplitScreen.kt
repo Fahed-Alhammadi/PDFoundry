@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -94,9 +93,38 @@ fun SplitSheet(document: PickedDocument, password: String?, onDismiss: () -> Uni
     }
 
     ModalBottomSheet(onDismissRequest = { if (!working) onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 20.dp)) {
+        val count = pageCount
+        val result = count?.takeIf { it > 0 }?.let { splitParts(mode, every, ranges, it) }
+        SheetBody(actions = {
+            Spacer(Modifier.height(14.dp))
+            Button(
+                enabled = result is RangeResult.Ok && !working,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val parts = (result as? RangeResult.Ok)?.parts ?: return@Button
+                    working = true
+                    started = true
+                    problem = null
+                    // In the app's scope: finishes, and cleans up, even if the sheet goes meanwhile.
+                    app.scope.launch {
+                        try {
+                            val made = store.split(file, parts, password)
+                            store.release(listOf(document))
+                            onSplit(made)
+                        } catch (e: Exception) {
+                            if (sheet.gone) store.release(listOf(document))
+                            started = false
+                            problem = e.message ?: "The files could not be saved."
+                        } finally {
+                            working = false
+                        }
+                    }
+                }
+            ) {
+                if (working) CircularProgressIndicator(Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp) else Text("Split")
+            }
+        }) {
             Text("Split PDF", style = MaterialTheme.typography.titleLarge)
-            val count = pageCount
             Text(
                 when (count) {
                     null -> file.nameWithoutExtension
@@ -131,7 +159,6 @@ fun SplitSheet(document: PickedDocument, password: String?, onDismiss: () -> Uni
                 SplitMode.EveryPage -> Unit
             }
             Spacer(Modifier.height(10.dp))
-            val result = count?.takeIf { it > 0 }?.let { splitParts(mode, every, ranges, it) }
             // Custom ranges not typed yet: say what to type, without the red.
             val untouched = mode == SplitMode.Custom && ranges.isBlank()
             if (result != null) {
@@ -140,33 +167,6 @@ fun SplitSheet(document: PickedDocument, password: String?, onDismiss: () -> Uni
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (problem != null || (result is RangeResult.Bad && !untouched)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-            Spacer(Modifier.height(14.dp))
-            Button(
-                enabled = result is RangeResult.Ok && !working,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    val parts = (result as? RangeResult.Ok)?.parts ?: return@Button
-                    working = true
-                    started = true
-                    problem = null
-                    // In the app's scope: finishes, and cleans up, even if the sheet goes meanwhile.
-                    app.scope.launch {
-                        try {
-                            val made = store.split(file, parts, password)
-                            store.release(listOf(document))
-                            onSplit(made)
-                        } catch (e: Exception) {
-                            if (sheet.gone) store.release(listOf(document))
-                            started = false
-                            problem = e.message ?: "The files could not be saved."
-                        } finally {
-                            working = false
-                        }
-                    }
-                }
-            ) {
-                if (working) CircularProgressIndicator(Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp) else Text("Split")
             }
         }
     }

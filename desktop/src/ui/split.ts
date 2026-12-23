@@ -28,6 +28,8 @@ export async function splitPdf(source: { name: string; path: string; bytes: Uint
 
   return new Promise((resolve) => {
     let saved: string[] | null = null;
+    let cancelled = false;
+    let working = false;
     let mode: SplitMode = 'every';
     const n = h('input', { type: 'number', min: '1', step: '1', value: '2', 'aria-label': 'Pages in each file', inputMode: 'numeric' });
     const ranges = h('input', { type: 'text', placeholder: '1-3, 4-6, 9', 'aria-label': 'Page ranges', autocomplete: 'off', spellcheck: false });
@@ -44,14 +46,19 @@ export async function splitPdf(source: { name: string; path: string; bytes: Uint
     const split = button('Split', async () => {
       const result = splitParts(mode, count, n.value, ranges.value);
       if ('error' in result) return;
-      split.disabled = true;
+      working = true;
+      update();
       try {
-        const folder = await api.pickFolder();
-        if (!folder) return;
-        let parts = await pdf.split(bytes, result.parts);
-        if (password) parts = await Promise.all(parts.map((p) => pdf.protect(p, password)));
+        const folder = await api.pickFolder('Choose a Folder for the Parts');
+        if (!folder || cancelled) return;
+        const parts = await pdf.split(bytes, result.parts, password, (made) => {
+          if (result.parts.length > 1) status.textContent = `Making file ${made + 1} of ${result.parts.length}…`;
+          return !cancelled;
+        });
+        if (!parts || cancelled) return;
         const named = parts.map((p, i) => ({ name: `${name} (part ${i + 1})`, bytes: p }));
         const taken = await api.partsExisting(folder, named.map((p) => p.name));
+        if (cancelled) return;
         let keepBoth = false;
         if (taken.length) {
           const answer = await choose(
@@ -65,8 +72,9 @@ export async function splitPdf(source: { name: string; path: string; bytes: Uint
         toast(`Made ${saved.length === 1 ? '1 file' : `${saved.length} files`} in “${folderName(folder)}”.`);
         d.close();
       } catch (e) {
-        toast(message(e), true);
+        if (!cancelled) toast(message(e), true);
       } finally {
+        working = false;
         update();
       }
     }, 'primary');
@@ -74,7 +82,7 @@ export async function splitPdf(source: { name: string; path: string; bytes: Uint
       const result = splitParts(mode, count, n.value, ranges.value);
       n.disabled = mode !== 'everyN';
       ranges.disabled = mode !== 'ranges';
-      split.disabled = 'error' in result;
+      split.disabled = working || 'error' in result;
       status.classList.toggle('error', 'error' in result);
       status.textContent = 'error' in result ? result.error : `Makes ${result.parts.length === 1 ? '1 file' : `${result.parts.length} files`}.`;
     };
@@ -93,7 +101,12 @@ export async function splitPdf(source: { name: string; path: string; bytes: Uint
         option('ranges', 'Custom ranges', ranges)),
       status,
       password ? h('p.hint', 'Each part is protected with the same password.') : null,
-    ], [button('Cancel', () => d.close()), split], { onClose: () => resolve(saved) });
+    ], [button('Cancel', () => d.close()), split], {
+      onClose: () => {
+        cancelled = true;
+        resolve(saved);
+      },
+    });
     d.el.classList.add('split');
     update();
   });

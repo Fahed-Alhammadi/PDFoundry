@@ -10,6 +10,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,12 +22,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +54,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,36 +63,46 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.pdfoundry.app.app
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import io.pdfoundry.app.data.InkStroke
 import io.pdfoundry.app.data.PdfEngine
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import io.pdfoundry.app.data.ShapeKind
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -97,7 +114,9 @@ import kotlin.math.roundToInt
 
 val SignatureIcon: ImageVector = Icons.Filled.Gesture
 
-private class LiveStroke(val points: MutableList<Offset>, val color: Color, val width: Float, val highlighter: Boolean)
+/** How wide the pen and the highlighter draw, as fractions of the page's width. */
+private const val PEN_WIDTH = 0.006f
+private const val HIGHLIGHTER_WIDTH = 0.028f
 
 /** A pen in Draw: three inks, and the freehand highlighter (a wide, see-through marker) in four colours. */
 private data class Pen(val name: String, val color: Color, val highlighter: Boolean)
@@ -122,28 +141,34 @@ fun PageEditor(
     onPlace: (Bitmap, RectF) -> Unit,
     onMarkText: (List<LineArea>) -> Unit = {},
     onShape: (ShapeKind, PagePoint, PagePoint, Int) -> Unit = { _, _, _, _ -> },
-    onComment: (PagePoint, String) -> Unit = { _, _ -> }
+    onComment: (PagePoint, String) -> Unit = { _, _ -> },
+    onColor: (HighlightColor) -> Unit = {}
 ) {
     val source = state.source ?: return
     val pageSize = state.sizes.getOrNull(pageIndex) ?: Size(612, 792)
     val aspect = pageSize.width.toFloat() / pageSize.height
 
-    val strokes = remember { mutableStateListOf<LiveStroke>() }
-    var revision by remember { mutableIntStateOf(0) }
+    // Everything on the page is kept in fractions of it, so it stays in place when the page is zoomed or the phone is turned.
+    val strokes = remember { mutableStateListOf<InkStroke>() }
+    DisposableEffect(strokes.isNotEmpty()) {
+        state.drawing = strokes.isNotEmpty()
+        onDispose { state.drawing = false }
+    }
     var pen by remember { mutableStateOf(if ((mode as? EditMode.Ink)?.highlighter == true) Highlighters.first() else Pens.first()) }
     // Words on the page, for text markup; null while they load.
     val words by produceState<List<TextWord>?>(null, pageIndex, state.version, mode is EditMode.TextMark) {
         value = if (mode is EditMode.TextMark) state.words(pageIndex) else emptyList()
     }
-    // The item being placed, as fractions of the page: centre and width.
+    // The part of the page on screen; null until the window's size is known.
+    var view by remember { mutableStateOf<EditorView?>(null) }
+    // The item being placed: centre and width. It starts in the middle of what is on screen.
     var centerX by remember { mutableFloatStateOf(0.5f) }
     var centerY by remember { mutableFloatStateOf(0.5f) }
     var widthFraction by remember { mutableFloatStateOf((mode as? EditMode.Place)?.width ?: 0.45f) }
-    var boxSize by remember { mutableStateOf(Offset(1f, 1f)) }
-    // A shape being dragged out, in pixels on the page; a comment's spot waiting for its text.
-    var shapeStart by remember { mutableStateOf<Offset?>(null) }
-    var shapeEnd by remember { mutableStateOf<Offset?>(null) }
-    var commentAt by remember { mutableStateOf<Offset?>(null) }
+    // A shape being dragged out; a comment's spot waiting for its text.
+    var shapeStart by remember { mutableStateOf<PagePoint?>(null) }
+    var shapeEnd by remember { mutableStateOf<PagePoint?>(null) }
+    var commentAt by remember { mutableStateOf<PagePoint?>(null) }
     // Where the finger went down: drag gestures report their start only after the touch slop.
     var downAt by remember { mutableStateOf<Offset?>(null) }
 
@@ -161,15 +186,22 @@ fun PageEditor(
     }
     // Redact: boxes or text, and the two questions.
     var redactText by remember { mutableStateOf(false) }
-    var redactStart by remember { mutableStateOf<Offset?>(null) }
-    var redactEnd by remember { mutableStateOf<Offset?>(null) }
+    var redactStart by remember { mutableStateOf<PagePoint?>(null) }
+    var redactEnd by remember { mutableStateOf<PagePoint?>(null) }
     var confirmApply by remember { mutableStateOf(false) }
     var askLeave by remember { mutableStateOf(false) }
+    var askDiscard by remember { mutableStateOf(false) }
     val redactWords by produceState<List<TextWord>?>(null, pageIndex, state.version, mode is EditMode.Redact && redactText) {
         value = if (mode is EditMode.Redact && redactText) state.words(pageIndex) else emptyList()
     }
-    val leave: () -> Unit = if (mode is EditMode.Redact) ({ if (state.pendingCount > 0) askLeave = true else state.discardRedactions() }) else onCancel
-    if (mode is EditMode.Redact) androidx.activity.compose.BackHandler { leave() }
+    val leave: () -> Unit = {
+        when {
+            mode is EditMode.Redact -> if (state.pendingCount > 0) askLeave = true else state.discardRedactions()
+            strokes.isNotEmpty() -> askDiscard = true
+            else -> onCancel()
+        }
+    }
+    androidx.activity.compose.BackHandler { leave() }
 
     Scaffold(
         topBar = {
@@ -184,27 +216,16 @@ fun PageEditor(
                 actions = {
                     when (mode) {
                         is EditMode.Ink -> {
-                            IconButton(enabled = strokes.isNotEmpty(), onClick = { strokes.removeAt(strokes.lastIndex); revision++ }) { Icon(Icons.AutoMirrored.Filled.Undo, "Remove last stroke") }
-                            TextButton(enabled = strokes.isNotEmpty(), onClick = {
-                                onInk(strokes.map { stroke ->
-                                    InkStroke(
-                                        points = stroke.points.map { PagePoint(it.x / boxSize.x, it.y / boxSize.y) },
-                                        argb = stroke.color.toArgb(),
-                                        width = stroke.width / boxSize.x,
-                                        highlighter = stroke.highlighter
-                                    )
-                                })
-                            }) { Text("Done") }
+                            IconButton(enabled = strokes.isNotEmpty(), onClick = { strokes.removeAt(strokes.lastIndex) }) { Icon(Icons.AutoMirrored.Filled.Undo, "Remove last stroke") }
+                            TextButton(enabled = strokes.isNotEmpty(), onClick = { onInk(strokes.toList()) }) { Text("Done") }
                         }
                         is EditMode.Place -> TextButton(onClick = {
                             val imageAspect = mode.image.width.toFloat() / mode.image.height
-                            val heightFraction = widthFraction * boxSize.x / imageAspect / boxSize.y
+                            val heightFraction = widthFraction * aspect / imageAspect
                             onPlace(mode.image, RectF(centerX - widthFraction / 2, centerY - heightFraction / 2, centerX + widthFraction / 2, centerY + heightFraction / 2))
                         }) { Text("Place") }
-                        // Lifting the finger applies the mark: nothing to confirm.
-                        is EditMode.TextMark -> Unit
-                        // Each shape is added when the finger lifts; Done leaves.
-                        is EditMode.Shape -> TextButton(onClick = onCancel) { Text("Done") }
+                        // Each mark or shape is added when the finger lifts; Done leaves.
+                        is EditMode.TextMark, is EditMode.Shape -> TextButton(onClick = onCancel) { Text("Done") }
                         EditMode.Comment -> Unit
                         EditMode.Redact -> TextButton(enabled = state.pendingCount > 0, onClick = { confirmApply = true }) {
                             Text(if (state.pendingCount > 0) "Apply (${state.pendingCount})" else "Apply")
@@ -223,16 +244,25 @@ fun PageEditor(
                             Highlighters.forEach { option -> PenSwatch(option, selected = option == pen) { pen = option } }
                         }
                         is EditMode.Place -> Text("Drag to move. Use the handle to resize.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        is EditMode.TextMark -> Text(
-                            when {
-                                words == null -> "Finding the text on this page…"
-                                words?.isEmpty() == true -> "This page has no text to mark up. Use Draw instead."
-                                else -> "Drag across the words, or tap one."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
+                        is EditMode.TextMark -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (mode.mark == TextMark.Highlight && words?.isEmpty() != true) {
+                                Row(Modifier.padding(bottom = 8.dp)) {
+                                    HighlightColors.forEach { option ->
+                                        ColorSwatch(option.name, Color(option.argb).copy(alpha = 1f), selected = option.argb == mode.argb, shape = CircleShape) { onColor(option) }
+                                    }
+                                }
+                            }
+                            Text(
+                                when {
+                                    words == null -> "Finding the text on this page…"
+                                    words?.isEmpty() == true -> "This page has no text to mark up. Use Draw instead."
+                                    else -> "Drag across the words, or tap one. Mark as many as you like, then tap Done."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
                         is EditMode.Shape -> Text("Drag on the page to draw. Draw as many as you like, then tap Done.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         EditMode.Comment -> Text("Tap where the comment goes.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         EditMode.Redact -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -249,18 +279,40 @@ fun PageEditor(
             }
         }
     ) { padding ->
-        BoxWithConstraints(Modifier.padding(padding).fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.padding(padding).fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh).clipToBounds()) {
             // Fit the page inside the available space, keeping its shape.
             val fitByWidth = maxWidth / maxHeight < aspect
-            val pageWidth = if (fitByWidth) maxWidth else maxHeight * aspect
-            val pageHeight = if (fitByWidth) maxWidth / aspect else maxHeight
-            val widthPx = with(LocalDensity.current) { pageWidth.toPx() }
-            val heightPx = with(LocalDensity.current) { pageHeight.toPx() }
-            boxSize = Offset(widthPx, heightPx)
+            val area = androidx.compose.ui.geometry.Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+            val fit = if (fitByWidth) androidx.compose.ui.geometry.Size(area.width, area.width / aspect) else androidx.compose.ui.geometry.Size(area.height * aspect, area.height)
+            val shown = view ?: EditorView.from(state.editFrom, area, fit).also {
+                // Asked for a place that can't be in the middle, the view shows what it can.
+                val page = it.page(area, fit)
+                centerX = ((area.width / 2 - page.left) / page.width).coerceIn(0.02f, 0.98f)
+                centerY = ((area.height / 2 - page.top) / page.height).coerceIn(0.02f, 0.98f)
+                view = it
+            }
+            val page = shown.page(area, fit)
+            val widthPx = page.width
+            val heightPx = page.height
+            // For gestures that go on while the page changes size.
+            val pageSizePx by rememberUpdatedState(page.size)
+            val pinch by rememberUpdatedState { at: Offset, pan: Offset, factor: Float -> view = (view ?: shown).pinched(area, fit, at, pan, factor) }
 
-            val bitmap by produceState<Bitmap?>(null, pageIndex, widthPx.toInt(), state.version) { value = source.render(pageIndex, widthPx.toInt().coerceIn(1, 3000)) }
+            // Drawn again at the new size a moment after a pinch, so text gets sharp.
+            var renderWidth by remember { mutableIntStateOf(widthPx.toInt()) }
+            LaunchedEffect(widthPx.toInt()) {
+                delay(250)
+                renderWidth = widthPx.toInt()
+            }
+            val bitmap by produceState<Bitmap?>(null, pageIndex, renderWidth, state.version) { value = source.render(pageIndex, renderWidth.coerceIn(1, 3000)) }
 
-            Box(Modifier.size(pageWidth, pageHeight).background(Color.White)) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectPinch { at, pan, factor -> pinch(at, pan, factor) } }) {
+            Box(
+                Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                    .offset { IntOffset(page.left.roundToInt(), page.top.roundToInt()) }
+                    .size(with(LocalDensity.current) { widthPx.toDp() }, with(LocalDensity.current) { heightPx.toDp() })
+                    .background(Color.White)
+            ) {
                 bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
 
                 when (mode) {
@@ -268,27 +320,23 @@ fun PageEditor(
                         TextSelectionLayer(found, aspect, mode.mark, mode.argb, onSelect = onMarkText)
                     }
                     is EditMode.Ink -> {
-                        val strokeWidth = if (pen.highlighter) widthPx * 0.028f else widthPx * 0.006f
                         Canvas(
-                            Modifier.fillMaxSize().pointerInput(pen, strokeWidth) {
-                                detectDragGestures(
-                                    onDragStart = { start -> strokes.add(LiveStroke(mutableListOf(start), pen.color, strokeWidth, pen.highlighter)); revision++ },
-                                    onDrag = { change, _ ->
-                                        strokes.lastOrNull()?.points?.add(Offset(change.position.x.coerceIn(0f, widthPx), change.position.y.coerceIn(0f, heightPx)))
-                                        revision++
-                                    }
+                            Modifier.fillMaxSize().pointerInput(pen) {
+                                detectStrokes(
+                                    onStart = { strokes.add(InkStroke(listOf(pagePoint(it)), pen.color.toArgb(), if (pen.highlighter) HIGHLIGHTER_WIDTH else PEN_WIDTH, pen.highlighter)) },
+                                    onMove = { to -> strokes.lastOrNull()?.let { strokes[strokes.lastIndex] = it.copy(points = it.points + pagePoint(to)) } },
+                                    onDrop = { strokes.removeLastOrNull() }
                                 )
-                            }
+                            }.semantics { contentDescription = "Page. Draw with a finger or stylus." }
                         ) {
-                            revision // redraw as points arrive
                             for (stroke in strokes) {
                                 val path = Path().apply {
-                                    stroke.points.forEachIndexed { i, point -> if (i == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y) }
+                                    stroke.visiblePoints().forEachIndexed { i, point -> if (i == 0) moveTo(point.x * size.width, point.y * size.height) else lineTo(point.x * size.width, point.y * size.height) }
                                 }
                                 drawPath(
                                     path,
-                                    color = stroke.color.copy(alpha = if (stroke.highlighter) 0.45f else 1f),
-                                    style = Stroke(stroke.width, cap = if (stroke.highlighter) StrokeCap.Butt else StrokeCap.Round, join = StrokeJoin.Round),
+                                    color = Color(stroke.argb).copy(alpha = if (stroke.highlighter) 0.45f else 1f),
+                                    style = Stroke(stroke.width * size.width, cap = if (stroke.highlighter) StrokeCap.Butt else StrokeCap.Round, join = StrokeJoin.Round),
                                     blendMode = if (stroke.highlighter) BlendMode.Multiply else BlendMode.SrcOver
                                 )
                             }
@@ -300,23 +348,21 @@ fun PageEditor(
                         Canvas(
                             Modifier.fillMaxSize().pointerInput(mode) { awaitEachGesture { downAt = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position } }.pointerInput(mode) {
                                 detectDragGestures(
-                                    onDragStart = { shapeStart = downAt ?: it; shapeEnd = it },
+                                    onDragStart = { shapeStart = pagePoint(downAt ?: it); shapeEnd = pagePoint(it) },
                                     onDragEnd = {
                                         val start = shapeStart
                                         val end = shapeEnd
                                         shapeStart = null
                                         shapeEnd = null
-                                        if (start != null && end != null) {
-                                            onShape(mode.kind, PagePoint(start.x / boxSize.x, start.y / boxSize.y), PagePoint(end.x / boxSize.x, end.y / boxSize.y), mode.argb)
-                                        }
+                                        if (start != null && end != null) onShape(mode.kind, start, end, mode.argb)
                                     },
                                     onDragCancel = { shapeStart = null; shapeEnd = null },
-                                    onDrag = { change, _ -> shapeEnd = Offset(change.position.x.coerceIn(0f, widthPx), change.position.y.coerceIn(0f, heightPx)) }
+                                    onDrag = { change, _ -> shapeEnd = pagePoint(change.position) }
                                 )
                             }.semantics { contentDescription = "Page. Drag to draw a ${mode.kind.label.lowercase()}." }
                         ) {
-                            val start = shapeStart ?: return@Canvas
-                            val end = shapeEnd ?: return@Canvas
+                            val start = shapeStart?.let { Offset(it.x * widthPx, it.y * heightPx) } ?: return@Canvas
+                            val end = shapeEnd?.let { Offset(it.x * widthPx, it.y * heightPx) } ?: return@Canvas
                             val topLeft = Offset(minOf(start.x, end.x), minOf(start.y, end.y))
                             val size = androidx.compose.ui.geometry.Size(kotlin.math.abs(end.x - start.x), kotlin.math.abs(end.y - start.y))
                             val stroke = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -367,16 +413,16 @@ fun PageEditor(
                                     .pointerInput(pageIndex) { awaitEachGesture { downAt = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position } }
                                     .pointerInput(pageIndex) {
                                         detectDragGestures(
-                                            onDragStart = { redactStart = downAt ?: it; redactEnd = it },
+                                            onDragStart = { redactStart = pagePoint(downAt ?: it); redactEnd = pagePoint(it) },
                                             onDragEnd = {
                                                 val a = redactStart
                                                 val b = redactEnd
                                                 redactStart = null
                                                 redactEnd = null
-                                                if (a != null && b != null) state.addRedaction(pageIndex, RectF(minOf(a.x, b.x) / size.width, minOf(a.y, b.y) / size.height, maxOf(a.x, b.x) / size.width, maxOf(a.y, b.y) / size.height))
+                                                if (a != null && b != null) state.addRedaction(pageIndex, RectF(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y)))
                                             },
                                             onDragCancel = { redactStart = null; redactEnd = null },
-                                            onDrag = { change, _ -> redactEnd = Offset(change.position.x.coerceIn(0f, widthPx), change.position.y.coerceIn(0f, heightPx)) }
+                                            onDrag = { change, _ -> redactEnd = pagePoint(change.position) }
                                         )
                                     }
                             ).semantics { contentDescription = if (redactText) "Page. Drag across words to mark them." else "Page. Drag to mark an area; tap a marked area to remove it." }
@@ -387,8 +433,8 @@ fun PageEditor(
                                 drawRect(red.copy(alpha = 0.12f), topLeft, boxSize)
                                 drawRect(red, topLeft, boxSize, style = Stroke(2.dp.toPx()))
                             }
-                            val a = redactStart
-                            val b = redactEnd
+                            val a = redactStart?.let { Offset(it.x * size.width, it.y * size.height) }
+                            val b = redactEnd?.let { Offset(it.x * size.width, it.y * size.height) }
                             if (a != null && b != null) {
                                 drawRect(red, Offset(minOf(a.x, b.x), minOf(a.y, b.y)), androidx.compose.ui.geometry.Size(kotlin.math.abs(b.x - a.x), kotlin.math.abs(b.y - a.y)), style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
                             }
@@ -396,12 +442,12 @@ fun PageEditor(
                     }
                     EditMode.Comment -> Box(
                         Modifier.fillMaxSize()
-                            .pointerInput(Unit) { detectTapGestures { commentAt = it } }
+                            .pointerInput(Unit) { detectTapGestures { commentAt = pagePoint(it) } }
                             .semantics { contentDescription = "Page. Tap where the comment goes." }
                     ) {
                         commentAt?.let { at ->
                             val density = LocalDensity.current
-                            Icon(Icons.Outlined.ChatBubbleOutline, null, tint = Color(0xFF8A6A00), modifier = Modifier.offset { IntOffset((at.x - 12 * density.density).roundToInt(), (at.y - 12 * density.density).roundToInt()) }.size(24.dp))
+                            Icon(Icons.Outlined.ChatBubbleOutline, null, tint = Color(0xFF8A6A00), modifier = Modifier.offset { IntOffset((at.x * widthPx - 12 * density.density).roundToInt(), (at.y * heightPx - 12 * density.density).roundToInt()) }.size(24.dp))
                         }
                     }
                     is EditMode.Place -> {
@@ -412,16 +458,17 @@ fun PageEditor(
                         val top = centerY * heightPx - itemHeight / 2
                         val accent = MaterialTheme.colorScheme.primary
                         val density = LocalDensity.current
+                        // A drag anywhere on the page moves it: a date or a check is smaller than the finger.
+                        Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                centerX = (centerX + drag.x / pageSizePx.width).coerceIn(0.02f, 0.98f)
+                                centerY = (centerY + drag.y / pageSizePx.height).coerceIn(0.02f, 0.98f)
+                            }
+                        })
                         Box(
                             Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                                 .size(with(density) { itemWidth.toDp() }, with(density) { itemHeight.toDp() })
-                                .pointerInput(Unit) {
-                                    detectDragGestures { change, drag ->
-                                        change.consume()
-                                        centerX = (centerX + drag.x / widthPx).coerceIn(0.02f, 0.98f)
-                                        centerY = (centerY + drag.y / heightPx).coerceIn(0.02f, 0.98f)
-                                    }
-                                }
                                 .semantics { contentDescription = "Item to place. Drag to move." }
                         ) {
                             Image(mode.image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
@@ -430,15 +477,19 @@ fun PageEditor(
                             }
                         }
                         // The handle sits on the item's bottom-right corner, outside the item's box, so a small
-                        // item (a date, initials) never squeezes it out of round.
+                        // item (a date, initials) never squeezes it out of round. It sits beside a small one, so as not
+                        // to cover it, and always in the window.
                         val handlePx = with(density) { ResizeHandle.toPx() }
+                        val inset = if (minOf(itemWidth, itemHeight) < handlePx) 0f else handlePx / 2
+                        val handleX = (left + itemWidth - inset).coerceAtMost(area.width - page.left - handlePx)
+                        val handleY = (top + itemHeight - inset).coerceAtMost(area.height - page.top - handlePx)
                         Box(
-                            Modifier.offset { IntOffset((left + itemWidth - handlePx / 2).roundToInt(), (top + itemHeight - handlePx / 2).roundToInt()) }
+                            Modifier.offset { IntOffset(handleX.roundToInt(), handleY.roundToInt()) }
                                 .requiredSize(ResizeHandle).clip(CircleShape).background(accent)
                                     .pointerInput(Unit) {
                                         detectDragGestures { change, drag ->
                                             change.consume()
-                                            widthFraction = (widthFraction + 2 * drag.x / widthPx).coerceIn(0.03f, 1.2f)
+                                            widthFraction = (widthFraction + 2 * drag.x / pageSizePx.width).coerceIn(MinPlaceWidth, 1.2f)
                                         }
                                     }
                                     .semantics { contentDescription = "Resize" },
@@ -446,6 +497,7 @@ fun PageEditor(
                             ) { Icon(Icons.Filled.OpenInFull, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                     }
                 }
+            }
             }
         }
     }
@@ -463,6 +515,7 @@ fun PageEditor(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { askLeave = false },
             title = { Text(RedactLeaveTitle) },
+            text = { Text(RedactApplyMessage) },
             confirmButton = { TextButton(onClick = { askLeave = false; state.applyRedactions() }) { Text("Apply", color = MaterialTheme.colorScheme.error) } },
             dismissButton = {
                 Row {
@@ -473,12 +526,48 @@ fun PageEditor(
         )
     }
 
+    if (askDiscard) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askDiscard = false },
+            title = { Text("Discard drawing?") },
+            text = { Text("What you drew is not on the page yet. Tap Done to keep it.") },
+            confirmButton = { TextButton(onClick = { askDiscard = false; onCancel() }) { Text("Discard", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { askDiscard = false }) { Text("Keep Drawing") } }
+        )
+    }
+
     commentAt?.let { at ->
         var text by remember(at) { mutableStateOf("") }
         CommentDialog(title = "Add comment", text = text, onText = { text = it }, onDismiss = { commentAt = null }, onDone = {
             commentAt = null
-            onComment(PagePoint(at.x / boxSize.x, at.y / boxSize.y), text)
+            onComment(at, text)
         })
+    }
+}
+
+/** The smallest an item can be made while it is placed, as a fraction of the page: a check starts smaller on a large page. */
+private const val MinPlaceWidth = 0.01f
+
+/** A place in the page's box as fractions of the page, inside it. */
+private fun PointerInputScope.pagePoint(at: Offset) = PagePoint((at.x / size.width).coerceIn(0f, 1f), (at.y / size.height).coerceIn(0f, 1f))
+
+/**
+ * Drawing with one finger: a stroke starts where the finger comes down, so a tap is a dot. When the gesture
+ * turns out to be a pinch (another finger right after it), the stroke is dropped again; a longer one is kept.
+ */
+private suspend fun PointerInputScope.detectStrokes(onStart: (Offset) -> Unit, onMove: (Offset) -> Unit, onDrop: () -> Unit) = awaitEachGesture {
+    val down = awaitFirstDown()
+    down.consume()
+    onStart(down.position)
+    while (true) {
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+        if (change.isConsumed) {
+            if (change.uptimeMillis - down.uptimeMillis < 300) onDrop()
+            break
+        }
+        if (!change.pressed) break
+        change.consume()
+        if (change.position != change.previousPosition) onMove(change.position)
     }
 }
 
@@ -486,11 +575,12 @@ fun PageEditor(
 val ResizeHandle = 36.dp
 
 /**
- * What the editor's × does, for TalkBack. Shapes and Redact keep what was done (each shape is saved as it
- * is drawn), so × closes the tool; the other tools drop what was not placed yet, so × cancels.
+ * What the editor's × does, for TalkBack. Text marks, Shapes and Redact keep what was done (each one is saved
+ * as it is drawn), so × closes the tool; the other tools drop what was not placed yet, so × cancels.
  */
 fun closeLabel(mode: EditMode): String = when (mode) {
     is EditMode.Shape -> "Close Shapes"
+    is EditMode.TextMark -> "Close ${mode.mark.name}"
     EditMode.Redact -> "Close Redact"
     else -> "Cancel"
 }
@@ -502,7 +592,10 @@ const val RedactLeaveTitle = "Apply the redactions?"
 /** Typing a comment: Done saves it (disabled while empty), Cancel leaves it. [onDelete] adds a Delete button. */
 @Composable
 fun CommentDialog(title: String, text: String, onText: (String) -> Unit, onDismiss: () -> Unit, onDone: () -> Unit, onDelete: (() -> Unit)? = null) {
-    androidx.compose.material3.AlertDialog(
+    // A new comment is typed at once; one that is there is read first.
+    val field = remember { FocusRequester() }
+    if (onDelete == null) LaunchedEffect(Unit) { field.requestFocus() }
+    KeyboardSafeAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -510,8 +603,8 @@ fun CommentDialog(title: String, text: String, onText: (String) -> Unit, onDismi
                 value = text,
                 onValueChange = onText,
                 label = { Text("Comment") },
-                minLines = 3,
-                modifier = Modifier.fillMaxWidth()
+                // Shorter when the keyboard leaves little room; the text scrolls inside.
+                modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).focusRequester(field)
             )
         },
         confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = onDone) { Text("Done") } },
@@ -527,12 +620,16 @@ fun CommentDialog(title: String, text: String, onText: (String) -> Unit, onDismi
 @Composable
 private fun PenSwatch(pen: Pen, selected: Boolean, onClick: () -> Unit) {
     // Pens are round; highlighters are rounded squares, like a marker's tip.
-    val shape = if (pen.highlighter) RoundedCornerShape(8.dp) else CircleShape
+    ColorSwatch(pen.name, pen.color, selected, if (pen.highlighter) RoundedCornerShape(8.dp) else CircleShape, onClick)
+}
+
+@Composable
+private fun ColorSwatch(name: String, color: Color, selected: Boolean, shape: Shape, onClick: () -> Unit) {
     Box(
-        Modifier.padding(horizontal = 4.dp).size(34.dp).clip(shape).background(pen.color)
+        Modifier.padding(horizontal = 4.dp).size(34.dp).clip(shape).background(color)
             .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape)
-            .clickable(onClickLabel = pen.name) { onClick() }
-            .semantics { contentDescription = pen.name + if (selected) ", selected" else "" }
+            .clickable(onClickLabel = name) { onClick() }
+            .semantics { contentDescription = name + if (selected) ", selected" else "" }
     )
 }
 
@@ -550,6 +647,7 @@ private fun storeFor(kind: SignatureKind) = LocalContext.current.app.let { if (k
 /** Pick a saved signature (or initials), draw a new one, or make one from a picture. */
 @Composable
 fun SignaturePicker(kind: SignatureKind = SignatureKind.Signature, onPick: (Bitmap) -> Unit) {
+    val app = LocalContext.current.app
     val store = storeFor(kind)
     var drawing by remember { mutableStateOf(store.signatures.isEmpty()) }
     var picture by remember { mutableStateOf<Bitmap?>(null) }
@@ -559,19 +657,18 @@ fun SignaturePicker(kind: SignatureKind = SignatureKind.Signature, onPick: (Bitm
         picture = image
     }
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
         val chosen = picture
         if (chosen != null) {
             SignatureImagePreview(kind, chosen, action = kind.use, showSave = true, onUse = { image, keep ->
-                if (keep) store.add(image)
+                if (keep) app.scope.launch(Dispatchers.IO) { store.add(image) }
                 onPick(image)
             }, onCancel = { picture = null })
         } else if (drawing) {
             SignaturePad(kind, onChooseImage = chooseImage, onUse = { image, keep ->
-                if (keep) store.add(image)
+                if (keep) app.scope.launch(Dispatchers.IO) { store.add(image) }
                 onPick(image)
-            })
-            SignatureImageError(error)
+            }, error = error)
         } else {
             Text(kind.title, style = MaterialTheme.typography.titleLarge)
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -587,15 +684,22 @@ fun SignaturePicker(kind: SignatureKind = SignatureKind.Signature, onPick: (Bitm
                 }
             }
             SignatureImageError(error)
-            SignatureList(kind, onPick = onPick, modifier = Modifier.height(300.dp))
+            SignatureList(kind, onPick = onPick, modifier = Modifier.weight(1f, fill = false).heightIn(max = 300.dp))
         }
     }
 }
 
-/** Saved signatures (or initials). With `onPick`, tapping one chooses it. */
+/** Saved signatures (or initials). With `onPick`, tapping one chooses it. Deleting one can be undone while the list is open. */
 @Composable
 fun SignatureList(kind: SignatureKind = SignatureKind.Signature, modifier: Modifier = Modifier, onPick: ((Bitmap) -> Unit)? = null) {
+    val app = LocalContext.current.app
     val store = storeFor(kind)
+    val background: (() -> Unit) -> Unit = { work -> app.scope.launch(Dispatchers.IO) { work() } }
+    DisposableEffect(store) { onDispose { background { store.forgetDeleted() } } }
+    if (store.deleted != null) Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("${kind.title} deleted.", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = { background { store.undoDelete() } }) { Text("Undo") }
+    }
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(store.signatures, key = { it.file.name }) { signature ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -606,22 +710,26 @@ fun SignatureList(kind: SignatureKind = SignatureKind.Signature, modifier: Modif
                         .padding(10.dp),
                     contentAlignment = Alignment.Center
                 ) { Image(signature.image.asImageBitmap(), kind.saved, contentScale = ContentScale.Fit) }
-                IconButton(onClick = { store.delete(signature) }) { Icon(Icons.Filled.Delete, "Delete ${kind.title.lowercase()}") }
+                IconButton(onClick = { background { store.delete(signature) } }) { Icon(Icons.Filled.Delete, "Delete ${kind.title.lowercase()}") }
             }
         }
     }
 }
 
-/** A pad for drawing a signature or initials with a finger or stylus. */
+/**
+ * A pad for drawing a signature or initials with a finger or stylus. [showSave] adds "Save for next time" (left
+ * out in Settings, where saving is the point); [action] is the button's title. The button stays on screen in a
+ * low window, and the rest scrolls.
+ */
 @Composable
-fun SignaturePad(kind: SignatureKind = SignatureKind.Signature, onChooseImage: (() -> Unit)? = null, onUse: (Bitmap, keep: Boolean) -> Unit) {
-    val strokes = remember { mutableStateListOf<MutableList<Offset>>() }
-    var revision by remember { mutableIntStateOf(0) }
+fun SignaturePad(kind: SignatureKind = SignatureKind.Signature, action: String = kind.use, showSave: Boolean = true, onChooseImage: (() -> Unit)? = null, onUse: (Bitmap, keep: Boolean) -> Unit, error: String? = null) {
+    val strokes = remember { mutableStateListOf<List<Offset>>() }
     var blue by remember { mutableStateOf(false) }
     var keep by remember { mutableStateOf(true) }
     val ink = if (blue) Color(0xFF0D3399) else Color.Black
 
     Column {
+      Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(kind.newTitle, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             if (onChooseImage != null) TextButton(onClick = onChooseImage) {
@@ -638,15 +746,18 @@ fun SignaturePad(kind: SignatureKind = SignatureKind.Signature, onChooseImage: (
             }
             Canvas(
                 Modifier.fillMaxSize().pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = { strokes.add(mutableListOf(it)); revision++ },
-                        onDrag = { change, _ -> strokes.lastOrNull()?.add(change.position); revision++ }
+                    detectStrokes(
+                        onStart = { strokes.add(listOf(it)) },
+                        onMove = { to -> strokes.lastOrNull()?.let { strokes[strokes.lastIndex] = it + Offset(to.x.coerceIn(0f, size.width.toFloat()), to.y.coerceIn(0f, size.height.toFloat())) } },
+                        onDrop = { strokes.removeLastOrNull() }
                     )
                 }.semantics { contentDescription = if (kind == SignatureKind.Initials) "Initials pad" else "Signature pad" }
             ) {
-                revision
                 for (points in strokes) {
-                    val path = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
+                    val path = Path().apply {
+                        points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
+                        points.singleOrNull()?.let { lineTo(it.x + 0.5f, it.y) }
+                    }
                     drawPath(path, ink, style = Stroke(7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
@@ -656,14 +767,16 @@ fun SignaturePad(kind: SignatureKind = SignatureKind.Signature, onChooseImage: (
             Spacer(Modifier.width(8.dp))
             FilterChip(selected = blue, onClick = { blue = true }, label = { Text("Blue") })
             Spacer(Modifier.weight(1f))
-            TextButton(enabled = strokes.isNotEmpty(), onClick = { strokes.clear(); revision++ }) { Text("Clear") }
+            TextButton(enabled = strokes.isNotEmpty(), onClick = { strokes.clear() }) { Text("Clear") }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { keep = !keep }) {
+        if (showSave) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { keep = !keep }) {
             Checkbox(checked = keep, onCheckedChange = { keep = it })
             Text("Save for next time")
         }
+        SignatureImageError(error)
+      }
         Spacer(Modifier.height(6.dp))
-        Button(enabled = strokes.isNotEmpty(), onClick = { signatureBitmap(strokes, ink.toArgb())?.let { onUse(it, keep) } }, modifier = Modifier.fillMaxWidth()) { Text(kind.use) }
+        Button(enabled = strokes.isNotEmpty(), onClick = { signatureBitmap(strokes, ink.toArgb())?.let { onUse(it, keep) } }, modifier = Modifier.fillMaxWidth()) { Text(action) }
     }
 }
 

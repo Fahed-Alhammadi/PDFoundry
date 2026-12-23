@@ -29,8 +29,10 @@ export function dragRect(rect: PageRect, dx: number, dy: number): PageRect {
   return { ...rect, x: Math.min(1 - rect.width, Math.max(0, rect.x + dx)), y: Math.min(1 - rect.height, Math.max(0, rect.y + dy)) };
 }
 
-/** The crop sheet for page `index` of `doc`. Resolves what to do, or null when cancelled. */
-export function cropSheet(doc: PDFDocumentProxy, index: number, sizes: Size[]): Promise<CropChoice | null> {
+/** The crop sheet for the selected pages of `doc` (the first one is shown). Resolves what to do, or null when cancelled. */
+export function cropSheet(doc: PDFDocumentProxy, selected: number[], sizes: Size[]): Promise<CropChoice | null> {
+  const [index] = selected;
+  const several = selected.length > 1;
   return new Promise((resolve) => {
     let answer: CropChoice | null = null;
     let rect: PageRect = { x: 0.05, y: 0.05, width: 0.9, height: 0.9 };
@@ -76,16 +78,18 @@ export function cropSheet(doc: PDFDocumentProxy, index: number, sizes: Size[]): 
       box.addEventListener('pointercancel', up);
     });
 
-    // Which pages: this one, all, or a range typed like Split's.
+    // Which pages: the selected ones, this one, all, or a range typed like Split's.
     const scope = (value: string, label: string, checked = false) =>
       h('input', { type: 'radio', name: 'crop-scope', value, checked, 'aria-label': label });
-    const thisPage = scope('this', 'This page', true);
+    const selectedPages = scope('selected', `Selected pages (${selected.length})`, several);
+    const thisPage = scope('this', 'This page', !several);
     const allPages = scope('all', 'All pages');
     const someRange = scope('range', 'Pages');
     const range = h('input', { type: 'text', placeholder: 'e.g. 1-3, 5', 'aria-label': 'Page range', value: `${index + 1}` });
     const status = h('p.split-status', { role: 'status' });
     const chosen = (): number[] | string => {
       if (allPages.checked) return sizes.map((_, i) => i);
+      if (selectedPages.checked) return selected;
       if (!someRange.checked) return [index];
       const parsed = parseRanges(range.value, sizes.length);
       return 'error' in parsed ? parsed.error : [...new Set(parsed.parts.flat())].sort((a, b) => a - b);
@@ -105,14 +109,14 @@ export function cropSheet(doc: PDFDocumentProxy, index: number, sizes: Size[]): 
       answer = isReset ? { reset: true, pages } : { rect, pages };
       d.close();
     };
-    for (const input of [thisPage, allPages, someRange]) input.addEventListener('change', update);
+    for (const input of [selectedPages, thisPage, allPages, someRange]) input.addEventListener('change', update);
     range.addEventListener('input', update);
     const option = (input: HTMLInputElement, label: string, extra?: HTMLElement) => h('label.split-option', input, h('span', label), extra ?? h('span'));
-    const d = dialog(`Crop page ${index + 1}`, [
+    const d = dialog(several ? `Crop ${selected.length} pages` : `Crop page ${index + 1}`, [
       h('div.crop-layout',
         preview,
         h('div.crop-fields',
-          h('div.split-options', option(thisPage, 'This page'), option(allPages, 'All pages'), option(someRange, 'Pages', range)),
+          h('div.split-options', several ? option(selectedPages, `Selected pages (${selected.length})`) : null, option(thisPage, several ? `Only page ${index + 1}` : 'This page'), option(allPages, 'All pages'), option(someRange, 'Pages', range)),
           status,
           h('p.hint', CROP_NOTE))),
     ], [reset, h('span.spacer'), button('Cancel', () => d.close()), crop], { wide: true, onClose: () => resolve(answer) });

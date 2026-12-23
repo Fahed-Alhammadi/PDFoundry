@@ -53,16 +53,17 @@ fn waiting_redactions_are_asked_about_first_then_unsaved_changes() {
 fn each_answer_does_what_it_did_in_the_electron_app() {
     use CloseAction::*;
     let r = CloseQuestion::Redactions;
-    assert_eq!(r.message(), "Apply the redactions?");
+    let lease = document(true, 0);
+    assert_eq!(r.message(&lease), "Apply the redactions in “A.pdf”?");
     assert_eq!(r.labels(), ["Apply", "Discard", "Cancel"]);
     assert_eq!(close_action(r, 0), Send("redactionsOnClose", json!("apply")));
     assert_eq!(close_action(r, 1), Send("redactionsOnClose", json!("discard")));
     assert_eq!(close_action(r, 2), Stay);
     let s = CloseQuestion::Save;
-    assert!(s.message().starts_with("Do you want to save the changes you made?"));
-    assert!(s
-        .message()
-        .contains("Your changes will be lost if you don’t save them."));
+    assert_eq!(
+        s.message(&lease),
+        "Save the changes to “A.pdf”?\n\nYour changes will be lost if you don’t save them."
+    );
     assert_eq!(s.labels(), ["Save", "Don’t Save", "Cancel"]);
     assert_eq!(close_action(s, 0), Send("saveAndClose", Value::Null));
     assert_eq!(close_action(s, 1), CloseNow);
@@ -97,7 +98,7 @@ fn close_now_drops_only_this_runs_kept_changes_and_lets_the_window_go() {
 }
 
 #[test]
-fn only_existing_pdfs_on_the_command_line_are_opened() {
+fn every_existing_file_on_the_command_line_is_opened_or_refused_by_name() {
     let dir = tempfile::tempdir().unwrap();
     let pdf = dir.path().join("Lease.PDF");
     std::fs::write(&pdf, b"%PDF-1.7").unwrap();
@@ -115,14 +116,68 @@ fn only_existing_pdfs_on_the_command_line_are_opened() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let found = pdfs_from_argv(&argv, dir.path());
+    let found = files_from_argv(&argv, dir.path());
     let expected = resolve(&pdf).to_string_lossy().into_owned();
+    let notes = resolve(dir.path().join("notes.txt")).to_string_lossy().into_owned();
     assert_eq!(
         found,
-        vec![expected.clone(), expected],
+        vec![expected.clone(), expected.clone(), notes],
         "the program itself is skipped; relative to cwd"
     );
-    assert!(pdfs_from_argv(&argv[..1], dir.path()).is_empty());
+    assert!(files_from_argv(&argv[..1], dir.path()).is_empty());
+    let state = AppState::new(Store::new(&dir.path().join("data")).unwrap());
+    assert_eq!(
+        opened(&state, &found),
+        json!({ "opened": [expected], "errors": ["notes.txt is not a PDF."] })
+    );
+}
+
+#[test]
+fn the_window_goes_back_to_its_place_only_where_it_can_be_reached() {
+    let screens = [(0.0, 0.0, 1920.0, 1080.0), (-1280.0, 100.0, 1280.0, 1024.0)];
+    let at = |x: f64, y: f64| Place {
+        x,
+        y,
+        width: 1100.0,
+        height: 760.0,
+        maximized: false,
+    };
+    assert!(reachable(&at(100.0, 50.0), &screens));
+    assert!(reachable(&at(-1200.0, 120.0), &screens), "the screen on the left");
+    assert!(reachable(&at(-8.0, -8.0), &screens), "maximized on Windows");
+    assert!(reachable(&at(1700.0, 900.0), &screens), "partly outside");
+    assert!(!reachable(&at(-1200.0, 120.0), &screens[..1]), "that screen is gone");
+    assert!(!reachable(&at(1850.0, 50.0), &screens), "too little of it");
+    assert!(!reachable(&at(100.0, 1060.0), &screens), "its title is below the edge");
+    assert!(!reachable(&at(100.0, -200.0), &screens), "or above it");
+}
+
+#[test]
+fn a_window_that_fills_the_screen_keeps_the_size_it_had_before() {
+    let place = |x: f64, width: f64, maximized: bool| Place {
+        x,
+        y: 40.0,
+        width,
+        height: 700.0,
+        maximized,
+    };
+    let normal = place(50.0, 900.0, false);
+    assert_eq!(next_place(None, normal, false), Some(normal));
+    assert_eq!(
+        next_place(Some(normal), place(1920.0, 2560.0, true), false),
+        Some(Place {
+            y: 80.0,
+            ..place(1960.0, 900.0, true)
+        }),
+        "maximized: on that screen, with the old size"
+    );
+    let first = next_place(None, place(0.0, 2560.0, true), false).unwrap();
+    assert_eq!((first.width, first.height), SIZE);
+    assert_eq!(
+        next_place(Some(normal), place(-32000.0, 160.0, false), true),
+        Some(normal),
+        "minimized or in full screen: as it was"
+    );
 }
 
 #[test]
@@ -163,9 +218,40 @@ fn no_welcome_guide_when_files_are_listed_already() {
 
 #[test]
 fn the_welcome_guide_is_built_into_the_app() {
-    let context = crate::context();
+    let context = crate::context::<tauri::Wry>();
     let guide = context.assets().get(&"welcome.pdf".into()).expect("out/ui/welcome.pdf");
     assert!(guide.starts_with(b"%PDF-"));
+}
+
+/// On the Mac `window.print()` is Tauri's own command (`plugin:webview|print`), refused unless the capability allows
+/// it: printing did nothing there. The other window commands stay refused.
+#[test]
+fn the_window_may_print_and_nothing_else_of_the_web_view() {
+    use tauri::test::{get_ipc_response, mock_builder, INVOKE_KEY};
+    let app = mock_builder().build(crate::context()).unwrap();
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let ask = |command: &str| {
+        let url = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        let request = tauri::webview::InvokeRequest {
+            cmd: command.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: url.parse().unwrap(),
+            body: tauri::ipc::InvokeBody::default(),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        get_ipc_response(&window, request).map(|_| ())
+    };
+    assert_eq!(ask("plugin:webview|print"), Ok(()));
+    let refused = ask("plugin:webview|webview_close").unwrap_err().to_string();
+    assert!(refused.contains("not allowed"), "{refused}");
 }
 
 /// A state with one listed PDF, shared with the queue's thread as the app shares its managed state.

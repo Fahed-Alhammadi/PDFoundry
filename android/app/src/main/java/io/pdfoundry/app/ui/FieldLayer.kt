@@ -10,13 +10,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -77,7 +79,7 @@ fun FieldLayer(fields: List<FormField>, enabled: Boolean, onText: (FormField) ->
                         }
                     }
                     .semantics {
-                        contentDescription = "${describe(field.kind)} ${field.name}"
+                        contentDescription = listOfNotNull("${describe(field.kind)} ${field.title}", field.option).joinToString(", ")
                         stateDescription = when (field.kind) {
                             FieldKind.Checkbox, FieldKind.Radio -> if (field.isOn) "Selected" else "Not selected"
                             FieldKind.Signature -> ""
@@ -124,6 +126,17 @@ private fun describe(kind: FieldKind) = when (kind) {
     FieldKind.Signature -> "Signature field"
 }
 
+/**
+ * What a text field holds after typing: [new], cut to the field's limit. Text that was longer than the limit
+ * before may stay, and only get shorter.
+ */
+internal fun limited(old: String, new: String, limit: Int?): String {
+    if (limit == null || length(new) <= limit || length(new) < length(old)) return new
+    return if (length(old) > limit) old else new.substring(0, new.offsetByCodePoints(0, limit))
+}
+
+private fun length(text: String) = text.codePointCount(0, text.length)
+
 /** Types a text field's value; Done (or the keyboard's Done for one line) saves it. */
 @Composable
 fun FieldTextDialog(field: FormField, onDismiss: () -> Unit, onDone: (String) -> Unit) {
@@ -132,25 +145,29 @@ fun FieldTextDialog(field: FormField, onDismiss: () -> Unit, onDone: (String) ->
     // The text box takes the focus (and the keyboard comes up) as soon as the dialog opens.
     val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(field) { runCatching { focus.requestFocus() } }
-    AlertDialog(
+    val limit = field.maxLength
+    val fits = limit == null || length(text) <= limit
+    KeyboardSafeAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(field.title) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it },
+                    onValueChange = { text = limited(text, it, limit) },
+                    isError = !fits,
+                    supportingText = limit?.let { { Text("${length(text)} of $it characters") } },
                     singleLine = !multiline,
                     minLines = if (multiline) 3 else 1,
                     keyboardOptions = KeyboardOptions(imeAction = if (multiline) ImeAction.Default else ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { onDone(text) }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                    keyboardActions = KeyboardActions(onDone = { if (fits) onDone(text) }),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).focusRequester(focus)
                 )
                 Spacer(Modifier.height(4.dp))
                 Text("Saved as a form field, so other apps can still change it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = { onDone(text) }) { Text("Done") } },
+        confirmButton = { TextButton(enabled = fits, onClick = { onDone(text) }) { Text("Done") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

@@ -1,4 +1,5 @@
 import PDFKit
+import PhotosUI
 import SwiftUI
 
 /// Reorder, rotate, crop, duplicate, extract, add and delete pages.
@@ -17,10 +18,20 @@ struct PageOrganizerView: View {
     @State private var pages: [PageItem] = []
     @State private var selection: Set<UUID> = []
     @State private var renderVersion = 0
-    @State private var didChange = false
+    /// Draws the thumbnails away from the main thread, from the document as it is now.
+    @State private var renderer: PageRenderer?
     @State private var confirmDelete = false
     @State private var notice: String?
     @State private var cropTarget: CropTarget?
+    @State private var askWhereTo = false
+    @State private var moveTarget = ""
+    @State private var showPicker = false
+    @State private var showPhotoPicker = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showScanner = false
+    @State private var scanProblem: ScanProblem?
+    @State private var scanFailed = false
+    @State private var job = Job()
 
     private struct CropTarget: Identifiable {
         let index: Int
@@ -49,11 +60,28 @@ struct PageOrganizerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .safeAreaInset(edge: .top) {
-                Text(notice ?? "Tap to select. Drag a page onto another to move it.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity)
+                VStack(spacing: 4) {
+                    if let problem = model.saveProblem {
+                        // Closes the sheet: the reader then asks what to do.
+                        SaveProblemNotice(problem: problem) { dismiss() }
+                    }
+                    HStack(spacing: 12) {
+                        Text(notice ?? hint)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(selection.count == pages.count ? "Deselect All" : "Select All") {
+                            selection = selection.count == pages.count ? [] : Set(pages.map(\.id))
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .keyboardShortcut("a")
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
+            .onChange(of: model.saveProblem) { _, problem in
+                if let problem { AccessibilityNotification.Announcement(problem.notice).post() }
             }
             .safeAreaInset(edge: .bottom) { actionBar }
             .confirmationDialog(
@@ -63,19 +91,52 @@ struct PageOrganizerView: View {
             ) {
                 Button("Delete", role: .destructive, action: deleteSelected)
             } message: {
-                Text("This can't be undone.")
+                Text(selection.count == 1 ? "Undo brings it back while the document is open." : "Undo brings them back while the document is open.")
             }
         }
         .sheet(item: $cropTarget) { target in
             CropSheet(model: model, pageIndex: target.index) {
                 // Saved and undoable at once by the reader; the thumbnails show the new crop.
-                renderVersion += 1
+                redraw()
                 notice = nil
             }
         }
-        .onAppear(perform: reload)
-        .onDisappear {
-            if didChange { model.pagesDidChange() }
+        .alert(selection.count == 1 ? "Move Page" : "Move \(selection.count) Pages", isPresented: $askWhereTo) {
+            TextField("Page number", text: $moveTarget)
+                .keyboardType(.numberPad)
+            Button("Cancel", role: .cancel) {}
+            Button("Move", action: moveSelected)
+        } message: {
+            Text(selection.count == 1 ? "It becomes the page with this number, 1 to \(pages.count)."
+                 : "The first of them becomes the page with this number, 1 to \(pages.count - selection.count + 1). The others follow it.")
+        }
+        .sheet(isPresented: $showPicker) {
+            DocumentPicker(title: "Add from PDF", multiple: false) { items in
+                guard let item = items.first else { return }
+                add("Adding Pages…") { _ in (await DocumentStore.readCoordinated(item.url), item.name, 0) }
+            }
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: 30, matching: .images)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            addPictures(count: items.count) { try? await items[$0].loadTransferable(type: Data.self).flatMap(UIImage.init(data:)) }
+        }
+        .fullScreenCover(isPresented: $showScanner, onDismiss: { scanProblem = .after(failed: &scanFailed) }) {
+            DocumentScanner { scan in
+                addPictures(count: scan.pageCount) { scan.imageOfPage(at: $0) }
+            } onFail: {
+                scanFailed = true
+            }
+            .ignoresSafeArea()
+        }
+        .scanProblemAlert($scanProblem)
+        .jobProgress(job)
+        .interactiveDismissDisabled(job.isRunning)
+        .onAppear {
+            model.isOrganizing = true
+            reload()
+            redraw()
         }
     }
 
@@ -89,8 +150,7 @@ struct PageOrganizerView: View {
             }
         } label: {
             VStack(spacing: 6) {
-                PageThumbnail(page: item.page)
-                    .id("\(item.id)-\(renderVersion)")
+                PageThumbnail(renderer: renderer, index: number - 1, version: renderVersion)
                     .overlay {
                         Rectangle().strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: isSelected ? 3 : 1)
                     }
@@ -126,13 +186,25 @@ struct PageOrganizerView: View {
         ToolbarItem(placement: .topBarLeading) {
             Menu("Add", systemImage: "plus") {
                 Button("Add Blank Page", systemImage: "doc.badge.plus", action: addBlankPage)
-                Button(selection.count == pages.count ? "Deselect All" : "Select All", systemImage: "checkmark.circle") {
-                    selection = selection.count == pages.count ? [] : Set(pages.map(\.id))
+                Button("Add from PDF", systemImage: "doc.on.doc") { showPicker = true }
+                Button("Add from Photos", systemImage: "photo.on.rectangle") { showPhotoPicker = true }
+                Button("Scan Pages", systemImage: "document.viewfinder") {
+                    scanProblem = .current
+                    showScanner = scanProblem == nil
                 }
             }
         }
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button("Undo", systemImage: "arrow.uturn.backward") { step(model.undo) }
+                .disabled(!model.canUndo)
+                .keyboardShortcut("z", modifiers: .command)
+            Button("Redo", systemImage: "arrow.uturn.forward") { step(model.redo) }
+                .disabled(!model.canRedo)
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
         ToolbarItem(placement: .confirmationAction) {
             Button("Done") { dismiss() }
+                .keyboardShortcut(.defaultAction)
         }
     }
 
@@ -158,6 +230,15 @@ struct PageOrganizerView: View {
                 guard requireSelection(), let first = selectedIndexes.first else { return }
                 cropTarget = CropTarget(index: first)
             },
+            BarItem("Move to…", symbol: "arrow.up.arrow.down.square") {
+                guard requireSelection() else { return }
+                if selection.count == pages.count {
+                    notice = "Every page is selected, so there is nowhere to move them."
+                } else {
+                    moveTarget = ""
+                    askWhereTo = true
+                }
+            },
             BarItem("Duplicate", symbol: "plus.square.on.square", action: duplicateSelected),
             BarItem("Extract", symbol: "arrow.up.doc", action: extractSelected),
             BarItem("Delete", symbol: "trash") {
@@ -169,6 +250,10 @@ struct PageOrganizerView: View {
                 }
             },
         ]
+    }
+
+    private var hint: String {
+        selection.count > 1 ? "Drag one of the selected pages to move them together." : "Tap to select. Drag a page onto another to move it."
     }
 
     // MARK: Actions
@@ -190,10 +275,23 @@ struct PageOrganizerView: View {
         selection.formIntersection(pages.map(\.id))
     }
 
+    /// Every change is saved by the reader as it is made, and is one Undo step.
     private func changed() {
-        didChange = true
         notice = nil
         reload()
+        redraw()
+    }
+
+    /// The thumbnails are drawn again; each stays as it is until its new picture is there.
+    private func redraw() {
+        renderer = model.pageRenderer()
+        renderVersion += 1
+    }
+
+    /// Undo or Redo. The step may be any change of the document, a mark as well as a page.
+    private func step(_ change: () -> Void) {
+        change()
+        withAnimation(reduceMotion ? nil : .snappy) { changed() }
     }
 
     private func requireSelection() -> Bool {
@@ -206,26 +304,19 @@ struct PageOrganizerView: View {
 
     private func rotate(by degrees: Int) {
         guard requireSelection() else { return }
-        for index in selectedIndexes {
-            let page = pages[index].page
-            page.rotation = ((page.rotation + degrees) % 360 + 360) % 360
-        }
-        renderVersion += 1
+        model.rotatePages(selectedIndexes, by: degrees)
         changed()
     }
 
     private func duplicateSelected() {
-        guard requireSelection(), let document else { return }
-        for index in selectedIndexes.reversed() {
-            guard let copy = pages[index].page.copy() as? PDFPage else { continue }
-            document.insert(copy, at: index + 1)
-        }
+        guard requireSelection() else { return }
+        model.duplicatePages(selectedIndexes)
         changed()
     }
 
     private func deleteSelected() {
-        guard let document, selection.count < pages.count else { return }
-        for index in selectedIndexes.reversed() { document.removePage(at: index) }
+        guard selection.count < pages.count else { return }
+        model.deletePages(selectedIndexes)
         selection = []
         changed()
     }
@@ -243,31 +334,69 @@ struct PageOrganizerView: View {
         }
     }
 
+    /// New pages go after the last selected page, or at the end.
+    private var insertionIndex: Int { (selectedIndexes.last ?? pages.count - 1) + 1 }
+
     private func addBlankPage() {
-        guard let document else { return }
-        let blank = PDFPage()
-        let insertAt = (selectedIndexes.last ?? pages.count - 1) + 1
-        if let neighbor = document.page(at: max(0, insertAt - 1)) {
-            blank.setBounds(neighbor.bounds(for: .mediaBox), for: .mediaBox)
-        }
-        document.insert(blank, at: min(insertAt, document.pageCount))
+        model.insertBlankPage(at: insertionIndex)
         changed()
     }
 
+    private func moveSelected() {
+        let last = pages.count - selection.count + 1
+        guard let index = GoToPageSheet.index(for: moveTarget, of: last) else {
+            notice = "Enter a number from 1 to \(last)."
+            return
+        }
+        model.movePages(selectedIndexes, toPage: index + 1)
+        withAnimation(reduceMotion ? nil : .snappy) { changed() }
+        notice = "Moved to page \(index + 1)."
+    }
+
+    /// Adds every page of the PDF that `read` brings (its bytes, its name and how many pictures were left out of it), as one
+    /// Undo step.
+    private func add(_ title: String, _ read: @escaping (Job) async throws -> (Data?, String, Int)) {
+        let place = insertionIndex
+        job.run(title) { job in
+            let (data, name, skipped) = try await read(job)
+            try Task.checkCancellation()
+            let count = try model.insertPages(of: try PDFOperations.unprotected(data, name: name), at: place)
+            changed()
+            notice = count == 1 ? "Added 1 page." : "Added \(count) pages."
+            if skipped > 0 { notice? += skipped == 1 ? " 1 picture couldn't be read." : " \(skipped) pictures couldn't be read." }
+        } failed: { error in
+            notice = error.localizedDescription
+        }
+    }
+
+    private func addPictures(count: Int, next: @escaping @MainActor @Sendable (Int) async -> UIImage?) {
+        add("Adding Pages…") { job in
+            let file = try TemporaryFiles.newFile()
+            defer { TemporaryFiles.remove(file) }
+            let skipped = try await PicturePDF.write(count: count, to: file, progress: { job.progress($0, $1) }, next: next)
+            return (try Data(contentsOf: file), "Pictures", skipped)
+        }
+    }
+
     private func move(_ source: UUID, onto target: UUID) -> Bool {
-        guard let document, source != target,
+        guard source != target,
               let from = pages.firstIndex(where: { $0.id == source }),
               let to = pages.firstIndex(where: { $0.id == target }) else { return false }
-        let page = pages[from].page
-        document.removePage(at: from)
-        document.insert(page, at: to)
+        if selection.contains(source), selection.count > 1 {
+            guard !selection.contains(target) else { return false }
+            model.movePages(selectedIndexes, dragged: from, onto: to)
+        } else {
+            model.movePage(from: from, to: to)
+        }
         withAnimation(reduceMotion ? nil : .snappy) { changed() }
         return true
     }
 }
 
 private struct PageThumbnail: View {
-    let page: PDFPage
+    let renderer: PageRenderer?
+    let index: Int
+    let version: Int
     @State private var image: UIImage?
 
     var body: some View {
@@ -279,8 +408,9 @@ private struct PageThumbnail: View {
             } else {
                 Color.white.aspectRatio(0.77, contentMode: .fit)
             }
-        }        .onAppear {
-            if image == nil { image = page.thumbnail(of: CGSize(width: 510, height: 680), for: .cropBox) }
+        }
+        .task(id: version) {
+            if let drawn = await renderer?.thumbnail(at: index), !Task.isCancelled { image = drawn }
         }
     }
 }

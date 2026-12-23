@@ -22,6 +22,8 @@ struct ExtractPagesView: View {
     @State private var isLoading = true
     @State private var selection: Set<Int> = []
     @State private var isWorking = false
+    /// The work, so Cancel stops it; what it has written so far is removed.
+    @State private var task: Task<Void, Never>?
     @State private var errorMessage: String?
 
     private var isWide: Bool { sizeClass == .regular }
@@ -37,7 +39,10 @@ struct ExtractPagesView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                        Button("Cancel") {
+                            task?.cancel()
+                            dismiss()
+                        }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(selection.count == pageCount && pageCount > 0 ? "Deselect All" : "Select All") {
@@ -61,6 +66,8 @@ struct ExtractPagesView: View {
                 }
         }
         .task { await load() }
+        .interactiveDismissDisabled(isWorking)
+        .onDisappear { task?.cancel() }
         .alert("Couldn't Extract", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -149,22 +156,22 @@ struct ExtractPagesView: View {
     private func extract() {
         isWorking = true
         let pages = IndexSet(selection)
-        Task {
+        task = Task {
             defer { isWorking = false }
             do {
                 let created = try await store.extractPages(from: item.url, pages: pages, password: source.password)
                 onExtracted(created)
                 dismiss()
             } catch {
-                errorMessage = error.localizedDescription
+                if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
         }
     }
 }
 
 /// Reads a PDF from bytes and draws page thumbnails, one at a time, away from the main thread.
-private actor PageRenderer {
-    private let data: Data
+actor PageRenderer {
+    nonisolated let data: Data
     private let password: String?
     private var document: PDFDocument?
     private var didParse = false

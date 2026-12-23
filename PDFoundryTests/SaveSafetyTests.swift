@@ -34,24 +34,29 @@ struct SaveSafetyTests {
         return data
     }
 
+    /// The file as it is now.
+    private func baseline(of url: URL, stamp: (URL) -> FileStamp? = FileStamp.read) -> FileBaseline? {
+        (try? Data(contentsOf: url)).map { FileBaseline(data: $0, stamp: stamp(url)) }
+    }
+
     // MARK: The check itself
 
     @Test func anUnchangedFileIsUnchanged() throws {
         let url = try MarkupFixture.write(Data("%PDF-1.4 one".utf8), named: "A.pdf", in: folder)
-        let baseline = try #require(FileCheck.baseline(of: url))
+        let baseline = try #require(self.baseline(of: url))
         #expect(FileCheck.check(url, against: baseline) == .unchanged(baseline))
     }
 
     @Test func aNewStampWithChangedContentsIsAConflict() throws {
         let url = try MarkupFixture.write(Data("%PDF-1.4 one".utf8), named: "A.pdf", in: folder)
-        let baseline = try #require(FileCheck.baseline(of: url))
+        let baseline = try #require(self.baseline(of: url))
         _ = try changeOutside(url)
         #expect(FileCheck.check(url, against: baseline) == .changed)
     }
 
     @Test func unchangedContentsWithANewDateAreNoConflict() throws {
         let url = try MarkupFixture.write(Data("%PDF-1.4 one".utf8), named: "A.pdf", in: folder)
-        let baseline = try #require(FileCheck.baseline(of: url))
+        let baseline = try #require(self.baseline(of: url))
         try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(120)], ofItemAtPath: url.path)
         guard case .unchanged(let updated) = FileCheck.check(url, against: baseline) else {
             Issue.record("touched but not changed must not be a conflict")
@@ -65,7 +70,7 @@ struct SaveSafetyTests {
     @Test func aProviderWithoutDatesIsCheckedByContents() throws {
         let url = try MarkupFixture.write(Data("%PDF-1.4 one".utf8), named: "A.pdf", in: folder)
         let noDate: (URL) -> FileStamp? = { _ in FileStamp(date: nil, size: 12) }
-        let baseline = try #require(FileCheck.baseline(of: url, stamp: noDate))
+        let baseline = try #require(self.baseline(of: url, stamp: noDate))
         #expect(FileCheck.check(url, against: baseline, stamp: noDate) == .unchanged(baseline))
         // Same size, same (missing) date, other bytes: only the contents tell.
         try Data("%PDF-1.4 two".utf8).write(to: url)
@@ -74,7 +79,7 @@ struct SaveSafetyTests {
 
     @Test func aMissingFileIsMissing() throws {
         let url = try MarkupFixture.write(Data("%PDF-1.4 one".utf8), named: "A.pdf", in: folder)
-        let baseline = try #require(FileCheck.baseline(of: url))
+        let baseline = try #require(self.baseline(of: url))
         try FileManager.default.removeItem(at: url)
         #expect(FileCheck.check(url, against: baseline) == .missing)
     }

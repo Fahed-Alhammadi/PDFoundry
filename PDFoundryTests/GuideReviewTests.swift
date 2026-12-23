@@ -26,10 +26,9 @@ struct GuideReviewTests {
     // MARK: Pages made from pictures
 
     @Test(arguments: [(4032.0, 3024.0), (3024.0, 4032.0), (1000.0, 6000.0)])
-    func aPagePictureIsNoLargerThanPaperAndKeepsItsShape(width: Double, height: Double) throws {
-        let document = try PDFOperations.document(from: [picture(width, height)])
-        let data = try #require(document.dataRepresentation())
-        let page = try #require(PDFDocument(data: data)?.page(at: 0))
+    func aPagePictureIsNoLargerThanPaperAndKeepsItsShape(width: Double, height: Double) async throws {
+        let document = try #require(PDFDocument(url: try await MarkupFixture.picturePDF([picture(width, height)], in: folder())))
+        let page = try #require(document.page(at: 0))
         let size = page.bounds(for: .mediaBox).size
         #expect(max(size.width, size.height) <= 842.5 && min(size.width, size.height) <= 595.5)
         #expect(abs(size.width / size.height - width / height) < 0.01)
@@ -40,9 +39,9 @@ struct GuideReviewTests {
         #expect(!UIImage(cgImage: shown).hasDarkPixel(inPageRect: CGRect(x: size.width - 12, y: 2, width: 10, height: 10), page: page))
     }
 
-    @Test func thePictureKeepsItsPixels() throws {
-        let document = try PDFOperations.document(from: [picture(2400, 1800)])
-        let images = ImageObjects.find(in: try #require(document.dataRepresentation()))
+    @Test func thePictureKeepsItsPixels() async throws {
+        let url = try await MarkupFixture.picturePDF([picture(2400, 1800)], in: folder())
+        let images = ImageObjects.find(in: try Data(contentsOf: url))
         #expect(images.map(\.width) == [2400] && images.map(\.height) == [1800])
     }
 
@@ -80,8 +79,7 @@ struct GuideReviewTests {
     // MARK: Redact
 
     @Test func aPageThatCannotBeRedactedIsNeverPassedOff() async throws {
-        let url = try folder().appending(path: "Secret.pdf")
-        try #require(try PDFOperations.document(from: [picture(300, 400), picture(300, 400)]).write(to: url))
+        let url = try await MarkupFixture.picturePDF([picture(300, 400), picture(300, 400)], in: folder())
         let before = try Data(contentsOf: url)
         let model = ReaderModel(url: url, savesInBackground: false)
         await model.load()
@@ -106,13 +104,13 @@ struct GuideReviewTests {
         let store = DocumentStore(directory: library, linksFile: library.appending(path: "links.json"), copyRoots: [],
                                   pinsFile: library.appending(path: "pins.json"))
         let good = try #require(picture(300, 400).pngData())
-        let all = try await store.createFromPictures([good, good])
+        let all = try await store.createFromPictures(count: 2) { _ in good }
         #expect(all.skipped == 0 && all.notice == nil)
-        let some = try await store.createFromPictures([good, nil, Data("not a picture".utf8), good])
+        let some = try await store.createFromPictures(count: 4) { [good, nil, Data("not a picture".utf8), good][$0] }
         #expect(some.skipped == 2 && some.notice == "2 photos couldn't be read, so they aren't in the new PDF.")
         #expect(PDFDocument(url: some.url)?.pageCount == 2)
         let count = store.items.count
-        await #expect(throws: PDFoundryError.unreadableImage) { try await store.createFromPictures([nil]) }
+        await #expect(throws: PDFoundryError.unreadableImage) { try await store.createFromPictures(count: 1) { _ in nil } }
         #expect(store.items.count == count, "no empty document is made")
     }
 

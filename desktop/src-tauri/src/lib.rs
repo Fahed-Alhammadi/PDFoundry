@@ -3,7 +3,7 @@
 // side only through src/ui/bridge.ts.
 //
 // The window never uses the network: it is served from the app, its content security policy (tauri.conf.json) allows
-// nothing else, and its capability (capabilities/default.json) grants only the app's own commands and events.
+// nothing else, and its capability (capabilities/default.json) grants only the app's own commands, events and printing.
 mod commands;
 #[cfg(debug_assertions)]
 mod dev;
@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tauri::ipc::Invoke;
 use tauri::{
-    webview::NewWindowResponse, AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    Window, WindowEvent, Wry,
+    webview::NewWindowResponse, AppHandle, DragDropEvent, Manager, Runtime, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent, Wry,
 };
 use tauri_plugin_opener::OpenerExt;
 
@@ -32,20 +32,21 @@ use commands::{background, is_dark, lock, send, theme, AppState, Fifo, Job, Rout
 
 /// The app's configuration and assets (tauri.conf.json, out/ui), built in at compile time. One place, because a
 /// second `generate_context!` in the crate (the tests) would embed the macOS Info.plist twice.
-pub fn context() -> tauri::Context<tauri::Wry> {
+pub fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     tauri::generate_context!()
 }
 
 /// The store's queue, shared by the window's requests and the app's own events (drops, "Open with", closing).
 type Queue = Arc<Fifo>;
 
-/// PDFs the system handed over ("Open with", a second launch): listed and sent to the window once it is ready.
+/// Files the system handed over ("Open with", a second launch): listed and sent to the window once it is ready.
 /// The waiting list and the queue are managed from the start, so a second launch that comes very early (even before
 /// setup has finished) waits like any other; nothing here can panic for want of state.
-fn arrive(app: &AppHandle, files: Vec<String>) {
+fn arrive<R: Runtime>(app: &AppHandle<R>, files: Vec<String>) {
     if files.is_empty() {
         return;
     }
+    bring_forward(app);
     let now = match app.try_state::<Mutex<Arrivals>>() {
         Some(arrivals) => lock(&arrivals).arrive(files),
         None => return,
@@ -55,12 +56,28 @@ fn arrive(app: &AppHandle, files: Vec<String>) {
         queue.push(Job::task(move || {
             if let Some(state) = app.try_state::<AppState>() {
                 send(&app, "opened", window::opened(&state, &now));
+                refresh_recent(&app);
             }
         }));
     }
+}
+
+/// Shows the window: a file arrived, or the user started PDFoundry again to get back to it.
+fn bring_forward<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
+        let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+/// On the queue, after anything that may have changed the list of recent files.
+fn refresh_recent<R: Runtime>(app: &AppHandle<R>) {
+    let listed = app
+        .try_state::<AppState>()
+        .and_then(|state| state.store().take_listed(menu::RECENT_COUNT));
+    if let Some(files) = listed {
+        menu::show_recent(app, files);
     }
 }
 
@@ -89,14 +106,19 @@ fn close_requested(window: &Window, api: &tauri::CloseRequestApi) {
 
 /// On the queue: nothing to ask closes the window again (that close goes through); otherwise the question.
 fn decide_close(app: &AppHandle) {
-    let Some(question) = window::decide_close(&app.state::<AppState>()) else {
+    let state = app.state::<AppState>();
+    if let (Some(window), false) = (app.get_webview_window(MAIN_WINDOW), test_run()) {
+        window::keep_place(&state, &window);
+    }
+    let Some(question) = window::decide_close(&state) else {
         if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
             let _ = window.close();
         }
         return;
     };
     let answered = app.clone();
-    dialogs::ask_message(app, question.message(), question.labels(), move |choice| {
+    let message = question.message(&state.document());
+    dialogs::ask_message(app, &message, question.labels(), move |choice| {
         let app = answered;
         let state = app.state::<AppState>();
         state.asking.store(false, Ordering::SeqCst);
@@ -161,14 +183,17 @@ fn drag_drop(app: &AppHandle, event: &DragDropEvent) {
             let app = app.clone();
             app.state::<Queue>().push(Job::task({
                 let app = app.clone();
-                move || send(&app, "opened", window::opened(&app.state::<AppState>(), &files))
+                move || {
+                    send(&app, "opened", window::opened(&app.state::<AppState>(), &files));
+                    refresh_recent(&app);
+                }
             }));
         }
         _ => {}
     }
 }
 
-fn menu_event(app: &AppHandle, id: &str) {
+fn menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
     let window = app.get_webview_window(MAIN_WINDOW);
     match menu::action(id) {
         menu::Action::Window(name) => send(app, "menu", Value::String(name.to_string())),
@@ -177,6 +202,7 @@ fn menu_event(app: &AppHandle, id: &str) {
                 let _ = app.opener().open_url(url, None::<&str>);
             }
         }
+        menu::Action::Open(file) => arrive(app, vec![file.to_string()]),
         menu::Action::CloseWindow => {
             if let Some(window) = window {
                 let _ = window.close();
@@ -235,9 +261,10 @@ pub fn run() {
     let queue: Queue = Arc::new(Fifo::start("pdfoundry-store"));
     let invoke_queue = queue.clone();
     tauri::Builder::default()
-        // First, so a second launch hands its PDFs over before anything else starts.
+        // First, so a second launch hands its files over before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            arrive(app, window::pdfs_from_argv(&argv, &PathBuf::from(cwd)));
+            bring_forward(app);
+            arrive(app, window::files_from_argv(&argv, &PathBuf::from(cwd)));
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -261,14 +288,17 @@ pub fn run() {
                     let handler = handler.clone();
                     invoke_queue.push(Job::invoke(invoke, move |invoke| {
                         handler(invoke);
+                        refresh_recent(&app);
                     }));
                     true
                 }
                 Route::Ask(question) => {
                     let queue = invoke_queue.clone();
+                    let answered = app.clone();
                     dialogs::ask(&app, question, move |picked| match picked {
                         Ok(picked) => queue.push(Job::invoke(invoke, move |invoke| {
-                            commands::answer_dialog(invoke, picked)
+                            commands::answer_dialog(invoke, picked);
+                            refresh_recent(&answered);
                         })),
                         // Not shown at all: the window still gets an answer.
                         Err(e) => invoke.resolver.reject(e),
@@ -304,11 +334,12 @@ pub fn run() {
                 cfg!(debug_assertions),
             );
             app.manage(Updates::new(updater::this_build_installable(), cache.join("Updates")));
-            // "Open with": the PDFs this start was asked to open wait for the window (`ready`).
+            // "Open with": the files this start was asked to open wait for the window (`ready`).
             let argv: Vec<String> = std::env::args().collect();
             let cwd = std::env::current_dir().unwrap_or_default();
-            arrive(app.handle(), window::pdfs_from_argv(&argv, &cwd));
+            arrive(app.handle(), window::files_from_argv(&argv, &cwd));
             open_window(app.handle())?;
+            refresh_recent(app.handle());
             // The daily check (release builds; a development run checks only when asked).
             if !cfg!(debug_assertions) {
                 updater::start(app.handle());
@@ -341,21 +372,33 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
                 let paths = urls.iter().filter_map(|url| url.to_file_path().ok());
-                arrive(app, window::pdfs(paths));
+                arrive(app, window::files(paths));
             }
             let _ = (app, event);
         });
 }
 
+/// The self-test and the screenshots have a window of a fixed size.
+fn test_run() -> bool {
+    #[cfg(debug_assertions)]
+    return dev::test_run();
+    #[cfg(not(debug_assertions))]
+    false
+}
+
 /// The app's one window. Hidden until its background matches the theme, so it never flashes white in dark mode.
 fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let appearance = app.state::<AppState>().settings().appearance;
+    let state = app.state::<AppState>();
+    let appearance = state.settings().appearance;
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
         .title("PDFoundry")
-        .inner_size(1100.0, 760.0)
+        .inner_size(window::SIZE.0, window::SIZE.1)
         .min_inner_size(760.0, 520.0)
         .theme(theme(appearance))
         .visible(false)
+        // Windows: without Edge's own shortcuts. Ctrl+P printed the window without the pages, Ctrl+F opened Edge's
+        // search, and F5 loaded the window again, without the unsaved changes.
+        .browser_accelerator_keys(false)
         // Only the app's own pages, and never a second window (Electron's will-navigate and window-open guards).
         .on_navigation(|url| window::may_navigate(url, cfg!(windows)))
         .on_new_window(|_, _| NewWindowResponse::Deny);
@@ -366,6 +409,12 @@ fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(debug_assertions)]
     dev::keep_awake(&window);
     window.set_background_color(Some(background(is_dark(&window))))?;
+    let place = state.store().place();
+    if let (Some(place), false) = (place, test_run()) {
+        if let Err(e) = window::restore_place(&window, place) {
+            eprintln!("pdfoundry: the window could not be put back in its place: {e}");
+        }
+    }
     window.show()?;
     Ok(window)
 }

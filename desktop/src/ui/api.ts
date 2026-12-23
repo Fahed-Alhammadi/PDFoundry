@@ -2,6 +2,7 @@
 // stays in the window (ocr.ts).
 import { bridge } from './bridge.ts';
 import { Recognizer, appFiles } from './ocr.ts';
+import type { Shortcut } from './shortcuts.ts';
 import type { InkKind, OcrWord, PartExtension, RecentFile, RecoveryRecord, SaveResult, Settings, UpdateState } from './types.ts';
 
 export type { InkKind, RecentFile, RecoveryRecord, Settings, UpdateState };
@@ -25,17 +26,24 @@ export type AppInfo = {
   update: UpdateState;
   canUpdate: boolean;
   dark: boolean;
+  /** The menu's shortcuts the window must pass on: Windows only (shortcuts.ts). */
+  shortcuts: Shortcut[];
   selfTest: string | null;
   shots: string | null;
 };
+/** `document`: the commands that need an open document. */
+export type MenuState = { document: boolean; save: boolean; undo: boolean; redo: boolean; contents: boolean };
 export type Opened = { opened: string[]; errors: string[] };
 export type PickedPdf = { path: string; name: string; bytes: Uint8Array };
-export type PickedImage = { name: string; type: 'png' | 'jpeg'; bytes: Uint8Array };
+/** `file`: its whole name, to say which one could not be read. */
+export type PickedImage = { name: string; file: string; type: 'png' | 'jpeg'; bytes: Uint8Array };
 export type LinkName = 'website' | 'privacy' | 'help' | 'feedback' | 'releases' | 'license' | 'source';
 
 export const api = {
   info: (): Promise<AppInfo> => bridge.call('info'),
   open: (link: LinkName): Promise<void> => bridge.call('open', link),
+  /** Opens a web or mail address from a document in the system's browser or mail app (http, https and mailto only). */
+  openLink: (address: string): Promise<void> => bridge.call('openLink', address),
   /** Puts plain text on the clipboard (About's version number). */
   copyText: (text: string): Promise<void> => bridge.call('copyText', text),
   setAppearance: (appearance: Settings['appearance']): Promise<Settings> => bridge.call('setAppearance', appearance),
@@ -58,8 +66,8 @@ export const api = {
     const picked = await bridge.call('pickPdf', title);
     return picked ? { ...picked, bytes: new Uint8Array(picked.bytes) } : null;
   },
-  /** Split PDF: asks for a folder for the parts. Only a folder picked here can be written to. Null when cancelled. */
-  pickFolder: (): Promise<string | null> => bridge.call('pickFolder'),
+  /** Asks for the folder new files go into. Only a folder picked here can be written to. Null when cancelled. */
+  pickFolder: (heading: string): Promise<string | null> => bridge.call('pickFolder', heading),
   partsExisting: (folder: string, names: string[], extension: PartExtension = 'pdf'): Promise<string[]> => bridge.call('partsExisting', folder, names, extension),
   saveParts: (folder: string, parts: { name: string; bytes: Uint8Array }[], keepBoth: boolean, keep: string[] = [], extension: PartExtension = 'pdf'): Promise<string[]> =>
     bridge.call('saveParts', folder, parts, keepBoth, keep, extension),
@@ -76,15 +84,22 @@ export const api = {
     return { ...found, bytes: new Uint8Array(found.bytes) };
   },
   discardRecovery: (id: string): Promise<void> => bridge.call('discardRecovery', id),
+  /** Keeps the page a listed file was last read at (0 = the first). */
+  setPage: (file: string, page: number): Promise<void> => bridge.call('setPage', file, page),
   clearRecent: (): Promise<void> => bridge.call('clearRecent'),
   reveal: (file: string): Promise<void> => bridge.call('reveal', file),
-  pickImages: (): Promise<PickedImage[]> => bridge.call('pickImages'),
+  /** `failed`: the names of those that could not be read. Both are empty when cancelled. */
+  pickImages: (): Promise<{ images: PickedImage[]; failed: string[] }> => bridge.call('pickImages'),
   /** Signatures and initials from a picture: one PNG, JPEG or WebP, read once. Null when cancelled. */
   pickSignatureImage: async (): Promise<{ name: string; bytes: Uint8Array } | null> => {
     const picked = await bridge.call('pickSignatureImage');
     return picked ? { name: picked.name, bytes: new Uint8Array(picked.bytes) } : null;
   },
   setDocument: (file: string | null, edited: boolean, redactions = 0): Promise<void> => bridge.call('setDocument', file, edited, redactions),
+  /** Which commands of the menu bar can be chosen now. */
+  setMenu: (available: MenuState): Promise<void> => bridge.call('setMenu', available),
+  /** A shortcut of the menu bar was pressed here: does what choosing its item does. */
+  shortcut: (id: string): Promise<void> => bridge.call('shortcut', id),
   /** Closes the window (asking again about unsaved changes, as closing it does). */
   closeWindow: (): Promise<void> => bridge.call('closeWindow'),
   /** Make Searchable: the words on one page drawn as a PNG (recognised in a worker of this window, offline). */
@@ -104,15 +119,6 @@ export const api = {
   setAutoUpdate: (on: boolean): Promise<Settings> => bridge.call('setAutoUpdate', on),
   checkForUpdates: (): Promise<void> => bridge.call('checkForUpdates'),
   installUpdate: (): Promise<void> => bridge.call('installUpdate'),
-
-  devCreate: (name: string, bytes: Uint8Array): Promise<string> => bridge.call('devCreate', name, bytes),
-  devWrite: (name: string, bytes: Uint8Array, extension: 'pdf' | 'png' = 'pdf'): Promise<string> => bridge.call('devWrite', name, bytes, extension),
-  devAnswer: (answer: { save?: string; pick?: string; folder?: string; image?: string }): Promise<void> => bridge.call('devAnswer', answer),
-  devRead: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('devRead', file)),
-  devWriteOver: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('devWriteOver', file, bytes),
-  devRecovery: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('devRecovery', file, bytes),
-  devCapture: (name: string): Promise<void> => bridge.call('devCapture', name),
-  devDone: (result: unknown): Promise<void> => bridge.call('devDone', result),
 
   on: bridge.on,
   ready: bridge.ready,

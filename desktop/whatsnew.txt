@@ -7,7 +7,7 @@ From 3.0.1:
 From 3.0.0:
 PDFoundry is now one app on every computer. The Mac gets the same app as Windows and Linux, so new tools and fixes reach all three at once.
 • Mac: runs on macOS 13 or later, on Apple silicon and Intel.
-• Mac: saved signatures and initials, the appearance and the Automatic updates switch come over from 2.0. The recent files list starts empty.
+• Mac: signatures, initials, settings and recent files from 2.0 are not carried over. Add your signature again in Settings › Signatures.
 • Mac: documents are written when you choose Save (⌘S), like on Windows and Linux. Unsaved changes are kept for recovery if the app closes unexpectedly.
 • Mac: open a PDF from Finder or drop it on the app, as before. Scanning with a nearby iPhone and File › Revert To are gone.
 

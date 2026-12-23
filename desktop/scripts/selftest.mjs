@@ -11,12 +11,14 @@
 // Options: --reopen (only the close-and-reopen check), --screenshots, --no-build (use the binary already built).
 // PDFOUNDRY_APP=<binary> starts that binary instead of building one. On Linux without a display (CI) the app runs under
 // xvfb-run, with WebKitGTK's GPU paths off (Xvfb has none), and under dbus-run-session when there is no session bus
-// (the single-instance check needs one). Needs `npm run build` first (the window's files are built into the binary).
+// (the single-instance check needs one). Needs `npm run build:selftest` first: the window's files are built into the
+// binary, and only that build has the self-test in them.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SELF_TEST_MARK } from './window.mjs';
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tauriDir = path.join(desktop, 'src-tauri');
@@ -27,7 +29,7 @@ const shots = process.argv.includes('--screenshots');
 const reopen = process.argv.includes('--reopen');
 const build = !process.argv.includes('--no-build') && !process.env.PDFOUNDRY_APP;
 /** The fewest checks a full self-test run has (src/ui/demo.ts). Fewer means part of it never ran. */
-const MINIMUM = 130;
+const MINIMUM = 189;
 /** CI runners are slow: a full run has taken about 4 minutes there. */
 const LIMIT_MS = 600_000;
 
@@ -36,9 +38,11 @@ function fail(message) {
   process.exit(1);
 }
 
-if (!existsSync(path.join(desktop, 'out', 'ui', 'index.html'))) fail('Run `npm run build` first: out/ui is missing.');
-
 if (build) {
+  const bundle = path.join(desktop, 'out', 'ui', 'app.js');
+  if (!existsSync(bundle) || !readFileSync(bundle, 'utf8').includes(SELF_TEST_MARK)) {
+    fail('Run `npm run build:selftest` first: out/ui is missing, or was built without the self-test.');
+  }
   console.log('Building the debug app (src-tauri/target/selftest)…');
   const built = spawnSync('cargo', ['build', '--locked', '--features', 'tauri/custom-protocol'], {
     cwd: tauriDir,

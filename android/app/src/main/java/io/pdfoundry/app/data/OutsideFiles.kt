@@ -61,7 +61,7 @@ open class OutsideFiles(private val context: Context) {
 
     /** Copies the file into [destination]. The copy replaces the old one only when all of it arrived. */
     open fun read(uri: Uri, destination: File): Boolean {
-        val partial = File(destination.parentFile, destination.name + ".part")
+        val partial = destination.temporary()
         return try {
             val input = resolver.openInputStream(uri) ?: return false
             input.use { stream -> partial.outputStream().use { stream.copyTo(it) } }

@@ -1,5 +1,5 @@
-// The Rust crates the Windows and Linux app ships, with their license texts, for About › Third-party licenses.
-// Read from `cargo metadata` for the four release targets. Only crates linked into the app count: normal
+// The Rust crates the app ships on macOS, Windows and Linux, with their license texts, for About › Third-party
+// licenses. Read from `cargo metadata` for the release targets. Only crates linked into the app count: normal
 // dependencies, without dev or build dependencies and without proc-macros (they run only while compiling).
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -9,8 +9,10 @@ import { fileURLToPath } from 'node:url';
 /** Reads a license text with LF line endings, whatever the checkout used (Windows checks out CRLF). */
 const readText = (file) => readFileSync(file, 'utf8').replace(/\r\n?/g, '\n');
 
-/** The targets the release builds (desktop.yml `package`). */
+/** The targets the release builds (desktop.yml `package`, and the universal Mac app of scripts/mac-package.sh). */
 export const releaseTargets = [
+  'aarch64-apple-darwin',
+  'x86_64-apple-darwin',
   'x86_64-pc-windows-msvc',
   'aarch64-pc-windows-msvc',
   'x86_64-unknown-linux-gnu',
@@ -98,7 +100,7 @@ export function rustLicenses(metadata = cargoMetadata()) {
   const parts = [...groups.values()].map(({ text, labels }) => `${[...new Set(labels)].join('\n')}\n\n${text}`);
   return {
     crates,
-    text: ['The Windows and Linux app is built with Tauri and includes the following Rust crates.', ...parts]
+    text: ['PDFoundry is built with Tauri and includes the following Rust crates. Some are only in the app for one system.', ...parts]
       .join('\n\n' + '-'.repeat(78) + '\n\n'),
   };
 }

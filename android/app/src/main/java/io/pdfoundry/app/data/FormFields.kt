@@ -1,7 +1,9 @@
 package io.pdfoundry.app.data
 
 import android.graphics.RectF
+import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSNumber
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
@@ -43,13 +45,21 @@ data class FormField(
     /** Checkbox or radio: this widget is ticked (from its appearance state). */
     val checked: Boolean = false,
     /** The field's tooltip (/TU), the name its author gave it for people; null when it has none. */
-    val tooltip: String? = null
+    val tooltip: String? = null,
+    /** The most characters a text field takes (/MaxLen); null when it has no limit. */
+    val maxLength: Int? = null,
+    /** How many places the field has: the buttons of a radio group, say. */
+    val widgets: Int = 1
 ) {
     /** True when this widget is the ticked one (checkbox or radio). */
     val isOn: Boolean get() = checked
 
-    /** What the field is called to the user: its tooltip, else the last part of its name. */
-    val title: String get() = tooltip?.trim()?.takeIf { it.isNotEmpty() } ?: name.substringAfterLast('.').ifEmpty { "Text field" }
+    /** What the field is called to the user: its tooltip, else the last part of its name (without the "[0]" some programs add). */
+    val title: String get() = tooltip?.trim()?.takeIf { it.isNotEmpty() } ?: name.substringAfterLast('.').replace(Regex("\\[\\d+]$"), "").ifEmpty { "Text field" }
+
+    /** What tells this place apart from the field's others, for the screen reader: "Yes, 1 of 2"; null when it is the only one. */
+    val option: String?
+        get() = if (widgets < 2) null else listOfNotNull(onValue?.takeIf { it.any(Char::isLetter) }, "${widget + 1} of $widgets").joinToString(", ")
 }
 
 internal fun kindOf(field: PDField): FieldKind? = when (field) {
@@ -59,6 +69,17 @@ internal fun kindOf(field: PDField): FieldKind? = when (field) {
     is PDChoice -> FieldKind.Choice
     is PDSignatureField -> FieldKind.Signature
     else -> null // push buttons have nothing to fill in
+}
+
+/** A text field's /MaxLen, its own or its parent's; null when there is none. */
+internal fun maxLengthOf(field: PDTextField): Int? {
+    var dict: COSDictionary? = field.cosObject
+    var depth = 0
+    while (dict != null && depth++ < 32) {
+        (dict.getDictionaryObject(COSName.MAX_LEN) as? COSNumber)?.let { return it.intValue().takeIf { max -> max > 0 } }
+        dict = dict.getDictionaryObject(COSName.PARENT) as? COSDictionary
+    }
+    return null
 }
 
 /** The name of a checkbox or radio widget's "on" appearance state. */

@@ -194,7 +194,7 @@ struct PasswordTests {
         let model = ReaderModel(url: lease, savesInBackground: false)
         await model.load()
         #expect(model.unlock(with: "pw"))
-        model.pagesDidChange() // a save from the reader
+        model.rotatePages([0], by: 90) // a save from the reader
         #expect(try identity() == before)
 
         #expect(store.items.map(\.name) == ["Lease"])

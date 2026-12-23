@@ -2,12 +2,9 @@ package io.pdfoundry.app.data
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.util.Size
@@ -81,6 +78,18 @@ private enum class Interrupted { Finished, NeverStarted, HalfWritten, Changed, U
 /** Why changes were kept in the app instead of being written to a file opened where it lives. */
 enum class Held { Changed, Unreachable }
 
+/** What Create from Photos made: the document (null when no photo could be read), and how many of the [count] photos are not in it. */
+data class PhotosResult(val file: File?, val missing: Int, val count: Int) {
+    /** What to tell the user about photos left out, or null. */
+    val problem: String?
+        get() = when {
+            missing == 0 -> null
+            count == 1 -> "That photo couldn't be read."
+            file == null -> "None of the photos could be read."
+            else -> "$missing of $count photos couldn't be read and ${if (missing == 1) "was" else "were"} left out."
+        }
+}
+
 class SaveHeldException(val reason: Held, message: String) : java.io.IOException(message)
 
 /** SHA-256 of a stream's bytes, in hex. */
@@ -142,7 +151,32 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     var loaded by mutableStateOf(false)
         private set
 
+    // The page each document was last read at, by the same identity; none for page 1.
+    private val pagesFile = File(root, "pages.json")
+    private val lastPages: java.util.concurrent.ConcurrentHashMap<String, Int> = java.util.concurrent.ConcurrentHashMap<String, Int>().apply {
+        runCatching { JSONObject(pagesFile.readText()).let { saved -> saved.keys().forEach { put(it, saved.getInt(it)) } } }
+    }
+
+    private var started = false
+
+    // One save at a time for each file, whoever asks: a document opened again while its last change is still
+    // being saved waits for that save, and never writes at the same moment.
+    private val saveLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    fun saveLock(file: File): Mutex = saveLocks.getOrPut(file.path) { Mutex() }
+
+    /** Waits until the changes made to [file] so far are saved. */
+    suspend fun saved(file: File) = saveLock(file).withLock { }
+
+    // Files the app could only copy, and what to say when one is opened: edits don't reach the file the user picked.
+    private val copyNotices = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** What to tell the user on opening [file], once: that it is a copy of the file they picked. */
+    fun takeNotice(file: File): String? = copyNotices.remove(file.path)
+
+    /** Once per run of the app: the clean-up must not touch what another screen is using. */
     suspend fun start() {
+        if (started) return refresh()
+        started = true
         withContext(Dispatchers.IO) {
             clearLeftovers()
             val preferences = context.getSharedPreferences("library", Context.MODE_PRIVATE)
@@ -191,6 +225,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                 pins = kept
                 withContext(Dispatchers.IO) { savePins() }
             }
+            if (lastPages.keys.retainAll(present)) withContext(Dispatchers.IO) { savePages() }
         }
     }
 
@@ -203,8 +238,6 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         file.parentFile?.parentFile == openedDirectory -> "link:${file.parentFile!!.name}"
         else -> null
     }
-
-    fun isPinned(item: PdfItem): Boolean = key(item.file) in pins
 
     suspend fun pin(item: PdfItem) {
         val key = key(item.file) ?: return
@@ -232,7 +265,34 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         draft.renameTo(pinsFile)
     }
 
+    // The page last read ------------------------------------------------------------------------
+
+    /** The page (from 0) [file] was last read at. */
+    fun lastPage(file: File): Int = key(file)?.let { lastPages[it] } ?: 0
+
+    suspend fun rememberPage(file: File, page: Int) {
+        val key = key(file) ?: return
+        if (lastPage(file) == page) return
+        if (page > 0) lastPages[key] = page else lastPages.remove(key)
+        withContext(Dispatchers.IO) { savePages() }
+    }
+
+    @Synchronized
+    private fun savePages() {
+        val draft = File(pagesFile.parentFile, pagesFile.name + ".new")
+        draft.writeText(JSONObject(lastPages.toMap()).toString())
+        draft.renameTo(pagesFile)
+    }
+
+    private class Described(val modified: Long, val size: Long, val pages: Int, val locked: Boolean)
+
+    // The list is read again after every change; only files that changed are opened for it.
+    private val described = java.util.concurrent.ConcurrentHashMap<String, Described>()
+
     private fun describe(file: File, location: String?, unsaved: Boolean = false): PdfItem {
+        val modified = file.lastModified()
+        val size = file.length()
+        described[file.path]?.takeIf { it.modified == modified && it.size == size && it.pages > 0 }?.let { return PdfItem(file, it.pages, size, modified, it.locked, location, unsaved) }
         var pages = 0
         var locked = false
         try {
@@ -244,7 +304,8 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         } catch (e: Exception) {
             pages = 0
         }
-        return PdfItem(file, pages, file.length(), file.lastModified(), locked, location, unsaved)
+        described[file.path] = Described(modified, size, pages, locked)
+        return PdfItem(file, pages, size, modified, locked, location, unsaved)
     }
 
     // Files opened in place ------------------------------------------------------------------
@@ -301,7 +362,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                 }
             }
         }
-        val copied = if (handovers.isEmpty() || !copyHandovers) emptyList() else import(handovers, skipped = skipped)
+        val copied = if (handovers.isEmpty() || !copyHandovers) emptyList() else receive(handovers, skipped)
         refresh()
         return (opened + copied).distinct()
     }
@@ -409,7 +470,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         val now = outside.hash(link.uri) ?: return Interrupted.Unreachable
         if (now == link.after) return Interrupted.Finished
         if (now == link.before) return Interrupted.NeverStarted
-        val probe = File(workingFile(link).parentFile, ".probe-${System.nanoTime()}.pdf")
+        val probe = workingFile(link).temporary()
         return try {
             if (!outside.read(link.uri, probe)) Interrupted.Unreachable
             else if (probe.length() == 0L || isStrictPrefix(probe, pushingCopy(link))) Interrupted.HalfWritten
@@ -458,7 +519,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         gate.withLock {
             val link = link(file) ?: return@withLock true
             val stamp = outside.stamp(link.uri) ?: return@withLock false
-            val incoming = File(file.parentFile, file.name + ".incoming")
+            val incoming = file.temporary()
             try {
                 if (!outside.read(link.uri, incoming) || !isPdf(incoming)) return@withLock false
                 val hash = sha256(incoming)
@@ -565,7 +626,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     /** The working copy is replaced only by a whole PDF. */
     private fun replaceWorkingCopy(link: Link, stamp: Stamp): Boolean {
         val file = workingFile(link)
-        val incoming = File(file.parentFile, file.name + ".incoming")
+        val incoming = file.temporary()
         try {
             if (!outside.read(link.uri, incoming) || !isPdf(incoming)) return false
             val hash = sha256(incoming)
@@ -673,8 +734,9 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
 
     fun file(name: String) = File(directory, "$name.pdf")
 
-    fun uniqueFile(rawName: String): File {
-        val base = sanitized(rawName).ifEmpty { "Untitled" }
+    /** A name not taken yet in the library: [rawName], shortened if it must be, then [suffix] (" (pages)", say). */
+    fun uniqueFile(rawName: String, suffix: String = ""): File {
+        val base = shortened(sanitized(rawName).ifEmpty { "Untitled" }, MAX_NAME_BYTES - suffix.length) + suffix
         var candidate = File(directory, "$base.pdf")
         var counter = 2
         while (candidate.exists()) {
@@ -686,13 +748,17 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
 
     /**
      * Brings PDFs picked or received from other apps into the library and returns where each one is.
-     * A PDF whose contents are already in the library is not added again: its existing document is returned.
-     * (Other apps hand files over as one-time links, so contents are the only thing to compare.)
+     * A PDF that is already in the library with the same name and contents is not added again: its existing
+     * document is returned. One with the same contents under another name is a document of its own, since
+     * every change is saved at once and would otherwise land in the other one.
      */
     suspend fun import(uris: List<Uri>, nameOverride: String? = null, skipped: MutableList<Skipped>? = null): List<File> {
         val imported = withContext(Dispatchers.IO) {
             uris.mapNotNull { uri ->
-                val destination = uniqueFile(nameOverride ?: displayName(uri) ?: "Imported")
+                val name = nameOverride ?: outside.name(uri) ?: "Imported"
+                val destination = uniqueFile(name)
+                // Also "Report 2": the name it got when another "Report" was there first.
+                val sameName = Regex(Regex.escape(sanitized(name).ifEmpty { "Untitled" }) + "( \\d+)?")
                 try {
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         destination.outputStream().use { input.copyTo(it) }
@@ -706,7 +772,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                         skipped?.add(Skipped.NotPdf)
                         null
                     } else {
-                        val twin = directory.listFiles()?.firstOrNull { it != destination && it.extension.equals("pdf", ignoreCase = true) && sameContents(it, destination) }
+                        val twin = directory.listFiles()?.firstOrNull { it != destination && it.extension.equals("pdf", ignoreCase = true) && sameName.matches(it.nameWithoutExtension) && sameContents(it, destination) }
                         if (twin != null) {
                             destination.delete()
                             twin
@@ -725,17 +791,32 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         return imported.distinct()
     }
 
-    suspend fun createFromImages(uris: List<Uri>, name: String): File? {
-        val file = withContext(Dispatchers.IO) {
-            val bitmaps = uris.mapNotNull { decode(it) }
-            if (bitmaps.isEmpty()) return@withContext null
-            uniqueFile(name).also { PdfEngine.imagesToPdf(bitmaps, it) }
+    /** [import] for files another app handed over: each will say, when it is opened, that it is a copy. */
+    suspend fun receive(uris: List<Uri>, skipped: MutableList<Skipped>? = null): List<File> =
+        import(uris, skipped = skipped).onEach { copyNotices[it.path] = "“${it.nameWithoutExtension}” can't be changed where it is, so PDFoundry works on a copy in Documents." }
+
+    /** One page per photo, read one at a time. [progress] gets the number of photos done, on a background thread. */
+    suspend fun createFromImages(uris: List<Uri>, name: String, progress: (Int) -> Unit = {}): PhotosResult {
+        val result = withContext(Dispatchers.IO) {
+            val file = uniqueFile(name)
+            try {
+                val missing = PdfEngine.imagesToPdf(uris.size, file) { index ->
+                    progress(index)
+                    // Photos are far larger than a page needs; 2400 px on the long side prints cleanly.
+                    SignatureImage.decode(context.contentResolver, uris[index], maxSide = 2400)
+                }
+                PhotosResult(file.takeIf { missing < uris.size }, missing, uris.size)
+            } catch (e: Throwable) {
+                file.delete()
+                throw if (e is OutOfMemoryError) PdfException("There isn't enough memory for these photos. Try fewer at a time.") else e
+            }
         }
         refresh()
-        return file
+        return result
     }
 
     suspend fun merge(sources: List<PdfItem>, name: String, deleteOriginals: Boolean): File {
+        sources.forEach { saved(it.file) }
         val destination = withContext(Dispatchers.IO) {
             uniqueFile(name).also { target ->
                 PdfEngine.merge(sources.map { it.file }, target)
@@ -747,10 +828,13 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         return destination
     }
 
-    /** From the reader's page organizer. With [password] (a protected document), the new file keeps it. */
-    suspend fun extract(source: File, pages: List<Int>, password: String? = null): File {
+    /**
+     * From the reader's page organizer. With [password] (a protected document), the new file keeps it. The
+     * unlocked copy such a document is read from has no name of its own: [baseName] is the document's.
+     */
+    suspend fun extract(source: File, pages: List<Int>, password: String? = null, baseName: String = source.nameWithoutExtension): File {
         val destination = withContext(Dispatchers.IO) {
-            uniqueFile("${source.nameWithoutExtension} extract").also { PdfEngine.extract(source, pages, it, password) }
+            uniqueFile(baseName, " extract").also { PdfEngine.extract(source, pages, it, password) }
         }
         refresh()
         return destination
@@ -764,12 +848,17 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
      * holding the store's lock. False when the real file can't be reached; the working copy is then
      * used as last seen. Library documents and temporary copies need nothing.
      */
-    suspend fun syncForReading(file: File): Boolean = withContext(Dispatchers.IO) {
+    suspend fun syncForReading(file: File): Boolean {
+        saved(file)
+        return bringUpToDate(file)
+    }
+
+    private suspend fun bringUpToDate(file: File): Boolean = withContext(Dispatchers.IO) {
         val (link, seen) = gate.withLock { link(file)?.let { it to it.stamp } } ?: return@withContext true
         if (link.pushing || link.held) return@withContext true
         val now = outside.stamp(link.uri) ?: return@withContext false
         if (!link.stale && now == seen && now.modified != 0L && file.exists()) return@withContext true
-        val incoming = File(file.parentFile, "${file.name}.reading-${System.nanoTime()}")
+        val incoming = file.temporary()
         try {
             if (!outside.read(link.uri, incoming) || !isPdf(incoming)) return@withContext false
             val hash = sha256(incoming)
@@ -796,7 +885,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
      */
     suspend fun extractPages(source: File, pages: List<Int>, password: String? = null): File {
         val destination = withContext(Dispatchers.IO) {
-            uniqueFile("${source.nameWithoutExtension} (pages)").also { PdfEngine.extract(source, pages, it, password) }
+            uniqueFile(source.nameWithoutExtension, " (pages)").also { PdfEngine.extract(source, pages, it, password) }
         }
         refresh()
         return destination
@@ -814,7 +903,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
             try {
                 parts.indices.forEach { index ->
                     // Reserved one by one, so two parts never get the same name.
-                    destinations += uniqueFile("${source.nameWithoutExtension} (part ${index + 1})").also { it.createNewFile() }
+                    destinations += uniqueFile(source.nameWithoutExtension, " (part ${index + 1})").also { it.createNewFile() }
                 }
                 PdfEngine.split(source, parts, destinations, password)
             } catch (e: Exception) {
@@ -833,8 +922,9 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
      * protected one is opened with [password] and the copy keeps it.
      */
     suspend fun compress(source: File, level: CompressLevel, password: String?, baseName: String = source.nameWithoutExtension): File? {
+        syncForReading(source)
         val made = withContext(Dispatchers.IO) {
-            val destination = uniqueFile("$baseName (compressed)")
+            val destination = uniqueFile(baseName, " (compressed)")
             if (Compress.run(source, level, password, destination)) destination else null
         }
         if (made != null) refresh()
@@ -847,9 +937,9 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
      * fails, the file keeps what it had. Refuses a file that is already protected.
      */
     suspend fun protect(file: File, password: String) {
-        withContext(Dispatchers.IO) {
+        saveLock(file).withLock { withContext(Dispatchers.IO) {
             // A working copy that can't be brought up to date must not be written over newer content.
-            if (!syncForReading(file)) throw PdfException("This file can't be reached right now, so it can't be protected. Try again when it can be opened.")
+            if (!bringUpToDate(file)) throw PdfException("This file can't be reached right now, so it can't be protected. Try again when it can be opened.")
             if (PdfEngine.isProtected(file)) throw PdfException("This document is already protected with a password.")
             val before = File(context.cacheDir, "protect-${System.nanoTime()}.pdf")
             file.copyTo(before, overwrite = true)
@@ -862,7 +952,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
             } finally {
                 before.delete()
             }
-        }
+        } }
         refresh()
     }
 
@@ -909,6 +999,12 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         listOf(unlockedDirectory(context), File(context.cacheDir, "undo")).forEach { folder ->
             folder.listFiles()?.filter { it.lastModified() < started }?.forEach { it.deleteRecursively() }
         }
+        // What PdfBox was working with, and new versions of files not put in place, when the app was closed.
+        // Either can hold a protected document's contents.
+        val besideFiles = listOf(directory) + openedDirectory.listFiles().orEmpty()
+        (context.cacheDir.listFiles { file -> file.name.startsWith("PDFBox") && file.extension == "tmp" }.orEmpty().toList() +
+            besideFiles.flatMap { folder -> folder.listFiles { file -> file.extension in leftoverExtensions || file.name.startsWith(".probe-") }.orEmpty().toList() })
+            .filter { it.lastModified() < started }.forEach { it.delete() }
         // Pictures made by Export as Images for sharing, and sheet previews, from an earlier run.
         listOf(File(context.cacheDir, "exports"), File(context.cacheDir, "preview")).forEach { it.deleteRecursively() }
         // Downloads made by an earlier version's Extract Pages.
@@ -918,51 +1014,41 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     suspend fun rename(item: PdfItem, newName: String) {
         val clean = sanitized(newName)
         if (clean.isEmpty() || clean == item.name || item.inPlace) return
-        withContext(Dispatchers.IO) {
+        saveLock(item.file).withLock { withContext(Dispatchers.IO) {
             val target = uniqueFile(clean)
             if (item.file.renameTo(target)) {
                 // A pinned document stays pinned under its new name.
                 val old = key(item.file)
                 val new = key(target)
+                if (old != null && new != null) lastPages.remove(old)?.let {
+                    lastPages[new] = it
+                    savePages()
+                }
                 if (old != null && new != null && old in pins) {
                     pins = pins.map { if (it == old) new else it }
                     savePins()
                 }
             }
-        }
+        } }
         refresh()
     }
 
     suspend fun duplicate(item: PdfItem) {
-        withContext(Dispatchers.IO) { item.file.copyTo(uniqueFile("${item.name} copy")) }
+        saved(item.file)
+        withContext(Dispatchers.IO) { item.file.copyTo(uniqueFile(item.name, " copy")) }
         refresh()
     }
 
     /** Deletes library documents. A file opened in place is only removed from the list: the real file stays. */
     suspend fun delete(targets: List<PdfItem>) {
         withContext(Dispatchers.IO) {
-            gate.withLock { targets.forEach { target -> link(target.file)?.let { drop(it) } ?: target.file.delete() } }
+            targets.forEach { target ->
+                // After a change still being saved, which would otherwise bring the file back.
+                saveLock(target.file).withLock { gate.withLock { link(target.file)?.let { drop(it) } ?: target.file.delete() } }
+            }
         }
         refresh()
     }
-
-    private fun displayName(uri: Uri): String? = outside.name(uri)
-
-    private fun decode(uri: Uri): Bitmap? = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                // Photos are far larger than a page needs; 2400 px on the long side prints cleanly.
-                val longest = maxOf(info.size.width, info.size.height)
-                if (longest > 2400) {
-                    val factor = 2400f / longest
-                    decoder.setTargetSize((info.size.width * factor).toInt(), (info.size.height * factor).toInt())
-                }
-            }
-        } else {
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-        }
-    }.getOrNull()
 
     companion object {
         /** The words for a save that was held, also used as the conflict dialog's title. */
@@ -977,17 +1063,40 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
          */
         fun unlockedDirectory(context: Context) = File(context.cacheDir, "unlocked")
 
-        /** A safe file name: no path separators, no leading dots, no ".pdf" suffix. */
+        /** Names may be 255 bytes long; this leaves room for ".pdf" and what is added to tell files apart. */
+        const val MAX_NAME_BYTES = 180
+
+        /** Files next to a document while a new version of it is written, by this version and earlier ones. */
+        private val leftoverExtensions = setOf("tmp", "swap", "part", "incoming", "unlocked", "plain")
+
+        /** The start of [name] that fits in [bytes] bytes (UTF-8), cut between letters. */
+        fun shortened(name: String, bytes: Int): String {
+            var end = 0
+            var size = 0
+            while (end < name.length) {
+                val next = name.offsetByCodePoints(end, 1)
+                size += name.substring(end, next).toByteArray().size
+                if (size > bytes) break
+                end = next
+            }
+            return name.substring(0, end).trim()
+        }
+
+        /** A safe file name: no path separators, no leading dots, no ".pdf" suffix, not too long. */
         fun sanitized(name: String): String {
             var clean = name.replace('/', '-').replace('\\', '-').replace(':', '-').trim()
             if (clean.endsWith(".pdf", ignoreCase = true)) clean = clean.dropLast(4)
-            return clean.trimStart('.').trim().take(120)
+            return shortened(clean.trimStart('.').trim(), MAX_NAME_BYTES)
         }
     }
 }
 
-/** An open PDF for display. PdfRenderer allows one page open at a time, so rendering is serialised. */
-class PdfSource(file: File) : Closeable {
+/**
+ * An open PDF for display. PdfRenderer allows one page open at a time, so rendering is serialised. [known]
+ * are the page sizes when the caller has them already (a change that left the pages alone); an empty list
+ * leaves them out.
+ */
+class PdfSource(file: File, known: List<Size>? = null) : Closeable {
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     // A file that can't be opened (password-protected, damaged) must not leave its descriptor open.
     private val renderer = try {
@@ -1004,7 +1113,7 @@ class PdfSource(file: File) : Closeable {
     val pageCount: Int = renderer.pageCount
 
     /** Page sizes in points, as displayed (rotation applied). */
-    val sizes: List<Size> = try {
+    val sizes: List<Size> = known?.takeIf { it.isEmpty() || it.size == pageCount } ?: try {
         (0 until pageCount).map { index -> renderer.openPage(index).use { Size(it.width, it.height) } }
     } catch (e: Throwable) {
         marks.close()
@@ -1013,16 +1122,51 @@ class PdfSource(file: File) : Closeable {
         throw e
     }
 
+    /** True when the file is encrypted although it opened without a password: restrictions set by its author. */
+    val restricted: Boolean = marks.encrypted
+
+    /** False when the document's author does not let others copy its text. */
+    val copyable: Boolean = marks.read { it.currentAccessPermission.canExtractContent() } ?: true
+
+    /** The form fields, links and marks of the document, read from the one already loaded. */
+    suspend fun fields(): List<FormField> = reading { PdfEngine.fields(it) }.orEmpty()
+    suspend fun links(): Map<Int, List<PageLink>> = reading { Links.read(it) }.orEmpty()
+    suspend fun marks(): Map<Int, List<MarkInfo>> = reading { PdfEngine.allMarks(it) }.orEmpty()
+
+    private suspend fun <T> reading(block: (com.tom_roush.pdfbox.pdmodel.PDDocument) -> T): T? = withContext(Dispatchers.IO) {
+        mutex.withLock { if (closed) null else runCatching { marks.read(block) }.getOrNull() }
+    }
+
+    /**
+     * Page [index] as a picture [widthPx] wide; smaller when that would be more than [MAX_PIXELS] (a very
+     * long page: Android refuses to draw pictures over 100 MB) or more than there is memory for.
+     */
     suspend fun render(index: Int, widthPx: Int): Bitmap? = withContext(Dispatchers.Default) {
         mutex.withLock {
             if (closed || index !in 0 until pageCount || widthPx <= 0) return@withLock null
             renderer.openPage(index).use { page ->
-                val height = (widthPx.toLong() * page.height / page.width).toInt().coerceAtLeast(1)
-                Bitmap.createBitmap(widthPx, height, Bitmap.Config.ARGB_8888).also { bitmap ->
-                    bitmap.eraseColor(Color.WHITE)
-                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    marks.draw(index, bitmap)
+                val aspect = page.height.toDouble() / page.width.coerceAtLeast(1)
+                var width = minOf(widthPx.toDouble(), kotlin.math.sqrt(MAX_PIXELS / aspect.coerceAtLeast(1e-6)))
+                var picture: Bitmap? = null
+                while (picture == null && width >= 1) {
+                    val bitmap = try {
+                        Bitmap.createBitmap(width.toInt(), (width.toInt() * aspect).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                    } catch (e: OutOfMemoryError) {
+                        null
+                    }
+                    try {
+                        if (bitmap != null) {
+                            bitmap.eraseColor(Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            marks.draw(index, bitmap)
+                        }
+                        picture = bitmap
+                    } catch (e: OutOfMemoryError) {
+                        bitmap?.recycle()
+                    }
+                    width /= 2
                 }
+                picture
             }
         }
     }
@@ -1042,6 +1186,9 @@ class PdfSource(file: File) : Closeable {
     }
 }
 
+/** The most pixels one page is drawn with: 48 MB in memory. */
+private const val MAX_PIXELS = 12_000_000.0
+
 /** First-page thumbnails for the library grid, cached by file and modification time. */
 object Thumbnails {
     private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
@@ -1053,7 +1200,7 @@ object Thumbnails {
         cache.get(key)?.let { return it }
         if (item.locked) return null
         return withContext(Dispatchers.IO) {
-            runCatching { PdfSource(item.file).use { it.render(0, widthPx) } }.getOrNull()
+            runCatching { PdfSource(item.file, known = emptyList()).use { it.render(0, widthPx) } }.getOrNull()
         }?.also { cache.put(key, it) }
     }
 }

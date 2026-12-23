@@ -101,7 +101,7 @@ class PdfEngineTest {
     fun pageOperationsChangeTheDocument() {
         val file = makePdf("Pages", 3)
 
-        PdfEngine.move(file, 0, 2)
+        PdfEngine.move(file, listOf(0), 2)
         assertEquals(listOf(2), PdfEngine.search(file, "page 1").map { it.page })
 
         PdfEngine.duplicate(file, listOf(0))
@@ -182,10 +182,14 @@ class PdfEngineTest {
             assertEquals(1, first.size)
             assertEquals(first, store.import(listOf(Uri.fromFile(report)), "Duplicate check"))
 
-            // The same contents arriving under another name are still the same document.
-            val copy = File(folder, "From another app.pdf").also { report.copyTo(it) }
-            assertEquals(first, store.import(listOf(Uri.fromFile(copy), Uri.fromFile(report))))
-            assertEquals(1, (store.directory.listFiles()!!.toSet() - before).size)
+            // The same contents under another name are a document of their own: changes are saved at once,
+            // and would otherwise end up in the first one.
+            val copy = File(folder, "From another app ${System.nanoTime()}.pdf").also { report.copyTo(it) }
+            val second = store.import(listOf(Uri.fromFile(copy)))
+            added += second
+            assertEquals(copy.name, second.single().name)
+            assertEquals(second, store.import(listOf(Uri.fromFile(copy))))
+            assertEquals(2, (store.directory.listFiles()!!.toSet() - before).size)
 
             // A different document with the same name is added beside it.
             val other = store.import(listOf(Uri.fromFile(makePdf("Other ${System.nanoTime()}", 3))), "Duplicate check")

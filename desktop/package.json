@@ -10,13 +10,14 @@
   "homepage": "https://fahed-alhammadi.github.io/PDFoundry/",
   "scripts": {
     "build": "tsc -p . && node scripts/build.mjs",
+    "build:selftest": "tsc -p . && node scripts/build.mjs --selftest",
     "typecheck": "tsc -p .",
     "test": "node --test test/*.test.ts",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "selftest": "npm run build && node scripts/selftest.mjs --reopen && node scripts/selftest.mjs --no-build",
-    "screenshots": "npm run build && node scripts/selftest.mjs --screenshots"
+    "selftest": "npm run build:selftest && node scripts/selftest.mjs --reopen && node scripts/selftest.mjs --no-build",
+    "screenshots": "npm run build:selftest && node scripts/selftest.mjs --screenshots"
   },
   "dependencies": {
     "@cantoo/pdf-lib": "2.11.1",

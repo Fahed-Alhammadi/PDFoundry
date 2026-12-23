@@ -170,7 +170,7 @@ class TextMarkupTest {
             android.graphics.Canvas(this).drawText("Printed on paper", 100f, 200f, Paint().apply { textSize = 48f })
         }
         val file = File(folder, "Scan.pdf")
-        PdfEngine.imagesToPdf(listOf(scan), file)
+        PdfEngine.imagesToPdf(1, file) { scan }
 
         assertEquals(emptyList<TextWord>(), PdfEngine.words(file, 0))
     }

@@ -18,6 +18,8 @@
     <application
         android:name=".PdfApp"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
@@ -32,6 +34,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- Takes files from other apps and passes them to the app's one screen, wherever this one was started.
+             The screen itself can't be singleTask: the app icon would then close a scan or a picker on top of it. -->
+        <activity
+            android:name=".HandoverActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
             <!-- Open a PDF from Files, mail or a browser. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -40,11 +52,13 @@
                 <data android:scheme="content" android:mimeType="application/pdf" />
                 <data android:scheme="file" android:mimeType="application/pdf" />
             </intent-filter>
-            <!-- Receive a PDF from another app's share sheet. -->
+            <!-- Receive PDFs (several can be merged) or photos (made into a PDF) from another app's share sheet. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
 

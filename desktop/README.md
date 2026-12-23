@@ -18,7 +18,7 @@ npm run tauri:dev        # a debug build of the app
 npm run tauri:build      # installers into src-tauri/target/release/bundle/ (NSIS on Windows; AppImage and .deb on Linux; the .app on a Mac)
 ```
 
-The self-test and the screenshots build a debug app with its own identifier (`io.pdfoundry.desktop.dev`) and use a temporary data folder, so they never touch an installed copy or its documents. For `npm run tauri:dev`, set `PDFOUNDRY_DATA` to a scratch folder to do the same; debug builds keep their data there, release builds ignore it.
+The self-test and the screenshots build the window with `npm run build:selftest`, the only build that has the test code (`src/ui/demo.ts`) in it, and a debug app with its own identifier (`io.pdfoundry.desktop.dev`) and use a temporary data folder, so they never touch an installed copy or its documents. For `npm run tauri:dev`, set `PDFOUNDRY_DATA` to a scratch folder to do the same; debug builds keep their data there, release builds ignore it.
 
 ## How it works
 
@@ -37,9 +37,9 @@ The self-test and the screenshots build a debug app with its own identifier (`io
 ## Privacy and security
 
 - The window has a strict content security policy: it loads only the app's own files and cannot reach the network. A self-test check proves it.
-- The window can call only the app's own commands (`src-tauri/capabilities/default.json`). It gets no file system or shell access; it can read or save only files the user picked.
+- The window can call only the app's own commands (`src-tauri/capabilities/default.json`). It gets no file system or shell access; it can read or save only files on the recent list and the document it has open.
 - The only network use is the update check on the Rust side, which reads `latest.json` from this repository's latest GitHub release and downloads the package named there.
-- **About › Third-party licenses** lists the npm packages bundled into the window and every Rust crate linked into the app, with their license texts. `scripts/crates.mjs` reads the crates from `cargo metadata` for the four release targets (normal dependencies only, no build or dev dependencies and no proc-macros); `test/crates.test.ts` fails if one is missing. A crate that ships no license file gets the standard text from `scripts/licenses/`.
+- **About › Third-party licenses** lists the npm packages bundled into the window and every Rust crate linked into the app, with their license texts. `scripts/crates.mjs` reads the crates from `cargo metadata` for every release target (Mac, Windows and Linux; normal dependencies only, no build or dev dependencies and no proc-macros); `test/crates.test.ts` fails if one is missing, or if the release is built for a target that is not on the list. A crate that ships no license file gets the standard text from `scripts/licenses/`.
 
 ## Updates
 
@@ -59,4 +59,4 @@ Set the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo
 
 ## Icons
 
-`assets/icon.png` and `assets/icon.icns` are rendered from the app icon by `Tools/make_desktop_icon.swift`, then `sips` and `iconutil` for the `.icns`. The app's icons in `src-tauri/icons/` are made from `assets/icon.png` with `npx tauri icon assets/icon.png`.
+`assets/icon.png` and `assets/icon.icns` are rendered from the app icon by `Tools/make_desktop_icon.swift`, then `sips` and `iconutil` for the `.icns`. The Mac app ships `assets/icon.icns`, which has the Mac's shape, margin and shadow. The Windows and Linux icons in `src-tauri/icons/` are made from `assets/icon.png` with `npx tauri icon assets/icon.png`; delete the `icon.icns` it also writes there, which has no margin.

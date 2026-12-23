@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Abc
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.ChevronRight
@@ -57,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -85,6 +87,8 @@ import androidx.compose.ui.unit.sp
 import io.pdfoundry.app.BuildConfig
 import io.pdfoundry.app.R
 import io.pdfoundry.app.app
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import io.pdfoundry.app.data.AppInfo
 import io.pdfoundry.app.data.Appearance
 import io.pdfoundry.app.data.formatSize
@@ -111,9 +115,9 @@ fun SettingsScreen() {
             AboutTextScreen(AboutText.valueOf(page), onBack = { page = "about" })
             return
         }
-        "signatures" -> {
+        "signatures", "initials" -> {
             BackHandler { page = "root" }
-            SavedSignaturesScreen(onBack = { page = "root" })
+            SavedSignaturesScreen(if (page == "initials") SignatureKind.Initials else SignatureKind.Signature, onBack = { page = "root" })
             return
         }
     }
@@ -134,10 +138,12 @@ fun SettingsScreen() {
                 SettingsGroup {
                     SettingsRow(SignatureIcon, Brand.Ember, "Signatures", value = signatures.signatures.size.takeIf { it > 0 }?.toString(), chevron = true) { page = "signatures" }
                     HorizontalDivider(Modifier.padding(start = 60.dp))
+                    SettingsRow(Icons.Filled.Abc, Color(0xFF5B6478), "Initials", value = context.app.initials.signatures.size.takeIf { it > 0 }?.toString(), chevron = true) { page = "initials" }
+                    HorizontalDivider(Modifier.padding(start = 60.dp))
                     SettingsRow(Icons.Filled.Storage, Color(0xFF8E8E93), "Documents", value = "${store.items.size} · ${formatSize(store.items.sumOf { it.size })}")
                 }
                 Text(
-                    "Scans, new PDFs and received files are stored on this device, inside PDFoundry. Files you open from elsewhere stay where they are. Use Share to send a copy anywhere else.",
+                    "Scans, new PDFs and received files are stored on this device, inside PDFoundry. Files you open from elsewhere stay where they are; when one can't be changed there, PDFoundry works on a copy in Documents. Use Share to send a copy anywhere else.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)
                 )
             }
@@ -173,8 +179,10 @@ private fun SettingsRow(icon: ImageVector, tile: Color, title: String, value: St
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SavedSignaturesScreen(onBack: () -> Unit) {
-    val store = LocalContext.current.app.signatures
+private fun SavedSignaturesScreen(kind: SignatureKind, onBack: () -> Unit) {
+    val app = LocalContext.current.app
+    val initials = kind == SignatureKind.Initials
+    val store = if (initials) app.initials else app.signatures
     var adding by remember { mutableStateOf(false) }
     var picture by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -185,45 +193,45 @@ private fun SavedSignaturesScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Signatures") },
+                title = { Text(if (initials) "Initials" else "Signatures") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     IconButton(onClick = { error = null; chooseImage() }) { Icon(ChooseImageIcon, "Choose image") }
-                    IconButton(onClick = { error = null; adding = true }) { Icon(Icons.Filled.Add, "New signature") }
+                    IconButton(onClick = { error = null; adding = true }) { Icon(Icons.Filled.Add, kind.newTitle) }
                 }
             )
         }
     ) { padding ->
         Column(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().padding(16.dp)) {
             if (!adding && picture == null) SignatureImageError(error)
-            if (store.signatures.isEmpty()) {
+            if (store.signatures.isEmpty() && store.deleted == null) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(SignatureIcon, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(12.dp))
-                    Text("No signatures", style = MaterialTheme.typography.titleLarge)
-                    Text("Draw your signature, or choose a picture of it, once and reuse it in any document.", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (initials) "No initials" else "No signatures", style = MaterialTheme.typography.titleLarge)
+                    Text(if (initials) "Draw your initials, or choose a picture of them, once and reuse them in any document." else "Draw your signature, or choose a picture of it, once and reuse it in any document.", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
-                SignatureList(modifier = Modifier.weight(1f))
-                Text("Signatures are stored only on this device.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                SignatureList(kind, modifier = Modifier.weight(1f))
+                Text(if (initials) "Initials are stored only on this device." else "Signatures are stored only on this device.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             }
         }
     }
     if (adding) {
-        ModalBottomSheet(onDismissRequest = { adding = false }) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-                SignaturePad(onChooseImage = { adding = false; error = null; chooseImage() }, onUse = { image, _ ->
-                    store.add(image)
+        ModalBottomSheet(onDismissRequest = { adding = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
+                SignaturePad(kind, action = kind.save, showSave = false, onChooseImage = { adding = false; error = null; chooseImage() }, onUse = { image, _ ->
+                    app.scope.launch(Dispatchers.IO) { store.add(image) }
                     adding = false
                 })
             }
         }
     }
     picture?.let { chosen ->
-        ModalBottomSheet(onDismissRequest = { picture = null }) {
+        ModalBottomSheet(onDismissRequest = { picture = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-                SignatureImagePreview(SignatureKind.Signature, chosen, action = SignatureKind.Signature.save, showSave = false, onUse = { image, _ ->
-                    store.add(image)
+                SignatureImagePreview(kind, chosen, action = kind.save, showSave = false, onUse = { image, _ ->
+                    app.scope.launch(Dispatchers.IO) { store.add(image) }
                     picture = null
                 }, onCancel = { picture = null })
             }

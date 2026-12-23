@@ -382,7 +382,7 @@ class MarkupReviewTest {
                 val canvas = android.graphics.Canvas(this)
                 for (line in 0 until 70) canvas.drawText("Line $line of a dense scanned page with many words to read slowly, twice: dense scanned page with many words", 60f, 100f + line * 29f, paint)
             }
-            PdfEngine.imagesToPdf(listOf(picture), f)
+            PdfEngine.imagesToPdf(1, f) { picture }
             return f
         }
         val full = scan()

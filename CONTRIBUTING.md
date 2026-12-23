@@ -65,7 +65,7 @@ and quit. Then set `PDFOUNDRY_DATA` to a scratch folder, and the debug build kee
 ## Check your change
 
 ```bash
-# iPhone and iPad: unit tests on a simulator
+# iPhone and iPad: unit tests and a few checks with real taps, on a simulator
 xcodegen generate
 xcodebuild test -project PDFoundry.xcodeproj -scheme PDFoundry \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
@@ -78,7 +78,8 @@ cd desktop && npm run build && npm test && (cd src-tauri && cargo test) && npm r
 ```
 
 GitHub runs these on every pull request that touches the app. For the computer app it also runs `cargo fmt --check` and
-`cargo clippy --all-targets -- -D warnings`.
+`cargo clippy --all-targets -- -D warnings`. For Android it also runs `lintDebug` and uses the release build once. For the self-test alone,
+without a new Rust build, run `npm run build:selftest` first.
 
 ## What a good pull request looks like
 
@@ -110,6 +111,7 @@ PDFoundry/               the iPhone and iPad app
   Features/              Library, Reader, Pages, Sign, Tools, Settings
   Resources/             pictures, privacy manifest, What's new
 PDFoundryTests/          its tests
+PDFoundryUITests/        a few checks with real taps
 android/                 the Android app
   app/src/main/          Kotlin: data/ (PDF engine, library), ui/ (screens)
   app/src/androidTest/   its tests

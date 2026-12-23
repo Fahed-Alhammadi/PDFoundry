@@ -177,19 +177,186 @@ fn a_file_that_was_moved_or_deleted_simply_drops_off_the_list() {
     assert!(t.store.recent().is_empty());
 }
 
+/// Settings › Clear list, or Remove from this list, while a document is open: it was on screen with unsaved changes
+/// that could not be saved any more, and nothing of it was kept for a crash.
 #[test]
-fn documents_kept_by_versions_before_1_1_show_up_as_recent_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let old = dir.path().join("data").join("Documents");
-    fs::create_dir_all(&old).unwrap();
-    fs::write(old.join("Old contract.pdf"), pdf("kept by 1.0")).unwrap();
-    let mut store = Store::new(&dir.path().join("data")).unwrap();
-    let listed: Vec<String> = store.recent().into_iter().map(|f| f.name).collect();
-    assert_eq!(listed, vec!["Old contract.pdf"]);
+fn the_open_document_can_still_be_saved_and_recovered_when_it_is_taken_off_the_list() {
+    let clear: fn(&mut Store, &str) = |store, _| store.clear_recent().unwrap();
+    let forget: fn(&mut Store, &str) = |store, file| store.forget(file).unwrap();
+    for take_off in [clear, forget] {
+        let mut t = Setup::new();
+        let lease = t.file("Lease.pdf", "original");
+        t.store.remember(&lease).unwrap();
+        t.store.open(&lease).unwrap();
+        t.store.set_current(Some(&lease));
+        take_off(&mut t.store, &lease);
+        assert!(t.store.recent().is_empty());
+        t.store.set_current(Some(&lease)); // reported again with every edit
+        t.store.write_recovery(&lease, pdf("signed").as_bytes(), true).unwrap();
+        assert_eq!(t.store.recoveries().len(), 1);
+        fs::write(&lease, pdf("changed elsewhere")).unwrap();
+        assert_eq!(
+            t.store.save(&lease, pdf("signed").as_bytes(), false).unwrap(),
+            SaveResult::Changed,
+            "Save still knows what was opened"
+        );
+        assert_eq!(
+            t.store.save(&lease, pdf("signed").as_bytes(), true).unwrap(),
+            SaveResult::Saved
+        );
+        assert_eq!(text(Path::new(&lease)), pdf("signed"));
+        t.store.set_current(None);
+        assert!(!t.store.knows(&lease), "closed: it is like any other file again");
+    }
+}
+
+#[test]
+fn a_full_disk_never_empties_the_list_the_pins_or_the_settings() {
+    let mut t = Setup::new();
+    let a = t.file("A.pdf", "a");
+    let b = t.file("B.pdf", "b");
+    t.store.remember(&a).unwrap();
+    t.store.pin(&a).unwrap();
+    t.store.update(|s| s.auto_update = false).unwrap();
+    trace::failing("write", || {
+        assert!(t.store.remember(&b).is_err());
+        assert!(t.store.unpin(&a).is_err());
+        assert!(t.store.update(|s| s.appearance = Appearance::Dark).is_err());
+    });
+    let mut after = t.restart();
+    let recent = after.recent();
     assert_eq!(
-        store.read(&s(&old.join("Old contract.pdf"))).unwrap(),
-        pdf("kept by 1.0").as_bytes()
+        (recent.len(), recent[0].path.as_str(), recent[0].pin),
+        (1, a.as_str(), 0)
     );
+    assert!(!after.settings().auto_update);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_marked_read_only_is_never_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut t = Setup::new();
+    let signed = t.file("Signed.pdf", "signed contract");
+    t.store.remember(&signed).unwrap();
+    t.store.open(&signed).unwrap();
+    fs::set_permissions(&signed, fs::Permissions::from_mode(0o444)).unwrap();
+    if fs::File::options().write(true).open(&signed).is_ok() {
+        return; // run as root, who may write every file
+    }
+    let refused = Err("This file cannot be changed here. Use Save As to save it somewhere else.".to_string());
+    assert_eq!(t.store.save(&signed, pdf("mine").as_bytes(), false), refused);
+    assert_eq!(t.store.save(&signed, pdf("mine").as_bytes(), true), refused);
+    assert_eq!(text(Path::new(&signed)), pdf("signed contract"));
+    assert_eq!(names(&t.desk), vec!["Signed.pdf"]);
+}
+
+/// Finder tags are an extended attribute; Linux file managers keep theirs as `user.*`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_save_keeps_the_files_tags() {
+    let mut t = Setup::new();
+    let invoice = t.file("Invoice.pdf", "original");
+    let (name, value) = if cfg!(target_os = "macos") {
+        ("com.apple.metadata:_kMDItemUserTags", "Red\n6")
+    } else {
+        ("user.xdg.tags", "Red")
+    };
+    if !set_attribute(&invoice, name, value) {
+        return; // the disk the tests run on keeps none
+    }
+    t.store.remember(&invoice).unwrap();
+    t.store.open(&invoice).unwrap();
+    t.store.save(&invoice, pdf("paid").as_bytes(), false).unwrap();
+    assert_eq!(text(Path::new(&invoice)), pdf("paid"));
+    assert_eq!(attribute(&invoice, name).as_deref(), Some(value));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn set_attribute(file: &str, name: &str, value: &str) -> bool {
+    let (file, name) = (
+        std::ffi::CString::new(file).unwrap(),
+        std::ffi::CString::new(name).unwrap(),
+    );
+    // SAFETY: the strings end with a zero byte and the value is as long as said.
+    unsafe {
+        #[cfg(target_os = "macos")]
+        let result = libc::setxattr(file.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0, 0);
+        #[cfg(target_os = "linux")]
+        let result = libc::setxattr(file.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0);
+        result == 0
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn attribute(file: &str, name: &str) -> Option<String> {
+    let (file, name) = (
+        std::ffi::CString::new(file).unwrap(),
+        std::ffi::CString::new(name).unwrap(),
+    );
+    let mut value = vec![0u8; 256];
+    // SAFETY: as above; the buffer is as long as said.
+    let read = unsafe {
+        #[cfg(target_os = "macos")]
+        let read = libc::getxattr(file.as_ptr(), name.as_ptr(), value.as_mut_ptr().cast(), 256, 0, 0);
+        #[cfg(target_os = "linux")]
+        let read = libc::getxattr(file.as_ptr(), name.as_ptr(), value.as_mut_ptr().cast(), 256);
+        read
+    };
+    value.truncate(usize::try_from(read).ok()?);
+    String::from_utf8(value).ok()
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn a_save_keeps_the_date_the_file_was_created() {
+    #[cfg(target_os = "macos")]
+    use std::os::macos::fs::FileTimesExt;
+    #[cfg(windows)]
+    use std::os::windows::fs::FileTimesExt;
+    let mut t = Setup::new();
+    let old = t.file("Old.pdf", "original");
+    let created = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+    let file = fs::File::options().write(true).open(&old).unwrap();
+    file.set_times(fs::FileTimes::new().set_created(created)).unwrap();
+    drop(file);
+    t.store.remember(&old).unwrap();
+    t.store.open(&old).unwrap();
+    t.store.save(&old, pdf("new").as_bytes(), false).unwrap();
+    let meta = fs::metadata(&old).unwrap();
+    assert_eq!(meta.created().unwrap(), created);
+    assert!(meta.modified().unwrap() > created);
+}
+
+#[test]
+fn open_recent_hears_of_every_change_to_the_list_once() {
+    let mut t = Setup::new();
+    let a = t.file("A.pdf", "a");
+    let b = t.file("B.pdf", "b");
+    assert_eq!(t.store.take_listed(10), Some(vec![]), "the first time it is asked");
+    t.store.remember(&a).unwrap();
+    t.store.remember(&b).unwrap();
+    assert_eq!(t.store.take_listed(1), Some(vec![b]));
+    assert_eq!(t.store.take_listed(1), None);
+    t.store.clear_recent().unwrap();
+    assert_eq!(t.store.take_listed(10), Some(vec![]));
+}
+
+#[test]
+fn the_windows_place_is_kept_and_a_broken_one_is_ignored() {
+    let t = Setup::new();
+    assert_eq!(t.store.place(), None);
+    let place = Place {
+        x: -1200.0,
+        y: 40.5,
+        width: 900.0,
+        height: 700.0,
+        maximized: true,
+    };
+    t.store.set_place(place).unwrap();
+    assert_eq!(t.restart().place(), Some(place));
+    fs::write(t.root.join("data").join("window.json"), "{").unwrap();
+    assert_eq!(t.store.place(), None);
 }
 
 #[test]
@@ -368,10 +535,18 @@ fn writes_are_durable_exclusive_temp_file_fsync_before_rename_then_the_folder_th
             .store
             .save_new(&s(&t.desk.join("New.pdf")), pdf("new").as_bytes(), &[])
             .unwrap();
+        let mode = |file: &Path| fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        let other = t.root.join("made by any other app");
+        fs::write(&other, "x").unwrap();
         assert_eq!(
-            fs::metadata(&fresh).unwrap().permissions().mode() & 0o777,
+            mode(Path::new(&fresh)),
+            mode(&other),
+            "a new file is like any other new file"
+        );
+        assert_eq!(
+            mode(&t.root.join("data").join("recent.json")),
             0o600,
-            "a new file is private"
+            "the app's own files are private"
         );
     }
     assert!(names(&t.desk).iter().all(|f| !f.ends_with(".part")));
@@ -384,7 +559,7 @@ fn a_temporary_file_in_the_way_is_never_written_into() {
     let target = t.desk.join("Report.pdf");
     let partial = t.desk.join(".Report.pdf.fixed.part");
     fs::write(&partial, "someone else's").unwrap();
-    assert!(write_file_at(&target, &partial, pdf("x").as_bytes()).is_err());
+    assert!(write_file_at(&target, &partial, pdf("x").as_bytes(), 0o600).is_err());
     assert_eq!(text(&partial), "someone else's");
     assert!(!target.exists());
 }
@@ -437,6 +612,26 @@ fn only_a_file_on_the_list_can_be_the_current_one() {
     let a = t.file("A.pdf", "a");
     t.store.set_current(Some(&a)); // never opened
     assert!(t.store.write_recovery(&a, pdf("x").as_bytes(), true).is_err());
+}
+
+#[test]
+fn the_page_last_read_is_kept_with_the_file_and_goes_with_it() {
+    let mut t = Setup::new();
+    let report = t.file("Report.pdf", "one");
+    t.store.set_page(&report, 4).unwrap();
+    assert!(t.store.recent().is_empty(), "only for a file on the list");
+    t.store.remember(&report).unwrap();
+    assert_eq!(t.store.recent()[0].page, 0);
+    t.store.set_page(&report, 4).unwrap();
+    t.store.remember(&report).unwrap(); // opening it again
+    assert_eq!(t.restart().recent()[0].page, 4);
+    t.store.forget(&report).unwrap();
+    t.store.remember(&report).unwrap();
+    assert_eq!(t.store.recent()[0].page, 0);
+    // A list written by an earlier version has no pages.
+    let old = json!([{ "path": report, "opened": 1.0 }]).to_string();
+    fs::write(t.root.join("data").join("recent.json"), old).unwrap();
+    assert_eq!(t.restart().recent()[0].page, 0);
 }
 
 #[test]
@@ -717,6 +912,12 @@ fn parts_are_written_into_the_folder_numbered_when_asked_and_never_over_protecte
     assert!(!t.desk.join("Other.pdf").exists());
     assert_eq!(text(Path::new(&source)), pdf("book"));
 
+    let picture = s(&out.join("Page 1.png"));
+    let err = t
+        .store
+        .save_parts(&out, &[part("Page 1", "png")], false, &[picture], "png")
+        .unwrap_err();
+    assert!(err.starts_with("A picture would replace"), "{err}");
     let images = t
         .store
         .save_parts(&out, &[part("Page 1", "png")], false, &[], "png")

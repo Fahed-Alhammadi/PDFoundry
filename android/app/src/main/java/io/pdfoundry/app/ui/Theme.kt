@@ -17,7 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -118,9 +123,9 @@ fun Context.shareImages(files: List<File>, mime: String) {
     startActivity(Intent.createChooser(intent, null))
 }
 
-fun Context.openUrl(url: String) {
-    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-}
+/** False when no app on the device can open [url]. */
+fun Context.openUrl(url: String): Boolean =
+    runCatching { startActivity(Intent(if (url.startsWith("mailto:", ignoreCase = true)) Intent.ACTION_SENDTO else Intent.ACTION_VIEW, Uri.parse(url).normalizeScheme()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 
 /** Sends the file to the system print dialog as it is. Must be called with an Activity context. */
 fun Context.printPdf(file: File, name: String = file.name) {
@@ -136,14 +141,22 @@ fun Context.printPdf(file: File, name: String = file.name) {
         }
 
         override fun onWrite(pages: Array<out PageRange>?, destination: ParcelFileDescriptor, signal: CancellationSignal?, callback: WriteResultCallback) {
-            try {
-                file.inputStream().use { input ->
-                    ParcelFileDescriptor.AutoCloseOutputStream(destination).use { input.copyTo(it) }
+            // Called on the main thread, and answered there: only the copying happens elsewhere.
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            Thread {
+                val failure = runCatching {
+                    file.inputStream().use { input ->
+                        ParcelFileDescriptor.AutoCloseOutputStream(destination).use { input.copyTo(it) }
+                    }
+                }.exceptionOrNull()
+                main.post {
+                    when {
+                        signal?.isCanceled == true -> callback.onWriteCancelled()
+                        failure == null -> callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                        else -> callback.onWriteFailed(failure.message)
+                    }
                 }
-                callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
-            } catch (e: Exception) {
-                callback.onWriteFailed(e.message)
-            }
+            }.start()
         }
     }
     manager.print(name.removeSuffix(".pdf"), adapter, null)
@@ -180,7 +193,7 @@ fun KeyboardSafeAlertDialog(
 ) {
     Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // Pointer input, not clickable: a clickable box would take the focus the first text field should get.
-        Box(
+        BoxWithConstraints(
             Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onDismissRequest() } }.safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -189,20 +202,22 @@ fun KeyboardSafeAlertDialog(
                 // Taps on the card are not taps outside it.
                 modifier = Modifier.widthIn(min = 280.dp, max = 560.dp).pointerInput(Unit) { detectTapGestures { } }
             ) {
-                Column(Modifier.padding(24.dp)) {
-                    if (icon != null) {
+                // The keyboard on a phone held sideways: the title makes way, or nothing else would fit.
+                val low = this@BoxWithConstraints.maxHeight < 240.dp
+                Column(if (low) Modifier.padding(horizontal = 24.dp, vertical = 8.dp) else Modifier.padding(24.dp)) {
+                    if (icon != null && !low) {
                         CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.iconContentColor) {
                             Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 16.dp)) { icon() }
                         }
                     }
-                    CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
+                    if (!low) CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
                         ProvideTextStyle(MaterialTheme.typography.headlineSmall) {
                             Box(Modifier.align(if (icon != null) Alignment.CenterHorizontally else Alignment.Start).padding(bottom = 16.dp)) { title() }
                         }
                     }
                     CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
                         ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                            Box(Modifier.weight(1f, fill = false).padding(bottom = 16.dp)) { text() }
+                            Box(Modifier.weight(1f, fill = false).padding(bottom = if (low) 0.dp else 16.dp)) { text() }
                         }
                     }
                     Row(Modifier.align(Alignment.End)) {
@@ -211,6 +226,25 @@ fun KeyboardSafeAlertDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * What a tool's sheet holds: [content] scrolls when the window is low or the text large, and the [actions] stay
+ * in sight below it. With next to no room (the keyboard on a phone held sideways) they follow the content, so
+ * the field being typed in can be seen.
+ */
+@Composable
+fun SheetBody(actions: @Composable ColumnScope.() -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 20.dp)) {
+        val pinned = maxHeight >= 200.dp
+        Column {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                content()
+                if (!pinned) actions()
+            }
+            if (pinned) actions()
         }
     }
 }

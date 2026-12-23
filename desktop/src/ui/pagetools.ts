@@ -9,6 +9,7 @@ import { unlockSource } from './protect.ts';
 import { openPdf, renderPage } from './pdfview.ts';
 import type { PDFDocumentProxy } from './pdfview.ts';
 import { compress } from '../core/compress.ts';
+import { withoutOrientation } from '../core/exif.ts';
 import type { CompressImage, CompressLevel, Reencoded } from '../core/compress.ts';
 import { NUMBER_FORMATS, NUMBER_POSITIONS, numberText } from '../core/pagestamps.ts';
 import type { NumberFormat, NumberPosition, PageNumberStyle, WatermarkColour, WatermarkStyle } from '../core/pagestamps.ts';
@@ -103,7 +104,7 @@ export async function watermarkSheet(bytes: Uint8Array): Promise<WatermarkStyle 
     const opacity = h('input', { type: 'range', min: '5', max: '100', step: '5', value: '25', 'aria-label': 'Opacity' });
     const opacityLabel = h('span.range-value');
     const layout = select<'diagonal' | 'horizontal'>('Direction', { diagonal: 'Diagonal', horizontal: 'Horizontal' }, 'diagonal');
-    const colour = select<WatermarkColour>('Colour', { graphite: 'Graphite', ember: 'Ember' }, 'graphite');
+    const colour = select<WatermarkColour>('Color', { graphite: 'Graphite', ember: 'Ember' }, 'graphite');
     const mark = h('span.preview-watermark');
     const style = (): WatermarkStyle => ({ text: text.value.trim(), opacity: Number(opacity.value) / 100, diagonal: layout.value === 'diagonal', color: colour.value as WatermarkColour });
     const add = button('Add', () => {
@@ -135,7 +136,7 @@ export async function watermarkSheet(bytes: Uint8Array): Promise<WatermarkStyle 
           quick,
           row('Opacity', h('span.range', opacity, opacityLabel)),
           row('Direction', layout),
-          row('Colour', colour),
+          row('Color', colour),
           h('p.hint', 'Added to every page.')),
         preview.el),
     ], [button('Cancel', () => d.close()), add], { onClose: () => resolve(chosen) });
@@ -236,7 +237,8 @@ export function ocrSheet(doc: PDFDocumentProxy, pages: number[], pageCount: numb
 export async function reencode(image: CompressImage): Promise<Reencoded> {
   try {
     let source: ImageBitmap;
-    if (image.jpeg) source = await createImageBitmap(new Blob([image.jpeg as BlobPart], { type: 'image/jpeg' }));
+    // Not turned by its EXIF data: a PDF shows the picture as it is stored, and turns it itself when it should be.
+    if (image.jpeg) source = await createImageBitmap(new Blob([withoutOrientation(image.jpeg) as BlobPart], { type: 'image/jpeg' }));
     else {
       const rgba = new Uint8ClampedArray(image.width * image.height * 4);
       const px = image.pixels!;
@@ -271,6 +273,7 @@ export async function compressSheet(source: { name: string; path: string; bytes:
   const name = title(source.name);
   return new Promise((resolve) => {
     let saved: string | null = null;
+    let cancelled = false;
     let level: CompressLevel = 'smaller';
     const status = h('p.split-status', { role: 'status' });
     const option = (value: CompressLevel, label: string, detail: string) => {
@@ -283,12 +286,17 @@ export async function compressSheet(source: { name: string; path: string; bytes:
       status.classList.remove('error');
       status.textContent = 'Compressing…';
       try {
-        let out = await compress(unlocked.bytes, level, reencode);
+        let out = await compress(unlocked.bytes, level, (image) => {
+          if (cancelled) throw new Error('Cancelled'); // between two pictures
+          return reencode(image);
+        });
+        if (cancelled) return;
         if (!out) {
           status.textContent = 'This file is already as small as it can be.';
           return;
         }
         if (unlocked.password) out = await pdf.protect(out, unlocked.password);
+        if (cancelled) return;
         const path = await api.saveAs(`${name} (compressed)`, out, source.path, [source.path, ...keep]);
         if (!path) {
           status.textContent = '';
@@ -311,7 +319,12 @@ export async function compressSheet(source: { name: string; path: string; bytes:
         option('smallest', 'Smallest', 'Pictures at 100 dpi, lower quality')),
       status,
       unlocked.password ? h('p.hint', 'The copy is protected with the same password.') : null,
-    ], [button('Cancel', () => d.close()), run], { onClose: () => resolve(saved) });
+    ], [button('Cancel', () => d.close()), run], {
+      onClose: () => {
+        cancelled = true;
+        resolve(saved);
+      },
+    });
     d.el.classList.add('compress');
   });
 }

@@ -344,7 +344,7 @@ class AnnotationTest {
         PdfEngine.markText(file, 0, listOf(rect), TextMark.Highlight, Color.argb(128, 255, 204, 0))
         val mark = PdfEngine.marks(file, 0).single()
         assertEquals(false, mark.movable)
-        assertEquals(mark, PdfEngine.markAt(file, 0, rect.centerX(), rect.centerY()))
+        assertEquals(mark, PdfEngine.hit(PdfEngine.marks(file, 0), rect.centerX(), rect.centerY()))
 
         org.junit.Assert.assertThrows(io.pdfoundry.app.data.PdfException::class.java) {
             PdfEngine.moveMark(file, 0, mark.id, RectF(0.1f, 0.1f, 0.3f, 0.2f))

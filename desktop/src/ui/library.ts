@@ -35,7 +35,10 @@ export class Library {
   private files: RecentFile[] = [];
   private query = '';
   private sort: Sort = 'recent';
+  /** The files selected, in the order they were. */
   private selected = new Set<string>();
+  /** The file being opened in the reader ('' when none). */
+  private openingFile = '';
   private selecting = false;
   private readonly grid = h('div.grid');
   private readonly bar = h('div.selection-bar');
@@ -76,6 +79,16 @@ export class Library {
     this.files = await api.recent();
     for (const file of [...this.selected]) if (!this.files.some((f) => f.path === file)) this.selected.delete(file);
     this.render();
+  }
+
+  /** Marks the card of a file that is being opened ('': none is). */
+  setOpening(file: string): void {
+    this.openingFile = file;
+    for (const card of this.grid.querySelectorAll<HTMLElement>('.card')) this.markOpening(card);
+  }
+
+  private markOpening(card: HTMLElement): void {
+    card.setAttribute('aria-busy', String(!!this.openingFile && card.dataset.path === this.openingFile));
   }
 
   private visible(): RecentFile[] {
@@ -127,12 +140,14 @@ export class Library {
       e.stopPropagation();
       showMenu(more, this.menu(file));
     }, 'more');
-    const card = h('article.card', { class: chosen ? 'selected' : '', tabIndex: 0, role: 'button', title: file.path, 'aria-label': `${title(file.name)}${file.pin >= 0 ? ', pinned' : ''}${chosen ? ', selected' : ''}` },
+    const card = h('article.card', { class: chosen ? 'selected' : '', tabIndex: 0, role: 'button', title: file.path, dataset: { path: file.path }, 'aria-label': `${title(file.name)}${file.pin >= 0 ? ', pinned' : ''}${chosen ? ', selected' : ''}` },
       picture,
+      h('span.opening-note', 'Opening…'),
       h('span.tick', icon('check', 16)),
       h('div.card-text', h('span.name', file.pin >= 0 ? h('span.pin-mark', { title: 'Pinned', 'aria-hidden': 'true' }, icon('pin', 13)) : null, title(file.name)), detail, h('span.detail.folder', folderName(file.folder))),
       more,
     );
+    this.markOpening(card);
     const activate = (e: MouseEvent | KeyboardEvent) => {
       if (this.selecting || e.metaKey || e.ctrlKey) {
         if (!this.selecting) this.selecting = true;
@@ -179,7 +194,7 @@ export class Library {
     const n = this.selected.size;
     this.bar.hidden = !this.selecting;
     if (!this.selecting) return;
-    const merge = h('button.button.primary', { type: 'button', disabled: n < 2, onclick: () => this.mergeFiles(this.visible().filter((f) => this.selected.has(f.path)).map((f) => f.path)) }, icon('merge', 18), 'Merge');
+    const merge = h('button.button.primary', { type: 'button', disabled: n < 2, onclick: () => this.mergeFiles([...this.selected]) }, icon('merge', 18), 'Merge');
     const remove = h('button.button', {
       type: 'button', disabled: n < 1,
       onclick: () => void this.run(async () => {
@@ -188,8 +203,11 @@ export class Library {
         this.selected.clear();
       }),
     }, icon('close', 18), 'Remove from list');
+    const shown = new Set(this.visible().map((f) => f.path));
+    const hidden = [...this.selected].filter((file) => !shown.has(file)).length;
+    const also = hidden ? `, including ${hidden} hidden by the search` : '';
     this.bar.replaceChildren(
-      h('span', { role: 'status' }, n === 0 ? 'Select two or more files to merge them' : n === 1 ? '1 selected. Select another to merge.' : `${n} selected`),
+      h('span', { role: 'status' }, n === 0 ? 'Select two or more files to merge them' : n === 1 ? `1 selected${also}. Select another to merge.` : `${n} selected${also}`),
       h('span.spacer'), merge, remove,
     );
   }
@@ -219,9 +237,11 @@ export class Library {
 
   async createFromImages(): Promise<void> {
     await this.run(async () => {
-      const images = await api.pickImages();
-      if (!images.length) return;
-      const saved = await api.saveAs(images.length === 1 ? images[0].name : 'Images', await pdf.imagesToPdf(images), undefined, [this.host.openFile()]);
+      const { images, failed } = await api.pickImages();
+      const picked = images.length + failed.length;
+      const made = images.length ? await pdf.imagesToPdf(images, (image) => failed.push(image.file)) : null;
+      const saved = made && failed.length < picked && (await api.saveAs(images.length === 1 ? images[0].name : 'Images', made, undefined, [this.host.openFile()]));
+      if (failed.length) toast(notOpened(failed), true);
       if (saved) this.host.openDocument(saved);
     });
   }
@@ -250,12 +270,19 @@ export class Library {
       draw();
     };
     draw();
+    let cancelled = false;
     const merge = button('Merge and save…', async () => {
       merge.disabled = true;
       try {
+        const files = [...order];
         const sources = [];
-        for (const file of order) sources.push(await this.host.contents(file)); // unsaved edits included
-        const saved = await api.saveAs('Merged document', await pdf.merge(sources), order[0], [...order, this.host.openFile()]);
+        for (const file of files) {
+          sources.push(await this.host.contents(file)); // unsaved edits included
+          if (cancelled) return;
+        }
+        const merged = await pdf.merge(sources);
+        if (cancelled) return;
+        const saved = await api.saveAs('Merged document', merged, files[0], [...files, this.host.openFile()]);
         merge.disabled = false;
         if (!saved) return; // cancelled in the save dialog: stay here
         d.close();
@@ -265,13 +292,13 @@ export class Library {
         this.host.openDocument(saved);
       } catch (e) {
         merge.disabled = false;
-        toast(message(e), true);
+        if (!cancelled) toast(message(e), true);
       }
     }, 'primary');
     const d = dialog(`Merge ${order.length} files`, [
       h('p.hint', 'Pages are joined in this order. The files you merge are not changed.'),
       list,
-    ], [button('Cancel', () => d.close()), merge]);
+    ], [button('Cancel', () => d.close()), merge], { onClose: () => (cancelled = true) });
   }
 
   private readonly veil = h('div.drop-veil', h('div', icon('import', 36), h('p', 'Drop PDFs to open them')));
@@ -285,6 +312,13 @@ export class Library {
     if (on) document.body.append(this.veil);
     else this.veil.remove();
   }
+}
+
+/** Says which images were left out. */
+function notOpened(names: string[]): string {
+  const [first, ...others] = names.map((name) => `“${name}”`);
+  const rest = others.length > 1 ? `${others.length} others` : others[0];
+  return `${rest ? `${first} and ${rest}` : first} could not be opened.`;
 }
 
 /** The last two parts of a folder path: enough to tell where a file is without filling the card. */

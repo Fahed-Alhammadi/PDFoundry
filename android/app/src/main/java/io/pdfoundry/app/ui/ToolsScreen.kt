@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -150,6 +151,9 @@ fun ToolsScreen(onOpen: (PdfItem) -> Unit, onOpenWith: (PdfItem, ReaderStart) ->
     /** The document being compressed or exported, with its password if it has one. The sheet owns a temporary copy. */
     var compressing by remember { mutableStateOf<Pair<PickedDocument, String?>?>(null) }
     var exporting by remember { mutableStateOf<Pair<PickedDocument, String?>?>(null) }
+
+    /** How many documents are being merged right now; 0 for none. */
+    var merging by remember { mutableIntStateOf(0) }
 
     // Leaving the tab (or a document arriving from another app) with the merge sheet open.
     val waitingMerge by rememberUpdatedState(mergeTargets)
@@ -300,18 +304,22 @@ fun ToolsScreen(onOpen: (PdfItem) -> Unit, onOpenWith: (PdfItem, ReaderStart) ->
         MergeDialog(targets.map { it.item }, onDismiss = { store.release(targets); mergeTargets = null }, canDeleteOriginals = targets.none { it.temporary }) { ordered, name, deleteOriginals ->
             // The merge now owns the documents: it finishes, and cleans up, even if this screen goes.
             mergeTargets = null
+            merging = ordered.size
             context.app.scope.launch {
-                try {
-                    val merged = store.merge(ordered, name, deleteOriginals)
-                    store.items.firstOrNull { it.file == merged }?.let(onOpen)
-                } catch (e: Exception) {
-                    scope.launch { snackbar.showSnackbar(e.message ?: "Something went wrong.") }
+                val merged = try {
+                    runCatching { store.merge(ordered, name, deleteOriginals) }
                 } finally {
                     store.release(targets)
+                }
+                scope.launch {
+                    merging = 0
+                    merged.onSuccess { file -> store.items.firstOrNull { it.file == file }?.let(onOpen) }
+                        .onFailure { snackbar.showSnackbar(it.message ?: "Something went wrong.") }
                 }
             }
         }
     }
+    if (merging > 0) MergeProgress(merging)
 }
 
 /** A tool tile: a white symbol on a coloured rounded tile, the title and its description, never cut: the tile grows with the text size. */

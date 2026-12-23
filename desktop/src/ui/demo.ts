@@ -1,13 +1,14 @@
-// Development only (never reached in a packaged app): the self-test and the screenshots.
+// The self-test and the screenshots, bundled only for scripts/selftest.mjs (`npm run build:selftest`).
 //   PDFOUNDRY_SELFTEST=<result.json>  checks, in real pixels, that edits land where they were placed.
 //   PDFOUNDRY_SHOTS=<folder>          fills the library with sample documents and captures each screen.
-import { PDFDocument, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, PDFString, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
 import { api } from './api.ts';
-import type { AppInfo } from './api.ts';
-import { placedFromPng, rasterize, textImage, toPng } from './images.ts';
+import { bridge } from './bridge.ts';
+import type { AppInfo, Opened } from './api.ts';
+import { placedFromPng, textImage, toPng } from './images.ts';
 import { signatureDialog } from './sign.ts';
 import { exportImages } from './export.ts';
-import { compressSheet } from './pagetools.ts';
+import { compressSheet, reencode } from './pagetools.ts';
 import type { Library } from './library.ts';
 import { openPdf, renderPage, search } from './pdfview.ts';
 import type { Reader } from './reader.ts';
@@ -18,8 +19,23 @@ import { todayText } from '../core/dates.ts';
 import * as pdf from '../core/pdf.ts';
 import { addOutline } from '../core/outline.ts';
 import { documentInfo } from '../core/info.ts';
+import { addInvisibleText } from '../core/ocrtext.ts';
 
-type App = { library: Library; reader: Reader; settings: SettingsView; tools: ToolsView; show: (route: Route) => void };
+type App = { library: Library; reader: Reader; settings: SettingsView; tools: ToolsView; show: (route: Route) => void; menu: (command: string) => void; arrived: (files: Opened) => void };
+
+/** The calls only a development build of the app answers (src-tauri/src/dev.rs). */
+const dev = {
+  create: (name: string, bytes: Uint8Array): Promise<string> => bridge.call('devCreate', name, bytes),
+  write: (name: string, bytes: Uint8Array, extension: 'pdf' | 'png' = 'pdf'): Promise<string> => bridge.call('devWrite', name, bytes, extension),
+  answer: (answer: { save?: string; pick?: string; folder?: string; image?: string }): Promise<void> => bridge.call('devAnswer', answer),
+  read: async (file: string): Promise<Uint8Array> => new Uint8Array(await bridge.call('devRead', file)),
+  writeOver: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('devWriteOver', file, bytes),
+  recovery: (file: string, bytes: Uint8Array): Promise<void> => bridge.call('devRecovery', file, bytes),
+  capture: (name: string): Promise<void> => bridge.call('devCapture', name),
+  /** The menu bar as the system has it. */
+  menu: (): Promise<{ enabled: Record<string, boolean>; recent: string[] }> => bridge.call('devMenu'),
+  done: (result: unknown): Promise<void> => bridge.call('devDone', result),
+};
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -28,12 +44,12 @@ export async function runDemo(info: AppInfo, app: App): Promise<void> {
   window.addEventListener('error', noteWindowError);
   try {
     if (info.selfTest) await selfTest(result.checks);
-    if (info.selfTest && !info.shots) await interfaceTest(result.checks, app);
+    if (info.selfTest && !info.shots) await interfaceTest(result.checks, app, info);
     if (info.shots) await screenshots(app);
   } catch (e) {
     result.error = e instanceof Error ? `${e.message}\n${e.stack}` : String(e);
   }
-  await api.devDone(result);
+  await dev.done(result);
 }
 
 // Self-test
@@ -128,8 +144,7 @@ async function selfTest(checks: { name: string; pass: boolean; detail?: string }
   // A drawn line is saved where it was drawn.
   {
     const stroke = { points: [{ x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 }], color: '#000000', width: 6 / 300 };
-    const image = (await rasterize([stroke], { width: 300, height: 500 }))!;
-    const doc = await pdf.stamp(await blank(300, 500), 0, image.png, image.rect);
+    const doc = await pdf.ink(await blank(300, 500), 0, [stroke]);
     const px = await pixels(doc, 0);
     const on = px.at(0.5, 0.5);
     check('a drawn line is saved where it was drawn', on[0] < 60 && on[1] < 60 && isWhite(px.at(0.5, 0.4)) && isWhite(px.at(0.5, 0.6)), JSON.stringify({ on }));
@@ -259,12 +274,12 @@ async function until(test: () => boolean, what: string, seconds = 5): Promise<vo
   throw new Error(`Timed out waiting for ${what}${thrown}`);
 }
 
-async function interfaceTest(checks: { name: string; pass: boolean; detail?: string }[], app: App): Promise<void> {
+async function interfaceTest(checks: { name: string; pass: boolean; detail?: string }[], app: App, info: AppInfo): Promise<void> {
   const check = (name: string, pass: boolean, detail?: string) => checks.push({ name, pass, detail });
   const isWhite = (c: number[]) => c[0] > 245 && c[1] > 245 && c[2] > 245;
   const original = await blank(300, 500, 2);
-  const file = await api.devCreate('Interface test', original);
-  const onDisk = () => api.devRead(file);
+  const file = await dev.create('Interface test', original);
+  const onDisk = () => dev.read(file);
   const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
   await app.library.refresh();
   const card = () => document.querySelector('.card[aria-label="Interface test"]') as HTMLElement | null;
@@ -364,7 +379,7 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   check('Don’t Save closes and leaves the file as it was', (await closing2) === true && !app.reader.file && same(await onDisk(), afterHighlight));
 
   // Search finds text and marks it.
-  const guide = await api.devCreate('Search test', await pdf.welcomeGuide());
+  const guide = await dev.create('Search test', await pdf.welcomeGuide());
   await app.reader.open(guide);
   app.reader.toggleFind(true);
   const find = document.querySelector('.find-bar input') as HTMLInputElement;
@@ -387,6 +402,15 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await splitTest(check, app);
   await passwordTest(check, app);
   await saveSafetyTest(check, app);
+  await overlapTest(check, app);
+  await typedTextTest(check, app);
+  await longListsTest(check, app);
+  await photoTest(check);
+  await readingTest(check, app);
+  await fitPageTest(check, app);
+  await searchPlaceTest(check, app);
+  await openingTest(check, app);
+  await dialogsTest(check, app);
   await aboutTest(check, app);
 
   // The window may touch only files the user opened, and cannot reach the network.
@@ -403,6 +427,84 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await api.forget(file);
   await app.library.refresh();
   check('removing a file from the list leaves the file alone', !card() && same(await onDisk(), afterHighlight));
+
+  await menuTest(check, app, info); // last: it clears the list
+}
+
+/** The menu bar follows the window, and clearing the list does not take the open document's Save away. */
+async function menuTest(check: Check, app: App, info: AppInfo): Promise<void> {
+  const { reader } = app;
+  /** Waits until the menu bar allows exactly these of the commands that depend on the document. */
+  const depend = ['save', 'saveAs', 'closeDocument', 'print', 'undo', 'redo', 'find', 'nextPage', 'goToPage', 'pages', 'contents', 'info'];
+  let shown = '';
+  const allows = async (...wanted: string[]) => {
+    for (let i = 0; i < 60; i++) {
+      const { enabled } = await dev.menu();
+      shown = depend.filter((id) => enabled[id]).join();
+      if (shown === depend.filter((id) => wanted.includes(id)).join() && enabled.open) return true;
+      await wait(50);
+    }
+    return false;
+  };
+  const open = ['saveAs', 'closeDocument', 'print', 'find', 'nextPage', 'goToPage', 'pages', 'info'];
+  check('without a document the menu bar offers nothing that needs one', !reader.file && (await allows()), shown);
+  const file = await dev.create('Menu test', await addOutline(await blank(300, 400, 3), [{ title: 'Second', page: 1 }]));
+  const other = await dev.create('Menu test, other', await blank(300, 400));
+  await reader.open(file);
+  app.show('reader');
+  const opened = await allows(...open, 'contents');
+  await reader.change((bytes) => pdf.rotatePages(bytes, [0], 90));
+  const edited = await allows(...open, 'contents', 'save', 'undo');
+  await reader.undo();
+  const undone = await allows(...open, 'contents', 'redo');
+  check('with one, Save, Undo, Redo and Contents can be chosen when they would do something', opened && edited && undone, JSON.stringify({ opened, edited, undone, shown }));
+  app.menu('goToPage');
+  const inDialog = await allows('undo', 'redo'); // the text field's own
+  clickButton(lastDialog(), 'Cancel');
+  check('in a dialog only the Undo and Redo of its text field are left, and the rest comes back after it', inDialog && (await allows(...open, 'contents', 'redo')), shown);
+
+  app.menu('nextPage');
+  await until(() => reader.currentPage() === 1, 'the next page');
+  app.menu('nextPage');
+  await until(() => reader.currentPage() === 2, 'the last page');
+  app.menu('nextPage'); // there is none: it stays
+  await wait(100);
+  const last = reader.currentPage();
+  app.menu('previousPage');
+  await until(() => reader.currentPage() === 1, 'the page before');
+  check('Next Page and Previous Page turn one page, and stop at the last', last === 2);
+
+  // Windows: the web view has the keyboard, so the window passes the menu's shortcuts on. Elsewhere there are none.
+  if (info.platform === 'win32') {
+    const press = (init: object) => document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, ...init }));
+    press({ keyCode: 34 });
+    await until(() => reader.currentPage() === 2, 'the page after Ctrl+Page Down');
+    press({ keyCode: 71 });
+    await until(() => !!document.querySelector('.dialog'), 'Go to Page after Ctrl+G');
+    clickButton(lastDialog(), 'Cancel');
+    await allows(...open, 'contents', 'redo');
+    app.menu('previousPage');
+    await until(() => reader.currentPage() === 1, 'the page before');
+  }
+  check('the shortcuts of the menu bar work from the page', (info.platform === 'win32') === info.shortcuts.length > 0, JSON.stringify(info.shortcuts));
+
+  const listed = (await dev.menu()).recent;
+  check('Open Recent lists the newest files first', listed.length > 2 && listed.length <= 10 && listed[0] === `recent:${other}` && listed[1] === `recent:${file}`, listed.join());
+
+  // Settings › Clear list with unsaved changes in the open document.
+  await reader.change((bytes) => pdf.rotatePages(bytes, [0], 90));
+  app.show('settings');
+  await until(() => findButton(app.settings.el, 'Clear list')?.disabled === false, 'Clear list');
+  clickButton(app.settings.el, 'Clear list');
+  await until(() => findButton(app.settings.el, 'Clear list')?.disabled === true, 'the empty list');
+  const cleared = !(await api.recent()).length && !(await dev.menu()).recent.length;
+  await wait(2600); // the time after which unsaved changes are kept for a crash
+  const kept = (await api.recoveries()).some((r) => r.path === file);
+  app.show('reader');
+  const saved = await reader.save();
+  check('after Clear list the open document is still kept for a crash and can be saved', cleared && kept && saved && !reader.dirty && sameBytes(await dev.read(file), reader.data),
+    JSON.stringify({ cleared, kept, saved }));
+  await reader.close();
 }
 
 /** A line of ordinary size on page 1 of the markup sample: small text shows best when the text layer is off. */
@@ -458,7 +560,7 @@ async function modesTest(check: (name: string, pass: boolean, detail?: string) =
   const isRed = (c: number[]) => c[0] > 180 && c[1] < 120 && c[2] < 120;
 
   const sample = await markupSample();
-  const file = await api.devCreate('Markup test', sample);
+  const file = await dev.create('Markup test', sample);
   await app.reader.open(file);
   await until(() => reader.querySelectorAll('.page').length === 3, 'the markup sample');
   check('the reader opens in the reading bar', ['Markup', 'Fill & Sign', 'Pages', 'Undo'].every((l) => hasButton(dock, l)) && !hasButton(dock, 'Highlight'),
@@ -490,8 +592,8 @@ async function modesTest(check: (name: string, pass: boolean, detail?: string) =
     JSON.stringify({ first, second, a: px.at(0.3, 0.9), b: px.at(0.7, 0.9) }));
   clickButton(dock, 'Close Fill & Sign');
 
-  // Markup on selected text. Where the words are is worked out by pdf.js's search, not by the text layer that
-  // the selection uses, so the check does not share the code it checks.
+  // Markup on selected text. Where the words are is worked out by the search, not by the text layer that the selection
+  // uses (searchPlaceTest checks the search against the font's own widths).
   const wordBox = async (word: string, index: number): Promise<Box> => {
     const doc = await openPdf(readerData());
     const found = (await search(doc, word)).find((m) => m.page === index)!;
@@ -621,7 +723,7 @@ async function modesTest(check: (name: string, pass: boolean, detail?: string) =
   const closing = app.reader.close();
   await until(() => !!document.querySelector('.dialog'), 'the save question');
   clickButton(document.querySelector('.dialog')!, 'Don’t Save');
-  check('leaving without saving keeps the file as it was', (await closing) === true && sameBytes(await api.devRead(file), sample) && !app.reader.file);
+  check('leaving without saving keeps the file as it was', (await closing) === true && sameBytes(await dev.read(file), sample) && !app.reader.file);
 }
 
 /** The Tools view: today's tools, and Extract Pages from a recent file and from a picked one. Neither source changes. */
@@ -635,7 +737,7 @@ async function toolsTest(check: (name: string, pass: boolean, detail?: string) =
   const made = await PDFDocument.create();
   for (const width of [200, 300, 400]) made.addPage([width, 500]);
   const sourceBytes = await made.save();
-  const source = await api.devCreate('Extract source', sourceBytes);
+  const source = await dev.create('Extract source', sourceBytes);
   const listedBefore = (await api.recent()).find((f) => f.path === source)!.opened;
 
   clickButton(rail, 'Tools');
@@ -654,7 +756,7 @@ async function toolsTest(check: (name: string, pass: boolean, detail?: string) =
     choose();
     await until(() => document.querySelectorAll('.dialog.extract .organizer-page').length > 0, 'the pages to extract');
     for (const i of tick) (document.querySelectorAll('.dialog.extract .organizer-page')[i] as HTMLElement).click();
-    await api.devAnswer({ save: out });
+    await dev.answer({ save: out });
     clickButton(lastDialog(), 'Extract');
     await until(() => !document.querySelector('.dialog.extract') && /^Saved/.test(toastText()), 'the extracted file');
   };
@@ -662,23 +764,23 @@ async function toolsTest(check: (name: string, pass: boolean, detail?: string) =
   await extractFrom(() => clickButton(document.querySelector('.dialog.picker')!, 'Extract source'), [0, 2], out);
   const entry = (await api.recent()).find((f) => f.path === source);
   check('Extract Pages saves the chosen pages and leaves the source alone',
-    sameBytes(await api.devRead(source), sourceBytes) && JSON.stringify(await widths(await api.devRead(out))) === '[200,400]'
+    sameBytes(await dev.read(source), sourceBytes) && JSON.stringify(await widths(await dev.read(out))) === '[200,400]'
     && !app.reader.file && !view.hidden && entry?.opened === listedBefore && /2 pages/.test(toastText()),
     JSON.stringify({ toast: toastText(), reader: app.reader.file, opened: [entry?.opened, listedBefore] }));
 
   // From Browse…: the picked file is read once and is not added to the recent list.
-  const picked = await api.devWrite('Picked source', sourceBytes);
+  const picked = await dev.write('Picked source', sourceBytes);
   const out2 = source.replace(/[^\\/]+$/, 'Extract out 2.pdf');
-  await api.devAnswer({ pick: picked });
+  await dev.answer({ pick: picked });
   await extractFrom(() => clickButton(document.querySelector('.dialog.picker')!, 'Browse…'), [1], out2);
   const recent = (await api.recent()).map((f) => f.path);
   let readable = true;
   await api.read(picked).catch(() => (readable = false));
-  check('Extract Pages from a picked file does not list it or open it', sameBytes(await api.devRead(picked), sourceBytes) && !recent.includes(picked)
-    && !readable && JSON.stringify(await widths(await api.devRead(out2))) === '[300]' && !app.reader.file, JSON.stringify({ recent, readable }));
+  check('Extract Pages from a picked file does not list it or open it', sameBytes(await dev.read(picked), sourceBytes) && !recent.includes(picked)
+    && !readable && JSON.stringify(await widths(await dev.read(out2))) === '[300]' && !app.reader.file, JSON.stringify({ recent, readable }));
 
   // The new file may never replace its source.
-  await api.devAnswer({ save: source });
+  await dev.answer({ save: source });
   clickButton(view, 'Extract Pages');
   await until(() => document.querySelectorAll('.picker-row').length > 1, 'the recent files');
   clickButton(document.querySelector('.dialog.picker')!, 'Extract source');
@@ -686,7 +788,7 @@ async function toolsTest(check: (name: string, pass: boolean, detail?: string) =
   (document.querySelector('.dialog.extract .organizer-page') as HTMLElement).click();
   clickButton(lastDialog(), 'Extract');
   await until(() => /would replace a file it is made from/.test(toastText()), 'the refusal');
-  check('Extract Pages never saves over its source', sameBytes(await api.devRead(source), sourceBytes) && !!document.querySelector('.dialog.extract'));
+  check('Extract Pages never saves over its source', sameBytes(await dev.read(source), sourceBytes) && !!document.querySelector('.dialog.extract'));
   clickButton(lastDialog(), 'Cancel');
 
   // The source open in the reader with an unsaved change (page 2 deleted): Extract takes the pages as they are shown,
@@ -702,18 +804,18 @@ async function toolsTest(check: (name: string, pass: boolean, detail?: string) =
   const shown = document.querySelectorAll('.dialog.extract .organizer-page').length;
   const said = /unsaved changes/.test(document.querySelector('.dialog.extract')?.textContent ?? '');
   (document.querySelectorAll('.dialog.extract .organizer-page')[1] as HTMLElement).click();
-  await api.devAnswer({ save: source });
+  await dev.answer({ save: source });
   document.querySelector('.toast')?.remove();
   clickButton(lastDialog(), 'Extract');
   await until(() => /would replace a file it is made from, or the open document/.test(toastText()), 'the refusal');
   const out3 = source.replace(/[^\\/]+$/, 'Extract out 3.pdf');
-  await api.devAnswer({ save: out3 });
+  await dev.answer({ save: out3 });
   await until(() => !findButton(lastDialog(), 'Extract')?.disabled, 'Extract to be ready again');
   document.querySelector('.toast')?.remove();
   clickButton(lastDialog(), 'Extract');
   await until(() => !document.querySelector('.dialog.extract') && /^Saved/.test(toastText()), 'the extracted file');
   check('Extract Pages from the open document uses its unsaved changes and never saves over it',
-    shown === 2 && said && JSON.stringify(await widths(await api.devRead(out3))) === '[400]' && sameBytes(await api.devRead(source), sourceBytes) && app.reader.dirty,
+    shown === 2 && said && JSON.stringify(await widths(await dev.read(out3))) === '[400]' && sameBytes(await dev.read(source), sourceBytes) && app.reader.dirty,
     JSON.stringify({ shown, said }));
   const closing = app.reader.close();
   await until(() => !!document.querySelector('.dialog'), 'the save question');
@@ -732,7 +834,7 @@ async function newTilesTest(check: Check, app: App): Promise<void> {
   const dock = reader.querySelector('.dock')!;
   const made = await PDFDocument.create();
   made.addPage([612, 792]);
-  await api.devCreate('Tiles test', await made.save());
+  await dev.create('Tiles test', await made.save());
   const pick = async (tile: string) => {
     clickButton(rail, 'Tools');
     clickButton(view, tile);
@@ -811,7 +913,7 @@ async function ocrTest(check: Check, app: App): Promise<void> {
     if (scan) page.drawImage(await made.embedPng(scan), { x: 0, y: 0, width: 612, height: 792 });
     else page.drawText('This page has real text', { x: 72, y: 700, size: 24, font });
   }
-  const file = await api.devCreate('Searchable test', await made.save());
+  const file = await dev.create('Searchable test', await made.save());
   await app.reader.open(file);
   await until(() => reader.querySelectorAll('.page').length === 3, 'the scanned sample');
   const opened = app.reader.data;
@@ -870,7 +972,7 @@ async function pageToolsTest(check: Check, app: App): Promise<void> {
   const made = await PDFDocument.create();
   made.addPage([612, 792]);
   made.addPage([612, 792]).setRotation(degrees(90));
-  const file = await api.devCreate('Page tools test', await made.save());
+  const file = await dev.create('Page tools test', await made.save());
   await app.reader.open(file);
   await until(() => reader.querySelectorAll('.page').length === 2, 'the page tools sample');
   const opened = app.reader.data;
@@ -922,10 +1024,10 @@ async function pageToolsTest(check: Check, app: App): Promise<void> {
   for (let i = 0; i < noise.data.length; i++) noise.data[i] = i % 4 === 3 ? 255 : (Math.random() * 255) | 0;
   ctx.putImageData(noise, 0, 0);
   const photo = await pdf.imagesToPdf([{ bytes: await toPng(canvas), type: 'png' }]);
-  const source = await api.devCreate('Compress source', photo);
+  const source = await dev.create('Compress source', photo);
   const folder = source.replace(/[\\/][^\\/]+$/, '');
   const target = `${folder}/Compress source (compressed).pdf`;
-  await api.devAnswer({ save: target });
+  await dev.answer({ save: target });
   const compressing = compressSheet({ name: 'Compress source', path: source, bytes: photo });
   await until(() => !!sheet('compress'), 'the Compress sheet');
   clickButton(sheet('compress')!, 'Compress');
@@ -933,16 +1035,16 @@ async function pageToolsTest(check: Check, app: App): Promise<void> {
   const said = sheet('compress')!.querySelector('.split-status')!.textContent;
   clickButton(sheet('compress')!, 'Done');
   const savedAt = await compressing;
-  const small = savedAt ? await api.devRead(savedAt) : new Uint8Array();
+  const small = savedAt ? await dev.read(savedAt) : new Uint8Array();
   doc = await openPdf(small);
   const pagesThere = doc.numPages;
   void doc.loadingTask.destroy();
   // Windows gives the saved path with backslashes; compare the paths, not their separators.
   const samePath = (a: string | null | undefined, b: string) => a?.replace(/\\/g, '/') === b.replace(/\\/g, '/');
   check('Compress saves a smaller copy and leaves the source alone', samePath(savedAt, target) &&small.length < photo.length * 0.6 && pagesThere === 1
-    && sameBytes(await api.devRead(source), photo), JSON.stringify({ said, from: photo.length, to: small.length }));
-  const plain = await api.devCreate('Compress plain', await pdf.welcomeGuide());
-  void compressSheet({ name: 'Compress plain', path: plain, bytes: await api.devRead(plain) });
+    && sameBytes(await dev.read(source), photo), JSON.stringify({ said, from: photo.length, to: small.length }));
+  const plain = await dev.create('Compress plain', await pdf.welcomeGuide());
+  void compressSheet({ name: 'Compress plain', path: plain, bytes: await dev.read(plain) });
   await until(() => !!sheet('compress'), 'the Compress sheet');
   clickButton(sheet('compress')!, 'Compress');
   await until(() => /small as it can be/.test(sheet('compress')?.querySelector('.split-status')?.textContent ?? ''), 'the no-gain message');
@@ -951,8 +1053,8 @@ async function pageToolsTest(check: Check, app: App): Promise<void> {
 
   // Export as Images: three Letter pages at 300 dpi, as PNGs named so they sort.
   const three = await blank(612, 792, 3);
-  const exportSource = await api.devCreate('Export source', three);
-  await api.devAnswer({ folder });
+  const exportSource = await dev.create('Export source', three);
+  await dev.answer({ folder });
   const exporting = exportImages({ name: 'Export source', path: exportSource, bytes: three });
   await until(() => !!sheet('export'), 'the Export sheet');
   const print = sheet('export')!.querySelector('input[value="300"]') as HTMLInputElement;
@@ -960,11 +1062,11 @@ async function pageToolsTest(check: Check, app: App): Promise<void> {
   print.dispatchEvent(new Event('change', { bubbles: true }));
   clickButton(sheet('export')!, 'Export');
   const written = (await exporting) ?? [];
-  const first = written[0] ? await api.devRead(written[0]) : new Uint8Array(24);
+  const first = written[0] ? await dev.read(written[0]) : new Uint8Array(24);
   const view = new DataView(first.buffer, first.byteOffset, first.byteLength);
   const size = [view.getUint32(16), view.getUint32(20)];
   check('Export as Images saves each page as a picture, named in order, at 300 dpi', written.map((f) => f.replace(/^.*[\\/]/, '')).join('|') === 'Export source page 1.png|Export source page 2.png|Export source page 3.png'
-    && size[0] === 2550 && size[1] === 3300 && sameBytes(await api.devRead(exportSource), three), JSON.stringify({ written, size }));
+    && size[0] === 2550 && size[1] === 3300 && sameBytes(await dev.read(exportSource), three), JSON.stringify({ written, size }));
 }
 
 /** Markup › Redact: areas by dragging and by selecting text, the questions, Apply, and what is left in the file. */
@@ -980,7 +1082,7 @@ async function redactionTest(check: Check, app: App): Promise<void> {
   first.drawText('Keep Lima here', { x: 72, y: 560, size: 36, font });
   made.addPage([612, 792]).drawText('Second page November', { x: 72, y: 660, size: 36, font });
   const sample = await made.save();
-  const file = await api.devCreate('Redaction test', sample);
+  const file = await dev.create('Redaction test', sample);
   await app.reader.open(file);
   await until(() => reader.querySelectorAll('.page').length === 2, 'the redaction sample');
   const opened = app.reader.data;
@@ -1075,14 +1177,14 @@ async function redactionTest(check: Check, app: App): Promise<void> {
   // Save and Save As with areas waiting ask too; Cancel saves nothing.
   await app.reader.change((b) => pdf.stamp(b, 1, red, { x: 0.1, y: 0.1, width: 0.2, height: 0.1 }));
   app.reader.addRedaction(0, { x: 0.1, y: 0.1, width: 0.3, height: 0.1 });
-  const onDisk = await api.devRead(file);
+  const onDisk = await dev.read(file);
   const saving = app.reader.save();
   await until(() => !!document.querySelector('.dialog'), 'the question on Save');
   const askedOnSave = document.querySelector('.dialog h2')?.textContent;
   clickButton(lastDialog(), 'Cancel');
   const savedAnyway = await saving;
   check('Save with areas waiting asks first, and Cancel saves nothing', askedOnSave === 'Apply the redactions?' && savedAnyway === false
-    && sameBytes(await api.devRead(file), onDisk) && app.reader.pendingCount === 1, JSON.stringify({ askedOnSave, savedAnyway }));
+    && sameBytes(await dev.read(file), onDisk) && app.reader.pendingCount === 1, JSON.stringify({ askedOnSave, savedAnyway }));
 
   // Closing asks about the areas, then about the unsaved stamp.
   const closing = app.reader.close();
@@ -1127,7 +1229,7 @@ async function selectionTest(check: Check, app: App): Promise<void> {
   const settled = () => until(() => !reader.classList.contains('busy') && !!dock.querySelector('.tool'), 'the change to be applied');
   const blue = (c: number[]) => c[2] > 200 && c[0] < 60;
   const isWhite = (c: number[]) => c[0] > 245 && c[1] > 245 && c[2] > 245;
-  const file = await api.devCreate('Selection test', await blank(612, 792, 1));
+  const file = await dev.create('Selection test', await blank(612, 792, 1));
   await app.reader.open(file);
   await until(() => !!page() && page().dataset.painted !== undefined, 'the page');
   const placedAt = { x: 0.2, y: 0.2, width: 0.2, height: 0.05 };
@@ -1323,7 +1425,7 @@ async function fillSignTest(check: Check, app: App): Promise<void> {
   const pageAt = (i: number) => reader.querySelectorAll<HTMLElement>('.page')[i];
   const settled = () => until(() => !reader.classList.contains('busy') && !!dock.querySelector('.tool'), 'the change to be applied');
   const sample = await formSample();
-  const file = await api.devCreate('Form test', sample);
+  const file = await dev.create('Form test', sample);
   await app.reader.open(file);
   await until(() => !!pageAt(0)?.querySelector('.annotationLayer input'), 'the form fields');
 
@@ -1390,7 +1492,7 @@ async function fillSignTest(check: Check, app: App): Promise<void> {
   typeInto(input('name'), 'Ada Lovelace', true);
   await app.reader.settle();
   await app.reader.save();
-  const saved = await PDFDocument.load(await api.devRead(file));
+  const saved = await PDFDocument.load(await dev.read(file));
   const kept = saved.getForm().getFields().map((f) => f.getName()).sort();
   check('a typed form field is saved as a field with its value', saved.getForm().getTextField('name').getText() === 'Ada Lovelace' && !app.reader.dirty
     && JSON.stringify(kept) === '["agree","arabic","name"]', JSON.stringify({ kept, dirty: app.reader.dirty }));
@@ -1423,7 +1525,7 @@ async function fillSignTest(check: Check, app: App): Promise<void> {
   check('Undo takes back a field change', undone === '' && input('arabic').value === '' && !app.reader.dirty, JSON.stringify({ undone, dirty: app.reader.dirty }));
 
   // Save (Ctrl+S) while still typing in a field: the field is written first.
-  const fieldOnDisk = async (name: string) => (await PDFDocument.load(await api.devRead(file))).getForm().getTextField(name).getText();
+  const fieldOnDisk = async (name: string) => (await PDFDocument.load(await dev.read(file))).getForm().getTextField(name).getText();
   typeInto(input('name'), 'Grace Hopper'); // no change event: the field still has the focus
   const typingCounts = app.reader.dirty;
   await app.reader.save();
@@ -1446,7 +1548,7 @@ async function splitTest(check: Check, app: App): Promise<void> {
   const made = await PDFDocument.create();
   for (const width of [200, 300, 400]) made.addPage([width, 500]);
   const bytes = await made.save();
-  const source = await api.devCreate('Split source', bytes);
+  const source = await dev.create('Split source', bytes);
   const folder = source.replace(/[\\/][^\\/]+$/, '');
   clickButton(rail, 'Tools');
   clickButton(view, 'Split PDF');
@@ -1472,16 +1574,40 @@ async function splitTest(check: Check, app: App): Promise<void> {
 
   typeInto(field, '1, 2-3');
   const ready = [disabled(), status()];
-  await api.devAnswer({ folder });
+  await dev.answer({ folder });
   clickButton(sheet, 'Split');
   await until(() => !document.querySelector('.dialog.split') && /^Made/.test(toastText()), 'the parts');
-  const widths = async (f: string) => (await PDFDocument.load(await api.devRead(f))).getPages().map((p) => p.getWidth());
+  const widths = async (f: string) => (await PDFDocument.load(await dev.read(f))).getPages().map((p) => p.getWidth());
   const part = (n: number) => source.replace(/[^\\/]+$/, `Split source (part ${n}).pdf`);
   let third = true;
-  await api.devRead(part(3)).catch(() => (third = false));
+  await dev.read(part(3)).catch(() => (third = false));
   check('Split PDF writes the parts and leaves the source alone', ready[0] === false && ready[1] === 'Makes 2 files.'
     && JSON.stringify([await widths(part(1)), await widths(part(2))]) === '[[200],[300,400]]' && !third
-    && sameBytes(await api.devRead(source), bytes) && !app.reader.file, JSON.stringify({ ready, toast: toastText(), third }));
+    && sameBytes(await dev.read(source), bytes) && !app.reader.file, JSON.stringify({ ready, toast: toastText(), third }));
+
+  // Many parts: the window goes on meanwhile, the sheet says how far it is, and Cancel stops it.
+  const long = await PDFDocument.create();
+  for (let i = 0; i < 1500; i++) long.addPage([200, 200]);
+  const longSource = await dev.create('Split long', await long.save());
+  clickButton(rail, 'Tools');
+  clickButton(view, 'Split PDF');
+  await until(() => document.querySelectorAll('.dialog.picker .picker-row').length > 1, 'the recent files');
+  clickButton(document.querySelector('.dialog.picker')!, 'Split long');
+  await until(() => !!document.querySelector('.dialog.split'), 'the split sheet');
+  const second = document.querySelector('.dialog.split') as HTMLElement;
+  await dev.answer({ folder });
+  clickButton(second, 'Split');
+  const progress = () => second.querySelector('.split-status')?.textContent ?? '';
+  await until(() => /^Making file \d+ of 1500…$/.test(progress()), 'the first parts');
+  const [said, busy] = [progress(), findButton(second, 'Split')!.disabled];
+  clickButton(second, 'Cancel');
+  await wait(300);
+  const stoppedAt = progress();
+  await wait(300);
+  let written = true;
+  await dev.read(longSource.replace(/[^\\/]+$/, 'Split long (part 1).pdf')).catch(() => (written = false));
+  check('a long split says how far it is, and Cancel stops it', busy && progress() === stoppedAt && !written && !document.querySelector('.dialog'),
+    JSON.stringify({ said, busy, stoppedAt, after: progress(), written }));
   app.show('documents');
 }
 
@@ -1500,7 +1626,7 @@ async function passwordTest(check: Check, app: App): Promise<void> {
     await until(() => !!document.querySelector('.menu'), 'the More menu');
     clickButton(document.querySelector('.menu')!, label);
   };
-  const file = await api.devCreate('Protect me', await blank(300, 500, 2));
+  const file = await dev.create('Protect me', await blank(300, 500, 2));
   await app.reader.open(file);
   await until(() => document.querySelectorAll('.reader .page').length === 2, 'the document');
   await app.reader.change((b) => pdf.stamp(b, 0, red, { x: 0.1, y: 0.1, width: 0.2, height: 0.1 })); // not saved yet
@@ -1523,7 +1649,7 @@ async function passwordTest(check: Check, app: App): Promise<void> {
   check('Protect stays disabled until both passwords match, under the warning', JSON.stringify(states) === '[true,true,true,false]' && !!warned, JSON.stringify(states));
   clickButton(sheet, 'Protect');
   await until(() => /now protected/.test(toastText()), 'the protected file');
-  let disk = await api.devRead(file);
+  let disk = await dev.read(file);
   let plain = await plainOf(disk);
   check('protecting the open document saves it, changes included, with the password', await pdf.isProtected(disk) && !!plain && (await pdf.unlock(disk, 'wrong')) === null
     && isRed((await pixels(plain!, 0)).at(0.2, 0.15)) && !app.reader.dirty && !(bar.querySelector('.locked') as HTMLElement).hidden);
@@ -1531,7 +1657,7 @@ async function passwordTest(check: Check, app: App): Promise<void> {
   // The next edit, saved: still protected with the same password (the reader took the password at once).
   await app.reader.change((b) => pdf.stamp(b, 1, blue, { x: 0.5, y: 0.5, width: 0.2, height: 0.1 }));
   await app.reader.save();
-  disk = await api.devRead(file);
+  disk = await dev.read(file);
   plain = await plainOf(disk);
   check('an edit saved after protecting keeps the password', await pdf.isProtected(disk) && !!plain && isBlue((await pixels(plain!, 1)).at(0.6, 0.55)));
 
@@ -1539,14 +1665,14 @@ async function passwordTest(check: Check, app: App): Promise<void> {
   clickButton(dock, 'Undo');
   await until(() => app.reader.dirty, 'the undo');
   await app.reader.save();
-  disk = await api.devRead(file);
+  disk = await dev.read(file);
   plain = await plainOf(disk);
   check('Undo and Save keep the password', await pdf.isProtected(disk) && !!plain && !isBlue((await pixels(plain!, 1)).at(0.6, 0.55)) && isRed((await pixels(plain!, 0)).at(0.2, 0.15)));
   await app.reader.close();
 
   // Opening it again asks for the password (a wrong one is refused) and gives full access.
   const opening = app.reader.open(file);
-  await until(() => /This PDF is protected/.test(lastDialog()?.querySelector('h2')?.textContent ?? ''), 'the password question');
+  await until(() => /is protected/.test(lastDialog()?.querySelector('h2')?.textContent ?? ''), 'the password question');
   typeInto(lastDialog().querySelector('input')!, 'wrong');
   clickButton(lastDialog(), 'Unlock');
   await until(() => /didn’t work/.test(lastDialog()?.querySelector('h2')?.textContent ?? ''), 'the second try');
@@ -1558,16 +1684,16 @@ async function passwordTest(check: Check, app: App): Promise<void> {
 
   // Save As writes the copy protected too; Remove Password on it writes it plain.
   const copy = file.replace(/[^\\/]+$/, 'Protect me copy.pdf');
-  await api.devAnswer({ save: copy });
+  await dev.answer({ save: copy });
   await app.reader.saveAs();
-  const copied = await api.devRead(copy);
+  const copied = await dev.read(copy);
   check('Save As keeps the password', app.reader.file === copy && await pdf.isProtected(copied) && !!(await plainOf(copied)));
   await menu('Remove Password');
   await until(() => !!findButton(lastDialog(), 'Remove Password'), 'the remove question');
   clickButton(lastDialog(), 'Remove Password');
   await until(() => /password was removed/.test(toastText()), 'the password to go');
-  const freed = await api.devRead(copy);
-  check('Remove Password writes the file without a password', !(await pdf.isProtected(freed)) && await pdf.isEditable(freed) && await pdf.isProtected(await api.devRead(file))
+  const freed = await dev.read(copy);
+  check('Remove Password writes the file without a password', !(await pdf.isProtected(freed)) && await pdf.isEditable(freed) && await pdf.isProtected(await dev.read(file))
     && (bar.querySelector('.locked') as HTMLElement).hidden === true);
   await app.reader.close();
 
@@ -1575,9 +1701,9 @@ async function passwordTest(check: Check, app: App): Promise<void> {
   // makes that password the one it opens with.
   const elsewhere = await PDFDocument.load(await blank(200, 200));
   elsewhere.encrypt({ userPassword: 'reader', ownerPassword: 'owner', permissions: { modifying: false } });
-  const ownerFile = await api.devCreate('Owner only', await elsewhere.save());
+  const ownerFile = await dev.create('Owner only', await elsewhere.save());
   const openingOwner = app.reader.open(ownerFile);
-  await until(() => /This PDF is protected/.test(lastDialog()?.querySelector('h2')?.textContent ?? ''), 'the password question');
+  await until(() => /is protected/.test(lastDialog()?.querySelector('h2')?.textContent ?? ''), 'the password question');
   typeInto(lastDialog().querySelector('input')!, 'owner');
   clickButton(lastDialog(), 'Unlock');
   await openingOwner;
@@ -1590,7 +1716,7 @@ async function passwordTest(check: Check, app: App): Promise<void> {
   // makes nothing, so no copy without the restrictions can come out.
   const restrictedDoc = await PDFDocument.load(await blank(200, 200, 2));
   restrictedDoc.encrypt({ userPassword: '', ownerPassword: 'o', permissions: { modifying: false } });
-  await api.devCreate('Restricted', await restrictedDoc.save());
+  await dev.create('Restricted', await restrictedDoc.save());
   clickButton(document.querySelector('.rail')!, 'Tools');
   clickButton(app.tools.el, 'Extract Pages');
   await until(() => document.querySelectorAll('.dialog.picker .picker-row').length > 1, 'the recent files');
@@ -1601,7 +1727,7 @@ async function passwordTest(check: Check, app: App): Promise<void> {
   check('a restrictions-only file is not extracted without its owner password', !document.querySelector('.dialog.extract') && !document.querySelector('.dialog'), toastText());
 
   // Tools › Password-protect on a file that is not open; a second time it says it already is.
-  const other = await api.devCreate('Tools protect', await blank(200, 200));
+  const other = await dev.create('Tools protect', await blank(200, 200));
   const rail = document.querySelector('.rail')!;
   clickButton(rail, 'Tools');
   const pick = async () => {
@@ -1615,7 +1741,7 @@ async function passwordTest(check: Check, app: App): Promise<void> {
   fields.forEach((f) => typeInto(f, password));
   clickButton(document.querySelector('.dialog.protect')!, 'Protect');
   await until(() => /now protected/.test(toastText()), 'the protected file');
-  const toolsProtected = await pdf.isProtected(await api.devRead(other)) && !!(await plainOf(await api.devRead(other)));
+  const toolsProtected = await pdf.isProtected(await dev.read(other)) && !!(await plainOf(await dev.read(other)));
   await pick();
   await until(() => /Already protected/.test(lastDialog()?.querySelector('h2')?.textContent ?? ''), 'the already-protected note');
   clickButton(lastDialog(), 'OK');
@@ -1717,7 +1843,7 @@ async function sampleSignature(): Promise<Uint8Array> {
 async function screenshots(app: App): Promise<void> {
   const shot = async (name: string) => {
     await wait(700);
-    await api.devCapture(name);
+    await dev.capture(name);
   };
   const text = [
     'This agreement is made between the landlord and the tenant named below for the property described in section one. It begins on the first day of the month and runs for twelve months.',
@@ -1726,10 +1852,10 @@ async function screenshots(app: App): Promise<void> {
   ];
   await api.setAppearance('light');
   await api.clearRecent();
-  await api.devCreate('Invoice 2041', await sampleDocument('Invoice', [0.11, 0.42, 0.33], [['Invoice 2041', 'Design work for the spring catalogue, forty hours at the agreed rate.', 'Payment is due within thirty days of the invoice date.']]));
-  await api.devCreate('Project Proposal', await sampleDocument('Proposal', [0.36, 0.2, 0.55], [['Project Proposal', text[0], text[1]], ['Timeline', text[2], text[0]]]));
-  await api.devCreate('Welcome to PDFoundry', await pdf.welcomeGuide());
-  const rental = await api.devCreate('Rental Agreement', await sampleDocument('Rental agreement', [0.13, 0.33, 0.56],
+  await dev.create('Invoice 2041', await sampleDocument('Invoice', [0.11, 0.42, 0.33], [['Invoice 2041', 'Design work for the spring catalogue, forty hours at the agreed rate.', 'Payment is due within thirty days of the invoice date.']]));
+  await dev.create('Project Proposal', await sampleDocument('Proposal', [0.36, 0.2, 0.55], [['Project Proposal', text[0], text[1]], ['Timeline', text[2], text[0]]]));
+  await dev.create('Welcome to PDFoundry', await pdf.welcomeGuide());
+  const rental = await dev.create('Rental Agreement', await sampleDocument('Rental agreement', [0.13, 0.33, 0.56],
     [['Rental Agreement', text[0], text[1], text[2]], ['Terms', text[1], text[2], text[0]], ['Signatures', 'Signed by the tenant and the landlord on the dates shown.']], true));
 
   await app.library.refresh();
@@ -1741,8 +1867,7 @@ async function screenshots(app: App): Promise<void> {
   await api.addSignature(signature);
   let bytes = await api.read(rental);
   bytes = await pdf.stamp(bytes, 2, signature, { x: 0.1, y: 0.61, width: 0.3, height: (0.3 * 612) / 3 / 792 });
-  const mark = (await rasterize([{ points: [{ x: 0.1, y: 0.183 }, { x: 0.72, y: 0.183 }], color: '#ffe14d', width: 14 / 612 }], { width: 612, height: 792 }))!;
-  bytes = await pdf.stamp(bytes, 2, mark.png, mark.rect, { multiply: true, opacity: 0.55 });
+  bytes = await pdf.ink(bytes, 2, [{ points: [{ x: 0.1, y: 0.183 }, { x: 0.72, y: 0.183 }], color: '#ffe14d', width: 14 / 612 }], { multiply: true, opacity: 0.55 });
   await api.save(rental, bytes);
   await app.reader.open(rental);
   await wait(600);
@@ -1831,7 +1956,7 @@ async function screenshots(app: App): Promise<void> {
   clickButton(lastDialog(), 'Cancel');
 
   // A form being filled in, with the Fill & Sign bar.
-  const form = await api.devCreate('Application Form', await applicationForm());
+  const form = await dev.create('Application Form', await applicationForm());
   await app.reader.open(form);
   await until(() => !!document.querySelector('.annotationLayer input'), 'the form fields');
   app.reader.setMode('fillSign');
@@ -1918,8 +2043,8 @@ async function screenshots(app: App): Promise<void> {
   clickButton(bar, 'Redact');
   const terms = await openPdf(app.reader.data);
   for (const words of ['sixty days', 'thirty days']) {
-    const found = (await search(terms, words)).find((m) => m.page === 1);
-    for (const r of found?.rects ?? []) app.reader.addRedaction(1, { x: r.x - 0.004, y: r.y - 0.003, width: r.width + 0.008, height: r.height + 0.006 });
+    const found = (await search(terms, words)).filter((m) => m.page === 1);
+    for (const r of found.flatMap((m) => m.rects)) app.reader.addRedaction(1, { x: r.x - 0.004, y: r.y - 0.003, width: r.width + 0.008, height: r.height + 0.006 });
   }
   void terms.loadingTask.destroy();
   await wait(300);
@@ -1993,16 +2118,16 @@ async function signatureImageTest(check: Check, app: App): Promise<void> {
   const pageAt = (i: number) => reader.querySelectorAll<HTMLElement>('.page')[i];
   const lastDialog = () => [...document.querySelectorAll<HTMLElement>('.dialog')].pop()!;
   const settled = () => until(() => !reader.classList.contains('busy') && !!dock.querySelector('.tool'), 'the change to be applied');
-  const file = await api.devCreate('Image signature test', await blank(612, 792));
+  const file = await dev.create('Image signature test', await blank(612, 792));
   await app.reader.open(file);
   await until(() => !!pageAt(0), 'the reader');
   app.reader.setMode('fillSign');
-  const photo = await api.devWrite('Signature photo', await signaturePhoto(), 'png');
+  const photo = await dev.write('Signature photo', await signaturePhoto(), 'png');
   const before = (await api.signatures()).length;
   const alphaAt = (canvas: HTMLCanvasElement, x: number, y: number) => canvas.getContext('2d')!.getImageData(x, y, 1, 1).data[3];
   const preview = () => lastDialog().querySelector<HTMLCanvasElement>('.signature-preview canvas');
   const choose = async (image: string) => {
-    await api.devAnswer({ image });
+    await dev.answer({ image });
     clickButton(lastDialog(), 'Choose an image of your signature');
   };
 
@@ -2058,8 +2183,8 @@ async function signatureImageTest(check: Check, app: App): Promise<void> {
   const wctx = white.getContext('2d')!;
   wctx.fillStyle = '#fff';
   wctx.fillRect(0, 0, 400, 200);
-  const blankPhoto = await api.devWrite('Blank photo', await toPng(white), 'png');
-  const broken = await api.devWrite('Broken photo', new TextEncoder().encode('not an image'), 'png');
+  const blankPhoto = await dev.write('Blank photo', await toPng(white), 'png');
+  const broken = await dev.write('Broken photo', new TextEncoder().encode('not an image'), 'png');
   clickButton(dock, 'Signature');
   await until(() => hasButton(lastDialog(), 'Choose an image of your signature'), 'the Sign dialog');
   await choose(blankPhoto);
@@ -2141,11 +2266,11 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
   };
 
   // The conflict dialog: another app changes the file after it was opened.
-  const file = await api.devCreate('Conflict test', await blank(300, 500, 1));
+  const file = await dev.create('Conflict test', await blank(300, 500, 1));
   await app.reader.open(file);
   await stampAt(red, 0.1);
   const elsewhere = await blank(400, 400, 2);
-  await api.devWriteOver(file, elsewhere);
+  await dev.writeOver(file, elsewhere);
   let saving = app.reader.save();
   await until(() => /was changed outside PDFoundry/.test(dialogTitle()), 'the conflict dialog');
   const buttons = [...lastDialog().querySelectorAll('.dialog-actions button')].map((b) => b.textContent);
@@ -2155,7 +2280,7 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
   const cancelled = await saving;
   check('Save after the file changed on disk asks first and writes nothing; Cancel keeps the edits',
     titled === '“Conflict test” was changed outside PDFoundry' && text === 'Another app or device changed this file after you opened it. Your edits haven’t been saved to it.'
-    && JSON.stringify(buttons) === JSON.stringify(['Cancel', 'Replace', 'Reload', 'Save a Copy…']) && !cancelled && app.reader.dirty && sameBytes(await api.devRead(file), elsewhere),
+    && JSON.stringify(buttons) === JSON.stringify(['Cancel', 'Replace', 'Reload', 'Save a Copy…']) && !cancelled && app.reader.dirty && sameBytes(await dev.read(file), elsewhere),
     JSON.stringify({ titled, text, buttons }));
 
   // Replace: asks again, then writes over the other version.
@@ -2163,29 +2288,29 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
   await answer(/was changed outside/, 'Replace');
   await answer('Replace the other version with yours?', 'Replace');
   const replaced = await saving;
-  check('Replace writes the edits over the other version', replaced && !app.reader.dirty && sameBytes(await api.devRead(file), app.reader.data));
+  check('Replace writes the edits over the other version', replaced && !app.reader.dirty && sameBytes(await dev.read(file), app.reader.data));
 
   // A file rewritten with the same contents (a new date only) is no conflict.
   await stampAt(blue, 0.5);
-  await api.devWriteOver(file, await api.devRead(file));
+  await dev.writeOver(file, await dev.read(file));
   const quiet = await app.reader.save();
-  check('a file touched but not changed saves without asking', quiet && !app.reader.dirty && sameBytes(await api.devRead(file), app.reader.data));
+  check('a file touched but not changed saves without asking', quiet && !app.reader.dirty && sameBytes(await dev.read(file), app.reader.data));
 
   // Save a Copy: the edits go to a new file, the original is not touched, and the reader goes on in the copy.
   await stampAt(red, 0.7);
-  await api.devWriteOver(file, elsewhere);
+  await dev.writeOver(file, elsewhere);
   const copy = file.replace('Conflict test.pdf', 'Conflict copy.pdf');
-  await api.devAnswer({ save: copy });
+  await dev.answer({ save: copy });
   saving = app.reader.save();
   await answer(/was changed outside/, 'Save a Copy…');
   const copied = await saving;
   check('Save a Copy writes the edits to a new file and continues there; the changed file stays as it is',
-    copied && app.reader.file === copy && !app.reader.dirty && sameBytes(await api.devRead(copy), app.reader.data) && sameBytes(await api.devRead(file), elsewhere),
+    copied && app.reader.file === copy && !app.reader.dirty && sameBytes(await dev.read(copy), app.reader.data) && sameBytes(await dev.read(file), elsewhere),
     JSON.stringify({ copied, file: app.reader.file }));
 
   // Reload: asks, drops the edits and opens the file as it is now.
   await stampAt(blue, 0.1);
-  await api.devWriteOver(copy, elsewhere);
+  await dev.writeOver(copy, elsewhere);
   saving = app.reader.save();
   await answer(/was changed outside/, 'Reload');
   await answer('Discard your edits and open the changed file?', 'Reload');
@@ -2222,25 +2347,25 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
 
   // After a crash: the question on start, and Recover opens the file with the changes, unsaved.
   const unsaved = await pdf.stamp(elsewhere, 1, blue, { x: 0.4, y: 0.4, width: 0.2, height: 0.2 });
-  await api.devRecovery(copy, unsaved);
+  await dev.recovery(copy, unsaved);
   const offering = app.reader.offerRecoveries();
   await until(() => /PDFoundry closed before/.test(dialogTitle()), 'the recovery question');
   const asked = dialogTitle();
   clickButton(lastDialog(), 'Recover');
   await offering;
   check('after a crash PDFoundry asks, and Recover opens the file with the unsaved changes; the file is not touched',
-    asked === 'PDFoundry closed before “Conflict copy” was saved.' && app.reader.file === copy && app.reader.dirty && sameBytes(app.reader.data, unsaved) && sameBytes(await api.devRead(copy), elsewhere),
+    asked === 'PDFoundry closed before “Conflict copy” was saved.' && app.reader.file === copy && app.reader.dirty && sameBytes(app.reader.data, unsaved) && sameBytes(await dev.read(copy), elsewhere),
     JSON.stringify({ asked, file: app.reader.file }));
   await leave();
 
   // Opening a file that has kept changes (a double-click after a crash) asks first; the record is still there when
   // asked. The file was changed by another app after the crash: Recover keeps the old baseline, so Save asks.
-  const beforeCrash = await api.devRead(copy);
+  const beforeCrash = await dev.read(copy);
   await app.reader.open(copy);
   await app.reader.close();
-  await api.devRecovery(copy, await pdf.stamp(beforeCrash, 0, red, { x: 0.4, y: 0.4, width: 0.2, height: 0.2 }));
+  await dev.recovery(copy, await pdf.stamp(beforeCrash, 0, red, { x: 0.4, y: 0.4, width: 0.2, height: 0.2 }));
   const afterCrash = await blank(500, 300, 1);
-  await api.devWriteOver(copy, afterCrash);
+  await dev.writeOver(copy, afterCrash);
   const reopening = app.reader.open(copy);
   await until(() => /PDFoundry closed before/.test(dialogTitle()), 'the recovery question on opening');
   const stillKept = (await api.recoveries()).some((r) => r.path === copy);
@@ -2253,15 +2378,15 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
   if (conflictAfterRecover) clickButton(lastDialog(), 'Cancel');
   await saving;
   check('opening a file with changes kept from a crash offers Recover first, and a file changed since then is a conflict at Save',
-    stillKept && reopened && recoveredDirty && conflictAfterRecover && sameBytes(await api.devRead(copy), afterCrash),
+    stillKept && reopened && recoveredDirty && conflictAfterRecover && sameBytes(await dev.read(copy), afterCrash),
     JSON.stringify({ stillKept, reopened, recoveredDirty, conflictAfterRecover }));
   await leave();
   check('Don’t Save after Recover removes the record', !(await api.recoveries()).length);
 
   // A document opened with a password is never kept in Recovery (its unsaved bytes are decrypted).
-  const secret = await api.devCreate('Recovery secret', await pdf.protect(await blank(300, 500, 1), 'pw'));
+  const secret = await dev.create('Recovery secret', await pdf.protect(await blank(300, 500, 1), 'pw'));
   const opening = app.reader.open(secret);
-  await until(() => /This PDF is protected/.test(dialogTitle()), 'the password question');
+  await until(() => /is protected/.test(dialogTitle()), 'the password question');
   typeInto(lastDialog().querySelector('input')!, 'pw');
   clickButton(lastDialog(), 'Unlock');
   await opening;
@@ -2271,7 +2396,7 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
   await leave();
 
   // Contents: shown only when the document has an outline; an entry goes to its page.
-  const outlined = await api.devCreate('Outline test', await addOutline(await blank(300, 400, 3), [
+  const outlined = await dev.create('Outline test', await addOutline(await blank(300, 400, 3), [
     { title: 'Start', page: 0 }, { title: 'Terms', page: 1, items: [{ title: 'Payment', page: 2 }] },
   ]));
   const contents = () => findButton(bar, 'Contents')!;
@@ -2294,7 +2419,7 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
   made.setTitle('Old title');
   made.setAuthor('Someone');
   made.setProducer('Producer X');
-  const infoFile = await api.devCreate('Info test', await made.save({ updateFieldAppearances: false }));
+  const infoFile = await dev.create('Info test', await made.save({ updateFieldAppearances: false }));
   await app.reader.open(infoFile);
   await menu('Document Info…');
   await until(() => !!document.querySelector('.dialog.document-info'), 'Document Info');
@@ -2333,7 +2458,7 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
 
   // Crop in the organizer: page 2 is turned 90°. Drag the rectangle's lower-right corner, This page, Crop.
   const turned = await pdf.rotatePages(await blank(400, 600, 2), [1], 90);
-  const cropFile = await api.devCreate('Crop test', turned);
+  const cropFile = await dev.create('Crop test', turned);
   await app.reader.open(cropFile);
   clickButton(dock, 'Pages');
   await until(() => document.querySelectorAll('.organizer-page').length === 2, 'the organizer');
@@ -2371,4 +2496,883 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
   check('Reset Crop shows the whole page again', JSON.stringify(reset.getCropBox()) === JSON.stringify(reset.getMediaBox()));
   clickButton(organizerEl, 'Done');
   await leave();
+}
+
+/** What comes in between: another file during a change, menu commands and files behind a dialog, unfinished work, printing. */
+async function overlapTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const dock = document.querySelector('.dock')!;
+  const top = () => [...document.querySelectorAll<HTMLElement>('.dialog')].pop();
+  const heading = () => top()?.querySelector('h2')?.textContent ?? '';
+  const page = () => document.querySelector('.reader .page') as HTMLElement;
+  const toastText = () => document.querySelector('.toast')?.textContent ?? '';
+  const first = await dev.create('Overlap A', await blank(300, 400, 2));
+  const bytesB = await blank(500, 200, 3); // wide pages: printed turned, on upright sheets
+  const second = await dev.create('Overlap B', bytesB);
+
+  // Another file is opened while a slow change to this one is running.
+  await reader.open(first);
+  const change = reader.change(async (bytes) => {
+    await wait(400);
+    return pdf.deletePages(bytes, [1]);
+  });
+  const opening = reader.open(second);
+  await until(() => /Save the changes to “Overlap A”/.test(heading()), 'the question about the change that was running');
+  clickButton(top()!, 'Save');
+  await Promise.all([change, opening]);
+  check('opening another file during a change finishes it first, asks, and never mixes the two documents',
+    reader.file === second && sameBytes(reader.data, bytesB) && !reader.dirty && !reader.canUndo && sameBytes(await dev.read(second), bytesB)
+    && (await PDFDocument.load(await dev.read(first))).getPageCount() === 1);
+
+  // A file from the system and the menu's commands while a dialog is open.
+  await reader.change((bytes) => pdf.rotatePages(bytes, [0], 90));
+  const edited = reader.data;
+  app.menu('pages');
+  await until(() => !!document.querySelector('.dialog.organizer'), 'the organizer');
+  app.arrived({ opened: [first], errors: [] });
+  app.menu('closeDocument');
+  app.menu('pages');
+  await wait(300);
+  const held = reader.file === second && document.querySelectorAll('.dialog').length === 1;
+  app.menu('undo');
+  await until(() => !reader.dirty, 'Undo in the organizer');
+  app.menu('redo');
+  await until(() => reader.dirty, 'Redo in the organizer');
+  await until(() => !document.querySelector('.reader.busy'), 'the redo');
+  const followed = sameBytes(reader.data, edited) && document.querySelectorAll('.organizer-page').length === 3;
+  app.menu('save');
+  await until(() => !reader.dirty, 'Save in the organizer');
+  clickButton(top()!, 'Done');
+  await until(() => reader.file === first, 'the file that waited');
+  check('with a dialog open, a file from the system waits; the organizer follows Undo, Redo and Save', held && followed && reader.file === first);
+
+  // Undo while typing in a dialog is the text's, not the document's.
+  await reader.change((bytes) => pdf.rotatePages(bytes, [0], 90));
+  const before = reader.data;
+  reader.setMode('markup');
+  clickButton(dock, 'Comment');
+  const at = page().getBoundingClientRect();
+  pointer(page(), 'pointerdown', at.left + 40, at.top + 40);
+  await until(() => heading() === 'Add comment', 'the comment sheet');
+  const note = top()!.querySelector('textarea')!;
+  note.focus();
+  document.execCommand('insertText', false, 'typed');
+  const typed = note.value;
+  app.menu('undo');
+  await wait(200);
+  check('Undo while typing a comment takes back the typing and leaves the document alone', typed === 'typed' && note.value === '' && sameBytes(reader.data, before), JSON.stringify({ typed, now: note.value }));
+  clickButton(top()!, 'Cancel');
+
+  // An unfinished drawing: closing asks, Cancel keeps it, Keep puts it on the page.
+  clickButton(dock, 'Draw');
+  const box = page().getBoundingClientRect();
+  pointer(page(), 'pointerdown', box.left + box.width * 0.2, box.top + box.height * 0.3);
+  pointer(page(), 'pointermove', box.left + box.width * 0.8, box.top + box.height * 0.3);
+  pointer(page(), 'pointerup', box.left + box.width * 0.8, box.top + box.height * 0.3);
+  await reader.saveAs();
+  const refused = /Finish what you are/.test(toastText());
+  let closing = reader.close();
+  await until(() => heading() === 'Keep your drawing?', 'the question about the drawing');
+  clickButton(top()!, 'Cancel');
+  const stayed = !(await closing) && !!document.querySelector('canvas.ink') && reader.file === first;
+  const organizing = reader.organize();
+  await until(() => heading() === 'Keep your drawing?', 'the question before organizing');
+  clickButton(top()!, 'Keep');
+  await organizing;
+  const kept = (await pdf.marks(reader.data, 0)).filter((m) => m.kind === 'ink').length === 1 && !!document.querySelector('.dialog.organizer');
+  clickButton(top()!, 'Done');
+  check('an unfinished drawing is never dropped without asking', refused && stayed && kept, JSON.stringify({ refused, stayed, kept }));
+
+  // Placing: Discard drops it, and the save question is the next one.
+  reader.beginPlacement(await placedFromPng(await solid('#0000ff')), 0.3);
+  closing = reader.close();
+  await until(() => heading() === 'Keep what you are placing?', 'the question about what is being placed');
+  clickButton(top()!, 'Discard');
+  await until(() => /Save the changes to/.test(heading()), 'the save question');
+  clickButton(top()!, 'Don’t Save');
+  check('something being placed is asked about too, then the unsaved changes', await closing);
+
+  // Printing: the system's own dialog is replaced here. On the Mac the call returns at once and the pages are drawn later.
+  await reader.open(second);
+  const system = window.print;
+  let pages = 0;
+  const pictures = () => [...document.querySelectorAll<HTMLImageElement>('#print img')].filter((i) => i.complete && i.naturalWidth > 0).length;
+  let upright = false;
+  window.print = (() => {
+    pages = pictures();
+    upright = [...document.querySelectorAll<HTMLImageElement>('#print img')].every((i) => i.naturalHeight > i.naturalWidth);
+    return Promise.resolve();
+  }) as never;
+  await reader.print();
+  await wait(300);
+  const later = pictures();
+  window.print = (() => Promise.reject('webview.print not allowed')) as never;
+  await reader.print();
+  window.print = system;
+  check('the printed pages stay until the print is done, and a print that fails says so', pages === 3 && later === 3 && pictures() === 0 && /not allowed/.test(toastText()),
+    JSON.stringify({ pages, later, toast: toastText() }));
+  check('wide pages are turned to fill the paper when printed', upright);
+  await reader.close();
+
+  // Cmd+P with the cursor still in a form field: nothing has told the app yet that the typing is done.
+  await reader.open(await dev.create('Print a form', await formSample()));
+  await until(() => !!document.querySelector('.annotationLayer input[name="name"]'), 'the form fields');
+  const typeName = (value: string) => typeInto(document.querySelector('.annotationLayer input[name="name"]') as HTMLInputElement, value);
+  /** How much of the field is dark on the printed page (page and field as in formSample). */
+  const printedInk = async () => {
+    let dark = 0;
+    window.print = (() => {
+      const image = document.querySelector('#print img') as HTMLImageElement;
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [612, 792];
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0, 612, 792);
+      const { data } = context.getImageData(74, 86, 200, 24);
+      for (let i = 0; i < data.length; i += 4) if (data[i] < 120) dark++;
+      return Promise.resolve();
+    }) as never;
+    await reader.print();
+    return dark;
+  };
+  const emptyInk = await printedInk();
+  typeName('Ada Lovelace');
+  const typedInk = await printedInk();
+  window.print = system;
+  check('a form value still being typed is on the printed page', emptyInk === 0 && typedInk > 50, JSON.stringify({ emptyInk, typedInk }));
+  // Zooming while typing draws the page again with new fields: the text and the cursor go over, and Save has the text.
+  const nameField = () => document.querySelector('.annotationLayer input[name="name"]') as HTMLInputElement | null;
+  await until(() => !!nameField(), 'the form fields');
+  typeName('Katherine Johnson');
+  const typedIn = nameField()!;
+  typedIn.setSelectionRange(4, 4);
+  reader.zoomBy(1.2);
+  await until(() => !!nameField() && nameField() !== typedIn, 'the page to be drawn again');
+  const goesOn = [nameField()!.value, document.activeElement === nameField(), nameField()!.selectionStart];
+  await reader.save();
+  const zoomed = (await pdf.fields(await dev.read(reader.file!))).find((f) => f.name === 'name')?.value;
+  check('typing in a form field goes on after a zoom, and Save has the text', JSON.stringify([...goesOn, zoomed]) === '["Katherine Johnson",true,4,"Katherine Johnson"]',
+    JSON.stringify([...goesOn, zoomed]));
+  const drawnBefore = nameField();
+  reader.zoomBy(1 / 1.2);
+  await until(() => !!nameField() && nameField() !== drawnBefore, 'the page to be drawn again');
+  check('a field that was changed still shows its new text after a zoom', nameField()!.value === 'Katherine Johnson', nameField()!.value);
+  await until(() => !!document.querySelector('.annotationLayer input[name="name"]'), 'the form fields');
+  typeName('Grace Hopper');
+  await reader.organize();
+  const organized = (await pdf.fields(reader.data)).find((f) => f.name === 'name')?.value;
+  check('Organize Pages starts with the form value still being typed', organized === 'Grace Hopper', JSON.stringify(organized));
+  clickButton(lastDialog(), 'Done');
+  await reader.save();
+  await reader.close();
+}
+
+/** Text typed on a page: its real size whatever its length, several lines, and Edit. */
+async function typedTextTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const dock = document.querySelector('.dock')!;
+  const sheet = () => document.querySelector<HTMLElement>('.dialog');
+  const input = () => sheet()!.querySelector('textarea')!;
+  const size = () => sheet()!.querySelector('select')!;
+  const settled = () => until(() => !document.querySelector('.reader.busy') && !!dock.querySelector('.tool'), 'the change to be applied');
+  const file = await dev.create('Typed text test', await blank(612, 792));
+  await reader.open(file);
+  reader.setMode('fillSign');
+  clickButton(dock, 'Text');
+  const starts = [size().value, [...size().options].map((o) => o.value).join(), findButton(sheet()!, 'Black')?.getAttribute('aria-pressed')].join('|');
+  const long = `${'The tenant agrees to pay the monthly rent on time. '.repeat(12).trim()}\nSecond line`;
+  typeInto(input(), long);
+  clickButton(sheet()!, 'Add');
+  await until(() => !!document.querySelector('.placement'), 'the text to place');
+  clickButton(dock, 'Place');
+  await settled();
+  const [mark] = await pdf.marks(reader.data, 0);
+  const lines = (mark.rect.height * 792 - 4) / (12 * 1.3);
+  check('a long text is placed in lines at 12 points, black, and nothing of it is lost', starts === '12|8,10,12,14,18,24,36|true'
+    && mark.typed?.text === long && mark.typed.size === 12 && mark.typed.color === 'black' && mark.rect.width <= 0.9 && Math.abs(lines - Math.round(lines)) < 0.1 && lines >= 6,
+    JSON.stringify({ starts, lines, rect: mark.rect }));
+  // The end of the text is really drawn: the last line has ink.
+  const px = await pixels(reader.data, 0);
+  const lastLine = { ...mark.rect, y: mark.rect.y + mark.rect.height * (1 - 1 / lines), height: mark.rect.height / lines, width: mark.rect.width * 0.12 };
+  check('its last line is on the page', darkCount(px, lastLine) > 3, String(darkCount(px, lastLine)));
+
+  reader.select(0, mark);
+  clickButton(document.querySelector('.mark-selection')!, 'Edit');
+  const shown = input().value;
+  typeInto(input(), 'Approved');
+  size().value = '24';
+  clickButton(sheet()!, 'Red');
+  clickButton(sheet()!, 'Done');
+  await until(() => reader.selectedMark?.mark.typed?.text === 'Approved', 'the edited text');
+  const marks = await pdf.marks(reader.data, 0);
+  const red = await pixels(reader.data, 0);
+  let inked = 0;
+  for (let x = 0; x < 1; x += 0.02) for (let y = 0; y < 1; y += 0.05) if (((c) => c[0] > 150 && c[1] < 110)(red.at(marks[0].rect.x + x * marks[0].rect.width, marks[0].rect.y + y * marks[0].rect.height))) inked++;
+  check('Edit opens the sheet with the text and changes the same mark in place', shown === long && marks.length === 1 && marks[0].id === mark.id && marks[0].typed?.size === 24
+    && marks[0].typed.color === 'red' && Math.abs(marks[0].rect.x - mark.rect.x) < 0.005 && Math.abs(marks[0].rect.y - mark.rect.y) < 0.005 && inked > 5, JSON.stringify({ marks, inked }));
+
+  // Too much for one page: said in the sheet, which keeps what was typed.
+  reader.deselect();
+  clickButton(dock, 'Text');
+  typeInto(input(), 'word '.repeat(6000));
+  clickButton(sheet()!, 'Add');
+  await until(() => sheet()?.querySelector<HTMLElement>('.field-error')?.hidden === false, 'the message');
+  check('a text that does not fit on a page is refused and stays in the sheet', input().value.length > 20000 && !document.querySelector('.placement'));
+  clickButton(sheet()!, 'Cancel');
+
+  clickButton(dock, 'Check');
+  await until(() => !!document.querySelector('.placement'), 'the check mark');
+  const tall = document.querySelector('.placement')!.getBoundingClientRect().height / document.querySelector('.reader .page')!.getBoundingClientRect().height * 792;
+  check('a check mark starts 14 points high', Math.abs(tall - 14) < 0.6, String(tall));
+  clickButton(dock, 'Cancel');
+  const closing = reader.close();
+  await until(() => !!sheet(), 'the save question');
+  clickButton(sheet()!, 'Don’t Save');
+  await closing;
+}
+
+/** Dialogs with long lists: all of the dialog stays inside the window. */
+async function longListsTest(check: Check, app: App): Promise<void> {
+  const inside = (el: Element | null | undefined) => {
+    const r = el?.getBoundingClientRect();
+    return !!r && r.height > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth;
+  };
+  const file = await dev.create('Hundred pages', await blank(300, 400, 100));
+  await app.reader.open(file);
+  await app.reader.organize();
+  const dialog = document.querySelector('.dialog.organizer')!;
+  const pages = dialog.querySelectorAll('.organizer-page');
+  pages[99].scrollIntoView({ block: 'nearest' });
+  await wait(100);
+  check('Organize Pages stays inside the window with 100 pages, its tools and the last page too', pages.length === 100 && inside(dialog) && inside(findButton(dialog, 'Done'))
+    && inside(dialog.querySelector('.organizer-tools')) && inside(pages[99]), JSON.stringify(dialog.getBoundingClientRect()));
+  clickButton(dialog, 'Done');
+  await app.reader.close();
+
+  const one = await blank(100, 100);
+  for (let i = 1; i <= 30; i++) await dev.create(`Picker file ${i}`, one);
+  clickButton(document.querySelector('.rail')!, 'Tools');
+  clickButton(app.tools.el, 'Merge PDFs');
+  await until(() => document.querySelectorAll('.picker-row').length > 30, 'the recent files');
+  const picker = document.querySelector('.dialog.picker')!;
+  const fits = inside(picker) && inside(findButton(picker, 'Next')) && inside(findButton(picker, 'Cancel'));
+  clickButton(picker, 'Picker file 3');
+  typeInto(picker.querySelector('input')!, 'file 27');
+  const found = [...picker.querySelectorAll('.picker-row')].map((r) => r.getAttribute('aria-label')).join();
+  check('the file picker stays inside the window with many files, and searches them', fits && found === 'Browse…,Picker file 27,Picker file 3', found);
+  clickButton(picker, 'Cancel');
+  for (const f of await api.recent()) if (/Picker file/.test(f.name)) await api.forget(f.path);
+  app.show('documents');
+}
+
+/** A phone photo that says in its EXIF data that it is to be turned: Compress must leave it as it is stored. */
+async function photoTest(check: Check): Promise<void> {
+  const canvas = document.createElement('canvas');
+  canvas.width = 80;
+  canvas.height = 40;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ff0000';
+  ctx.fillRect(0, 0, 40, 40);
+  ctx.fillStyle = '#0000ff';
+  ctx.fillRect(40, 0, 40, 40);
+  const plain = new Uint8Array(await (await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95)))!.arrayBuffer());
+  const exif = [0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+  const jpeg = new Uint8Array([...plain.slice(0, 2), ...exif, ...plain.slice(2)]);
+  const colours = async (bytes: Uint8Array, at: [number, number][]) => {
+    const doc = await openPdf(bytes);
+    const out = document.createElement('canvas');
+    await (await renderPage(doc, 0, out, (await doc.getPage(1)).getViewport({ scale: 1 }).width, 1)).promise;
+    void doc.loadingTask.destroy();
+    return at.map(([x, y]) => {
+      const [r, , b] = out.getContext('2d')!.getImageData(Math.round(x * out.width), Math.round(y * out.height), 1, 1).data;
+      return r > 180 && b < 90 ? 'red' : b > 180 && r < 90 ? 'blue' : `${r},${b}`;
+    }).join();
+  };
+  const small = await reencode({ jpeg, width: 80, height: 40, components: 3, maxSide: 40, quality: 0.9 } as Parameters<typeof reencode>[0]);
+  const kept = small ? await colours(await pdf.imagesToPdf([{ bytes: small.jpeg, type: 'jpeg' }]), [[0.2, 0.5], [0.8, 0.5]]) : '';
+  check('Compress keeps a photo with an EXIF orientation as it is stored', small?.width === 40 && small.height === 20 && kept === 'red,blue', kept);
+  // 6: its first column is the top, so the red half is above the blue one.
+  const made = await pdf.imagesToPdf([{ bytes: jpeg, type: 'jpeg' }]);
+  const size = (await PDFDocument.load(made)).getPage(0).getSize();
+  const upright = await colours(made, [[0.5, 0.2], [0.5, 0.8]]);
+  check('Create from Images turns such a photo upright', size.width === 40 && size.height === 80 && upright === 'red,blue', JSON.stringify({ size, upright }));
+}
+
+/** `count` upright pages, each with its number in words to search for. */
+async function numberedPages(count: number): Promise<PDFDocument> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= count; i++) doc.addPage([612, 792]).drawText(`This is sheet ${i}`, { x: 72, y: 700, size: 24, font });
+  return doc;
+}
+
+/** Finding one's way in a document: Go to Page, the page last read, links, search, zoom, the page panel, and memory. */
+async function readingTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const bar = document.querySelector('.reader-bar')!;
+  const pagesEl = document.querySelector('.pages') as HTMLElement;
+  const pageAt = (i: number) => document.querySelectorAll<HTMLElement>('.reader .page')[i];
+  const counter = () => bar.querySelector('.page-counter') as HTMLButtonElement;
+  const heading = () => lastDialog().querySelector('h2')?.textContent ?? '';
+  const live = () => [...document.querySelectorAll<HTMLCanvasElement>('.reader .page canvas.sheet')].filter((c) => c.width > 0 && c.closest<HTMLElement>('.page')!.dataset.painted).length;
+
+  // Go to Page, and the page a file was last read at.
+  const file = await dev.create('Sixty pages', await (await numberedPages(60)).save());
+  await reader.open(file);
+  counter().click();
+  const says = lastDialog().textContent ?? '';
+  const field = () => lastDialog().querySelector('input')!;
+  typeInto(field(), '61');
+  clickButton(lastDialog(), 'Go');
+  const refused = lastDialog().querySelector('.field-error')?.textContent;
+  typeInto(field(), '42');
+  clickButton(lastDialog(), 'Go');
+  await until(() => /^42 of 60$/.test(counter().textContent ?? ''), 'page 42');
+  check('the page counter goes to a page, and a number out of range says so', heading() === '' && /Go to Page/.test(says) && /1 to 60/.test(says) && refused === 'Enter a page number from 1 to 60.' && reader.currentPage() === 41,
+    JSON.stringify({ says, refused, at: counter().textContent }));
+  await until(() => pageAt(41).dataset.painted !== undefined, 'page 42 to be drawn');
+  await reader.close();
+  await reader.open(file);
+  const again = reader.currentPage();
+  await reader.close();
+  await dev.writeOver(file, await (await numberedPages(5)).save());
+  await reader.open(file);
+  check('a file opens at the page last read, or its last page when that one is gone', again === 41 && reader.currentPage() === 4, JSON.stringify({ again, shorter: reader.currentPage() }));
+  await reader.close();
+  await dev.writeOver(file, await (await numberedPages(60)).save());
+
+  // Reading on to the end lets go of the pages behind.
+  await reader.open(file);
+  let most = 0;
+  for (let i = 0; i < 60; i += 3) {
+    reader.scrollToPage(i);
+    await until(() => pageAt(i).dataset.painted !== undefined, `page ${i + 1}`);
+    await wait(120);
+    most = Math.max(most, live());
+  }
+  await wait(600);
+  const left = live();
+  reader.scrollToPage(0);
+  await until(() => !!pageAt(0).querySelector('.textLayer span'), 'page 1 to come back');
+  check('pages far from the one being read are let go, and drawn again when they are back in view', left <= 12 && live() >= 1 && (pageAt(0).querySelector('canvas.sheet') as HTMLCanvasElement).width > 0, JSON.stringify({ most, left }));
+
+  // Ctrl and the wheel: the place under the pointer stays where it is.
+  reader.scrollToPage(3);
+  await wait(200);
+  const view = pagesEl.getBoundingClientRect();
+  const at = { clientX: view.left + view.width * 0.4, clientY: view.top + view.height * 0.6 };
+  const under = () => {
+    const r = pageAt(3).getBoundingClientRect();
+    return [(at.clientX - r.left) / r.width, (at.clientY - r.top) / r.height];
+  };
+  const before = under();
+  const width = pageAt(3).clientWidth;
+  for (let i = 0; i < 5; i++) pagesEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -20, ...at }));
+  await until(() => pageAt(3).clientWidth > width * 2, 'the zoom');
+  const after = under();
+  check('Ctrl and the wheel zoom around the pointer', Math.abs(before[0] - after[0]) < 0.01 && Math.abs(before[1] - after[1]) < 0.01, JSON.stringify({ before, after }));
+  app.menu('zoomPage');
+  const whole = pageAt(3).getBoundingClientRect();
+  const tools = document.querySelector('.dock')!.getBoundingClientRect();
+  const fits = whole.top >= pagesEl.getBoundingClientRect().top && whole.bottom < tools.top && reader.currentPage() === 3;
+  app.menu('zoomActual');
+  check('Fit Page shows a whole page above the tools, Actual Size is 100%', fits && bar.querySelector('.zoom-label')?.textContent === '100%', JSON.stringify({ top: whole.top, bottom: whole.bottom, tools: tools.top, label: bar.querySelector('.zoom-label')?.textContent }));
+  reader.zoomFit();
+
+  // The end of the document can be scrolled clear of the tools, also with the line above them that says what to do.
+  reader.setMode('markup');
+  clickButton(document.querySelector('.dock')!, 'Underline');
+  await until(() => !document.querySelector<HTMLElement>('.dock-note')!.hidden, 'the note above the tools');
+  await wait(200);
+  pagesEl.scrollTop = pagesEl.scrollHeight;
+  await wait(200);
+  const lowest = pageAt(59).getBoundingClientRect().bottom;
+  const note = document.querySelector('.dock-note')!.getBoundingClientRect().top;
+  check('the end of the document can be scrolled clear of the tools and their note', lowest < note, JSON.stringify({ lowest, note }));
+  reader.setMode('none');
+
+  // Pages out of view that are not drawn again when the view becomes narrower: nothing of them sticks out, and their
+  // words can still be selected where they are.
+  for (const i of [0, 1, 2]) {
+    reader.scrollToPage(i);
+    await until(() => !!pageAt(i).querySelector('.textLayer span'), `the text of page ${i + 1}`);
+  }
+  const wide = pagesEl.clientWidth;
+  clickButton(bar, 'Page thumbnails');
+  await until(() => pagesEl.clientWidth < wide - 100, 'the narrower view');
+  await wait(200);
+  const waiting = pageAt(0);
+  const kept = waiting.dataset.painted === undefined && waiting.querySelector('.textLayer span');
+  const tooWide = pagesEl.scrollWidth - pagesEl.clientWidth;
+  const drawnAt = waiting.getBoundingClientRect();
+  const words1 = kept ? kept.getBoundingClientRect() : drawnAt;
+  const layer = waiting.querySelector('.textLayer')?.getBoundingClientRect();
+  const helvetica = await (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
+  const point = drawnAt.width / 612;
+  const beside = Math.max(Math.abs((words1.left - drawnAt.left) / point - 72), Math.abs(words1.width / point - helvetica.widthOfTextAtSize('This is sheet 1', 24)));
+  check('a page out of view fits after the view became narrower, with its text over its words', !!kept && tooWide <= 0 && beside < 1 && Math.abs(layer!.width - drawnAt.width) < 2,
+    JSON.stringify({ kept: !!kept, tooWide, beside, layer: layer?.width, page: drawnAt.width }));
+  clickButton(bar, 'Page thumbnails');
+  await wait(200);
+  reader.scrollToPage(3);
+  await wait(200);
+
+  // The page panel.
+  clickButton(bar, 'Page thumbnails');
+  const panel = document.querySelector('.page-panel') as HTMLElement;
+  const items = () => panel.querySelectorAll<HTMLElement>('.panel-page');
+  await until(() => items().length === 60 && items()[3].hasAttribute('aria-current'), 'the page panel');
+  items()[6].click();
+  await until(() => reader.currentPage() === 6 && items()[6].hasAttribute('aria-current'), 'page 7');
+  await wait(300);
+  const drawn = [...panel.querySelectorAll('canvas')].filter((c) => c.width > 0).length;
+  check('the page panel shows the pages, marks the one being read and goes to another', drawn > 0 && drawn < 30 && panel.querySelectorAll('[aria-current]').length === 1, String(drawn));
+  clickButton(bar, 'Page thumbnails');
+  await reader.close();
+
+  // Links: inside the document at once, a web address only after it was shown; anything else is no link.
+  const linked = await numberedPages(6);
+  const link = (y: number, entries: Record<string, unknown>) => linked.context.register(linked.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [72, y, 300, y + 30], Border: [0, 0, 0], ...entries } as never));
+  linked.getPage(0).node.set(PDFName.of('Annots'), linked.context.obj([
+    link(600, { Dest: [linked.getPage(4).ref, 'XYZ', 0, 400, null] }),
+    link(550, { A: { S: 'URI', URI: PDFString.of('https://example.com/a?b=c') } }),
+    link(500, { A: { S: 'URI', URI: PDFString.of('file:///etc/hosts') } }),
+    link(450, { A: { S: 'JavaScript', JS: PDFString.of('app.alert(1)') } }),
+  ]));
+  await reader.open(await dev.create('Links test', await linked.save()));
+  const links = () => pageAt(0).querySelectorAll<HTMLElement>('.page-link');
+  await until(() => links().length > 0, 'the links');
+  const count = links().length;
+  const opened: string[] = [];
+  const openLink = api.openLink;
+  api.openLink = (address) => Promise.resolve(void opened.push(address));
+  links()[1].click();
+  await until(() => !!document.querySelector('.link-address'), 'the question about the address');
+  const shown = document.querySelector('.link-address')!.textContent;
+  clickButton(lastDialog(), 'Cancel');
+  const none = opened.length;
+  links()[1].click();
+  await until(() => !!document.querySelector('.link-address'), 'the question about the address');
+  clickButton(lastDialog(), 'Open');
+  api.openLink = openLink;
+  check('a web address in a document is shown in full and opened only after Open; other addresses are no links', count === 2 && shown === 'https://example.com/a?b=c' && none === 0 && opened.join() === shown, JSON.stringify({ count, shown, opened }));
+  reader.setMode('markup');
+  clickButton(document.querySelector('.dock')!, 'Comment');
+  const dead = getComputedStyle(links()[0]).pointerEvents === 'none';
+  links()[0].click();
+  await wait(200);
+  const stayed = reader.currentPage() === 0;
+  reader.setMode('none');
+  links()[0].click();
+  await until(() => reader.currentPage() === 4, 'the page the link leads to');
+  const top = (pagesEl.scrollTop - pageAt(4).offsetTop) / pageAt(4).offsetHeight;
+  check('a link inside the document goes to its place there, but not while a tool is in use', dead && stayed && Math.abs(top - 392 / 792) < 0.04, JSON.stringify({ dead, stayed, top }));
+  await reader.close();
+
+  // Search: across a line's end, match by match, kept up to date, and gone when it is closed.
+  const words = await PDFDocument.create();
+  const font = await words.embedFont(StandardFonts.Helvetica);
+  for (let i = 0; i < 3; i++) {
+    const page = words.addPage([612, 792]);
+    page.drawText('The tenant agrees to keep the', { x: 72, y: 700, size: 14, font });
+    page.drawText('property in good condition', { x: 72, y: 680, size: 14, font });
+    page.drawText('keep the property', { x: 72, y: 60, size: 14, font });
+  }
+  await reader.open(await dev.create('Find test', await words.save()));
+  const status = () => document.querySelector('.find-status')!.textContent ?? '';
+  const input = document.querySelector('.find-bar input') as HTMLInputElement;
+  const visible = () => {
+    const box = document.querySelector('.match.current')?.getBoundingClientRect();
+    return !!box && box.top >= view.top && box.bottom <= view.bottom;
+  };
+  const key = (el: Element, name: string) => el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  reader.toggleFind(true);
+  typeInto(input, 'keep the property');
+  await until(() => /of 6$/.test(status()), 'the search');
+  const steps = [[status(), document.querySelectorAll('.match.current').length, visible()].join()];
+  for (let i = 0; i < 2; i++) {
+    key(input, 'Enter');
+    steps.push([status(), document.querySelectorAll('.match.current').length, visible()].join());
+  }
+  check('search finds a phrase over two lines and goes from match to match', steps.join(' ') === '1 of 6,2,true 2 of 6,1,true 3 of 6,2,true', steps.join(' '));
+  const place = pagesEl.scrollTop;
+  await reader.change((bytes) => pdf.deletePages(bytes, [2]));
+  await until(() => status() === '3 of 4', 'the matches after the change');
+  const still = Math.abs(pagesEl.scrollTop - place) < 2;
+  key(input, 'Enter');
+  const goesOn = status() === '4 of 4' && visible();
+  typeInto(input, 'tenant');
+  key(input, 'Enter'); // searches at once
+  reader.toggleFind(false);
+  await wait(400);
+  check('after a change the matches are found again; closing the search leaves none', still && goesOn && !document.querySelector('.match'), JSON.stringify({ still, goesOn }));
+  const closing = reader.close();
+  await until(() => !!document.querySelector('.dialog'), 'the save question');
+  clickButton(lastDialog(), 'Don’t Save');
+  await closing;
+}
+
+/** Fit Page with pages of different sizes, and while the bar below changes its mode and with it its height. */
+async function fitPageTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const made = await PDFDocument.create();
+  const font = await made.embedFont(StandardFonts.Helvetica);
+  for (const size of [[792, 612], [612, 792], [792, 612]] as [number, number][]) made.addPage(size).drawText('Water the plants', { x: 72, y: 500, size: 24, font });
+  await reader.open(await dev.create('Two sizes', await made.save()));
+  const pagesEl = document.querySelector('.pages') as HTMLElement;
+  const dock = document.querySelector('.dock') as HTMLElement;
+  const bar = document.querySelector('.reader-bar')!;
+  const page = document.querySelectorAll<HTMLElement>('.reader .page')[1];
+
+  // The last strip of the wide page is still at the top; the tall page is the one being read.
+  pagesEl.scrollTop = page.offsetTop - 40;
+  await wait(200);
+  reader.zoomPage();
+  await wait(300);
+  const [whole, view, tools] = [page, pagesEl, dock].map((el) => el.getBoundingClientRect());
+  check('Fit Page fits the page being read, also below one of another size', whole.top >= view.top && whole.bottom < tools.top && reader.currentPage() === 1,
+    JSON.stringify({ top: whole.top - view.top, bottom: whole.bottom, tools: tools.top, page: reader.currentPage() }));
+
+  // With the page panel open the Markup tools lose their names, so the bar becomes lower.
+  clickButton(bar, 'Page thumbnails');
+  await wait(300);
+  reader.zoomPage();
+  await until(() => page.dataset.painted !== undefined && !!page.querySelector('.textLayer span'), 'the text of page 2');
+  await wait(500);
+  const zoom = () => bar.querySelector('.zoom-label')?.textContent;
+  const before = { zoom: zoom(), bar: dock.offsetHeight };
+  const range = document.createRange();
+  range.selectNodeContents(page.querySelector('.textLayer span')!);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  clickButton(dock, 'Markup');
+  await wait(500);
+  const after = { zoom: zoom(), bar: dock.offsetHeight, selected: window.getSelection()!.toString() };
+  const bytes = reader.data;
+  clickButton(dock, 'Underline');
+  await until(() => reader.data !== bytes, 'the underline').catch(() => {});
+  const marks = (await pdf.marks(reader.data, 1)).length;
+  check('in Fit Page selected text stays selected when Markup opens, and Underline marks it', before.bar !== after.bar && before.zoom === after.zoom && after.selected === 'Water the plants' && marks === 1,
+    JSON.stringify({ before, after, marks }));
+  reader.setMode('none');
+  clickButton(bar, 'Page thumbnails');
+  const closing = reader.close();
+  if (reader.dirty) {
+    await until(() => !!document.querySelector('.dialog'), 'the save question');
+    clickButton(lastDialog(), 'Don’t Save');
+  }
+  await closing;
+}
+
+/** Search marks lie over the words as they are drawn. Where that is comes from the fonts' own letter widths. */
+async function searchPlaceTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const LINE = 'If something is broken, tell the caretaker the same day. Small repairs are done urgently';
+  const made = await PDFDocument.create();
+  const fonts = [StandardFonts.Helvetica, StandardFonts.HelveticaBold, StandardFonts.TimesRoman, StandardFonts.Courier];
+  const lines = await Promise.all(fonts.map(async (name, i) => ({ name: String(name), font: await made.embedFont(name), y: 700 - i * 60 })));
+  // Page 1 upright, 2 to 4 turned, 5 with lines that run up the page.
+  for (const turn of [0, 90, 180, 270, 0]) {
+    const page = made.addPage([612, 792]);
+    page.setRotation(degrees(turn));
+    const up = made.getPageCount() === 5;
+    for (const { font, y } of lines) page.drawText(LINE, { ...(up ? { x: y - 200, y: 60, rotate: degrees(90) } : { x: 40, y }), size: 10, font });
+  }
+  await reader.open(await dev.create('Search places', await made.save()));
+  const input = document.querySelector('.find-bar input') as HTMLInputElement;
+  const pageAt = (i: number) => document.querySelectorAll<HTMLElement>('.reader .page')[i];
+  /** The width of a text as drawn: letter by letter, for `widthOfTextAtSize` counts kerning that `drawText` does not use. */
+  const widthOf = (font: (typeof lines)[number]['font'], text: string) => [...text].reduce((sum, c) => sum + font.widthOfTextAtSize(c, 10), 0);
+  /** How far the marks' ends are from the drawn words' ends, in points: the worst of a page, for each font. */
+  const off = (word: string): Record<string, number> => {
+    const worst: Record<string, number> = {};
+    for (let p = 0; p < 5; p++) {
+      const page = pageAt(p).getBoundingClientRect();
+      const [wide, tall] = p === 1 || p === 3 ? [792, 612] : [612, 792];
+      const marks = [...pageAt(p).querySelectorAll('.match')].map((m) => m.getBoundingClientRect())
+        .map((m) => ({ left: ((m.left - page.left) / page.width) * wide, right: ((m.right - page.left) / page.width) * wide, top: ((m.top - page.top) / page.height) * tall, bottom: ((m.bottom - page.top) / page.height) * tall }));
+      if (marks.length !== lines.length) return { [`marks on page ${p + 1}`]: marks.length };
+      lines.forEach(({ name, font, y }, i) => {
+        const from = (p === 4 ? 60 : 40) + widthOf(font, LINE.slice(0, LINE.indexOf(word)));
+        const to = from + widthOf(font, word);
+        const m = marks[i];
+        // Along the line, and its middle across it (the letters are around 3 points above the line they stand on).
+        const [a, b, across, mid] = p === 0 ? [m.left - from, m.right - to, (m.top + m.bottom) / 2, 792 - y - 3]
+          : p === 1 ? [m.top - from, m.bottom - to, (m.left + m.right) / 2, y + 3]
+          : p === 2 ? [612 - m.right - from, 612 - m.left - to, (m.top + m.bottom) / 2, y + 3]
+          : p === 3 ? [612 - m.bottom - from, 612 - m.top - to, (m.left + m.right) / 2, 792 - y - 3]
+          : [792 - m.bottom - from, 792 - m.top - to, (m.left + m.right) / 2, y - 200 - 3];
+        worst[name] = Math.max(worst[name] ?? 0, Math.abs(a), Math.abs(b), Math.abs(across - mid) - 1.5);
+      });
+    }
+    return worst;
+  };
+  reader.toggleFind(true);
+  const all: Record<string, Record<string, number>> = {};
+  for (const word of ['caretaker the same day', 'something', 'If', 'repairs', 'urgent']) {
+    typeInto(input, '');
+    await until(() => !document.querySelector('.match'), 'the last marks to go');
+    typeInto(input, word);
+    await until(() => /of \d+$/.test(document.querySelector('.find-status')!.textContent ?? '') && document.querySelectorAll('.match').length === 20, `the marks on “${word}”`);
+    all[word] = off(word);
+  }
+  for (const zoom of [0.6, 3]) {
+    reader.zoomBy(zoom);
+    all[`urgent, zoom ${zoom}`] = off('urgent');
+  }
+  check('search marks lie over the drawn words, on turned pages and at every zoom', Object.values(all).every((fonts) => Object.values(fonts).every((o) => o < 1)), JSON.stringify(all));
+  reader.toggleFind(false);
+  await reader.close();
+
+  // A page drawn while a long search is still running (after every change, Undo and Redo): the search measured it before
+  // its font was there, and must not put those places over the exact ones.
+  const WORDS = 'Illicit little lilies fill it, MAMMOTH WOMEN urgent, WWW MMM';
+  const long = await PDFDocument.create();
+  const bold = { name: 'bold', font: await long.embedFont(StandardFonts.HelveticaBold), y: 700 };
+  long.addPage([612, 792]).drawText(WORDS, { x: 40, y: bold.y, size: 10, font: bold.font });
+  for (let i = 0; i < 400; i++) long.addPage([612, 792]).drawText('Nothing here', { x: 40, y: 700, size: 10, font: bold.font });
+  await reader.open(await dev.create('Long search', await long.save()));
+  reader.toggleFind(true);
+  typeInto(input, 'urgent');
+  await until(() => document.querySelectorAll('.match').length === 1, 'the mark in the long document', 30);
+  const old = pageAt(0).querySelector('.textLayer');
+  const shown = reader as unknown as { show(bytes: Uint8Array): Promise<boolean>; matches: unknown[] };
+  const matches = shown.matches;
+  await shown.show(reader.data); // the same bytes, as after an Undo: nothing to save
+  await until(() => shown.matches !== matches && pageAt(0).querySelector('.textLayer') !== old, 'the search after the change', 30);
+  await wait(500);
+  const mark = document.querySelector('.match')!.getBoundingClientRect();
+  const sheet = pageAt(0).getBoundingClientRect();
+  const from = 40 + widthOf(bold.font, WORDS.slice(0, WORDS.indexOf('urgent')));
+  const ends = [((mark.left - sheet.left) / sheet.width) * 612 - from, ((mark.right - sheet.left) / sheet.width) * 612 - from - widthOf(bold.font, 'urgent')];
+  check('search marks stay exact when a page is drawn while the search still runs', ends.every((o) => Math.abs(o) < 0.5), JSON.stringify(ends));
+  reader.toggleFind(false);
+  await reader.close();
+
+  // Arabic, on one line: the first word is on the right, the last on the left, and neither covers the other.
+  const arabic = 'فاتورة الكهرباء الشهرية';
+  const paper = await made.copy();
+  while (paper.getPageCount() > 1) paper.removePage(1);
+  await reader.open(await dev.create('Search Arabic', await addInvisibleText(await paper.save(), 0, [{ text: arabic, box: { x: 0.2, y: 0.8, width: 0.4, height: 0.03 } }])));
+  reader.toggleFind(true);
+  const spans: number[][] = [];
+  for (const word of arabic.split(' ')) {
+    typeInto(input, '');
+    await until(() => !document.querySelector('.match'), 'the last mark to go');
+    typeInto(input, word);
+    await until(() => document.querySelectorAll('.match').length === 1, 'the Arabic word');
+    const page = pageAt(0).getBoundingClientRect();
+    const mark = document.querySelector('.match')!.getBoundingClientRect();
+    spans.push([(mark.left - page.left) / page.width, (mark.right - page.left) / page.width]);
+  }
+  const [first, second, third] = spans;
+  check('search marks an Arabic word at its place from the right', Math.abs(first[1] - 0.6) < 0.01 && Math.abs(third[0] - 0.2) < 0.01 && first[0] > second[1] && second[0] > third[1], JSON.stringify(spans));
+  reader.toggleFind(false);
+  await reader.close();
+}
+
+/** Opening: one at a time, passwords, and the open document from the other views. */
+async function openingTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const rail = document.querySelector('.rail')!;
+  const heading = () => lastDialog().querySelector('h2')?.textContent ?? '';
+  const spaces = '   ';
+  const secret = await dev.create('Spaces only', await pdf.protect(await blank(300, 400), spaces));
+  const long = await dev.create('Sixty more', await (await numberedPages(60)).save());
+  app.show('documents');
+  await app.library.refresh();
+  const card = document.querySelector('.card[aria-label="Spaces only"]') as HTMLElement;
+  card.click();
+  card.click();
+  const busy = card.getAttribute('aria-busy');
+  await until(() => !!document.querySelector('.dialog'), 'the password question');
+  const asked = heading();
+  const field = lastDialog().querySelector('input')!;
+  clickButton(lastDialog(), 'Show password');
+  const readable = field.type === 'text' && hasButton(lastDialog(), 'Hide password');
+  typeInto(field, spaces);
+  clickButton(lastDialog(), 'Unlock');
+  await until(() => reader.file === secret, 'the document');
+  await wait(500);
+  check('two quick clicks open a protected file once, naming it, with its password as typed', !document.querySelector('.dialog') && busy === 'true' && asked === '“Spaces only” is protected' && readable && !document.querySelector('.card[aria-busy="true"]'),
+    JSON.stringify({ busy, asked, readable }));
+  const [older, newer] = [reader.open(long), reader.open(secret)];
+  check('going back to the open file gives up the one on its way', (await older) === false && (await newer) && reader.file === secret);
+  await reader.close();
+
+  // The open document has a row of its own; Recent shows the list and closes nothing.
+  await reader.open(long);
+  reader.scrollToPage(20);
+  await wait(300);
+  const row = rail.querySelector('.open-document') as HTMLElement;
+  clickButton(rail, 'Recent');
+  const listed = !app.library.el.hidden && reader.el.hidden && reader.file === long && !row.hidden && row.textContent === 'Sixty more';
+  clickButton(rail, 'Tools');
+  clickButton(app.tools.el, 'Extract Pages');
+  await until(() => document.querySelectorAll('.picker-row').length > 1, 'the recent files');
+  const first = document.querySelectorAll('.picker-row')[1].textContent ?? '';
+  clickButton(lastDialog(), 'Cancel');
+  row.click();
+  await wait(300);
+  check('the open document stays open behind Recent and Tools, is first in the tool’s list, and keeps its page', listed && /^Sixty more.*Open now$/.test(first) && !reader.el.hidden && reader.currentPage() === 20,
+    JSON.stringify({ listed, first, page: reader.currentPage() }));
+  await reader.close();
+  check('its row goes when it is closed', row.hidden === true);
+}
+
+/** Dialogs and menus: the keyboard, clicks beside them, Cancel while something runs, and what they leave out. */
+async function dialogsTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const dock = document.querySelector('.dock')!;
+  const dialogs = () => [...document.querySelectorAll<HTMLElement>('.dialog')].map((d) => d.getAttribute('aria-label')).join('|');
+  const press = (name: string) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  const beside = () => lastDialog().parentElement!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+  const focused = () => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '';
+  const file = await dev.create('Dialogs test', await (await numberedPages(100)).save());
+  await reader.open(file);
+
+  // Organize Pages: a selection keeps the pages, their pictures and the keyboard's place.
+  await reader.organize();
+  const organizer = document.querySelector('.dialog.organizer') as HTMLElement;
+  const items = () => organizer.querySelectorAll<HTMLButtonElement>('.organizer-page');
+  const pictures = () => [...organizer.querySelectorAll('canvas')].filter((c) => c.width > 0).length;
+  await until(() => pictures() > 0, 'the pictures');
+  await wait(300);
+  const [some, second] = [pictures(), items()[1]];
+  second.focus();
+  second.click();
+  items()[2].click();
+  check('selecting pages draws nothing again and keeps the keyboard on the page; only pages in view are drawn', items()[1] === second && document.activeElement === second && second.getAttribute('aria-pressed') === 'true' && some < 60 && pictures() === some, JSON.stringify({ some, now: pictures() }));
+
+  // Crop is for the whole selection, like the other actions.
+  clickButton(organizer, 'Crop');
+  await until(() => !!document.querySelector('.dialog.crop'), 'the crop sheet');
+  const ticked = (lastDialog().querySelector('input[name="crop-scope"]:checked') as HTMLInputElement).getAttribute('aria-label');
+  clickButton(lastDialog(), 'Crop');
+  await until(() => reader.dirty && !document.querySelector('.reader.busy'), 'the crop');
+  await wait(100);
+  const boxes = (await PDFDocument.load(reader.data)).getPages().slice(0, 4).map((p) => Math.round(p.getCropBox().width));
+  check('Crop with several pages selected crops them all and keeps the selection', ticked === 'Selected pages (2)' && boxes.join() === '612,551,551,612' && organizer.querySelectorAll('.organizer-page.selected').length === 2, JSON.stringify({ ticked, boxes }));
+
+  // A question over it: the keyboard starts on Cancel, one Escape closes one dialog, and what is under it is out of reach.
+  const remove = [...organizer.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.title === 'Delete')!;
+  remove.focus();
+  remove.click();
+  const start = focused();
+  const held = organizer.parentElement!.inert && document.getElementById('app')!.inert;
+  press('Escape');
+  const one = dialogs();
+  const back = document.activeElement === remove && !organizer.parentElement!.inert;
+  press('Escape');
+  check('a question starts on Cancel, Escape closes only it, and the keyboard goes back to where it was', start === 'Cancel' && held && one === 'Organize pages' && back && dialogs() === '' && !document.getElementById('app')!.inert,
+    JSON.stringify({ start, held, one, back }));
+
+  // A click beside a dialog closes a question, never something being typed.
+  reader.setMode('markup');
+  clickButton(dock, 'Text');
+  typeInto(lastDialog().querySelector('textarea')!, 'half a sentence');
+  beside();
+  const kept = lastDialog().querySelector('textarea')?.value === 'half a sentence';
+  clickButton(lastDialog(), 'Cancel');
+  const closing = reader.close();
+  await until(() => /Save the changes/.test(dialogs()), 'the save question');
+  beside();
+  check('a click beside a dialog closes a question, but never one in which something is typed', kept && (await closing) === false && dialogs() === '');
+
+  // Menus with the arrow keys, and Escape for the tools, step by step.
+  const highlight = findButton(dock, 'Highlight')!;
+  highlight.click();
+  await wait(20);
+  press('End');
+  const end = focused();
+  press('ArrowDown');
+  const round = focused();
+  press('ArrowUp');
+  press('ArrowUp');
+  const up = focused();
+  press('Escape');
+  const returned = !document.querySelector('.menu') && document.activeElement === highlight;
+  check('a menu goes with the arrow keys, Home and End, and gives the keyboard back', end === 'Blue' && round === 'Yellow' && up === 'Pink' && returned, JSON.stringify({ end, round, up, returned }));
+  highlight.click();
+  clickButton(document.querySelector('.menu')!, 'Green');
+  const armed = findButton(dock, 'Highlight')!.getAttribute('aria-pressed') === 'true';
+  findButton(dock, 'Highlight')!.click();
+  clickButton(document.querySelector('.menu')!, 'Stop highlighting');
+  const stopped = findButton(dock, 'Highlight')!.getAttribute('aria-pressed') === 'false';
+  clickButton(dock, 'Underline');
+  press('Escape');
+  const away = findButton(dock, 'Underline')?.getAttribute('aria-pressed') === 'false';
+  press('Escape');
+  check('Highlight can be stopped, and Escape puts the tool away, then closes Markup', armed && stopped && away && hasButton(dock, 'Markup'), JSON.stringify({ armed, stopped, away }));
+
+  // A narrow window: every tool is inside the bar and the bar inside the reader.
+  reader.setMode('markup');
+  reader.addRedaction(0, { x: 0.1, y: 0.1, width: 0.2, height: 0.1 });
+  reader.el.style.maxWidth = '552px';
+  await wait(100);
+  const edge = reader.el.getBoundingClientRect();
+  const cut = [...dock.querySelectorAll('button')].filter((b) => {
+    const r = b.getBoundingClientRect();
+    return r.left < edge.left || r.right > edge.right || r.bottom > edge.bottom || r.width < 20;
+  }).length;
+  reader.el.style.maxWidth = '';
+  check('in the smallest window every tool, Undo and Apply are in view', cut === 0 && hasButton(dock, 'Apply 1 redaction') && dock.scrollWidth <= dock.clientWidth + 1, String(cut));
+  reader.dropRedactions();
+  reader.setMode('none');
+  const leaving = reader.close();
+  await until(() => /Save the changes/.test(dialogs()), 'the save question');
+  clickButton(lastDialog(), 'Don’t Save');
+  await leaving;
+
+  // Cancel stops an export; what was written is said.
+  const folder = file.replace(/[\\/][^\\/]+$/, '');
+  await dev.answer({ folder });
+  const exporting = exportImages({ name: 'Stopped export', path: file, bytes: await dev.read(file) });
+  await until(() => !!document.querySelector('.dialog.export'), 'the Export sheet');
+  clickButton(lastDialog(), 'Export');
+  await until(() => /Exporting page (8|12|16) /.test(lastDialog().textContent ?? ''), 'the second pictures', 30);
+  clickButton(lastDialog(), 'Cancel');
+  await exporting;
+  await until(() => /^Export stopped/.test(toastText()), 'the message');
+  const said = Number(/\d+/.exec(toastText())?.[0]);
+  await wait(700);
+  const names = Array.from({ length: 100 }, (_, i) => `Stopped export page ${String(i + 1).padStart(3, '0')}`);
+  const written = (await api.partsExisting(folder, names, 'png')).length;
+  check('Cancel stops Export as Images and says how many pictures were saved', written === said && written >= 4 && written < 40, JSON.stringify({ said, written }));
+
+  // Merge takes every selected file, also one the search hides, in the order they were selected.
+  const [a, b] = [await dev.create('Merge alpha', await blank(200, 200)), await dev.create('Merge beta', await blank(300, 300))];
+  app.show('documents');
+  await app.library.refresh();
+  const search = app.library.el.querySelector('input.search') as HTMLInputElement;
+  clickButton(app.library.el, 'Select');
+  for (const name of ['beta', 'alpha']) {
+    typeInto(search, `merge ${name}`);
+    (app.library.el.querySelector('.card') as HTMLElement).click();
+  }
+  const count = app.library.el.querySelector('.selection-bar')?.textContent ?? '';
+  clickButton(app.library.el.querySelector('.selection-bar')!, 'Merge');
+  const order = [...document.querySelectorAll('.merge-name')].map((n) => n.textContent).join();
+  clickButton(lastDialog(), 'Cancel');
+  clickButton(app.library.el, 'Cancel');
+  typeInto(search, '');
+  check('Merge takes files the search hides, in the order they were selected', /2 selected, including 1 hidden by the search/.test(count) && order === 'Merge beta,Merge alpha', JSON.stringify({ count, order, a, b }));
+
+  // Settings counts a signature that was saved from there.
+  app.show('settings');
+  const row = () => [...app.settings.el.querySelectorAll<HTMLElement>('button.row')].find((r) => /^Signatures/.test(r.textContent ?? ''));
+  await until(() => !!row(), 'the settings');
+  const now = (await api.signatures()).length;
+  row()!.click();
+  await until(() => !!document.querySelector('.signature-pad'), 'the signature pad');
+  const pad = document.querySelector('.signature-pad')!;
+  const r = pad.getBoundingClientRect();
+  pointer(pad, 'pointerdown', r.left + 60, r.top + 60);
+  pointer(pad, 'pointermove', r.left + 160, r.top + 90);
+  pointer(pad, 'pointerup', r.left + 160, r.top + 90);
+  clickButton(lastDialog(), 'Save signature');
+  await until(() => document.querySelectorAll('.signature-item').length === now + 1, 'the saved signature');
+  clickButton(lastDialog(), 'Done');
+  await until(() => row()?.textContent === `Signatures${now + 1} saved`, 'the new number').catch(() => undefined);
+  check('Settings shows the number of signatures after one is saved', row()?.textContent === `Signatures${now + 1} saved`, row()?.textContent ?? '');
+  app.show('documents');
 }

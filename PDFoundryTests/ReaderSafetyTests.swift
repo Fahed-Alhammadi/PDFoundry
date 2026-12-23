@@ -106,7 +106,8 @@ struct ReaderSafetyTests {
         model.selectedAnnotation = nil
         model.finishDrag()
         model.select(at: centre(second))
-        model.moveSelected(toViewRect: view.convert(second.bounds, from: page).offsetBy(dx: 5, dy: 0))
+        model.dragSelected(toViewRect: view.convert(second.bounds, from: page).offsetBy(dx: 5, dy: 0))
+        model.finishDrag()
         model.undo()
         #expect(second.bounds == secondStart)
     }

@@ -7,9 +7,10 @@ import VisionKit
 struct LibraryView: View {
     @Environment(DocumentStore.self) private var store
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(SettingsKey.librarySort) private var sort = LibrarySort.recent
 
-    @State private var path: [URL] = []
+    @State private var job = Job()
     @State private var searchText = ""
     @State private var isSelecting = false
     @State private var selection: Set<URL> = []
@@ -25,58 +26,86 @@ struct LibraryView: View {
     @State private var deleteTargets: [PDFItem] = []
     @State private var errorMessage: String?
     @State private var photosNotice: String?
+    /// What the share sheet is open for.
+    @State private var shared: [URL] = []
     /// The document camera stopped with an error: said once it has closed.
     @State private var scanFailed = false
 
-    /// Larger cards on iPad, where there is room for them.
+    /// Larger cards on iPad, where there is room for them. At the accessibility text sizes a document takes the whole
+    /// width of a phone, so its name isn't cut.
     private var columns: [GridItem] {
+        if typeSize.isAccessibilitySize { return [GridItem(.adaptive(minimum: 300), spacing: 18, alignment: .top)] }
         let minimum: CGFloat = sizeClass == .regular ? 210 : 150
         return [GridItem(.adaptive(minimum: minimum, maximum: minimum + 90), spacing: 18, alignment: .top)]
     }
 
     private var visibleItems: [PDFItem] { store.sorted(sort, matching: searchText) }
-    private var selectedItems: [PDFItem] { visibleItems.filter { selection.contains($0.url) } }
+    /// Everything ticked, also what a search hides just now, in the order of the list.
+    private var selectedItems: [PDFItem] { Self.selected(selection, in: store.sorted(sort, matching: "")) }
+
+    static func selected(_ selection: Set<URL>, in items: [PDFItem]) -> [PDFItem] { items.filter { selection.contains($0.url) } }
+
+    private var isAllSelected: Bool { !visibleItems.isEmpty && visibleItems.allSatisfy { selection.contains($0.url) } }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        @Bindable var store = store
+        NavigationStack(path: $store.path) {
             content
                 .navigationTitle(isSelecting ? selectionTitle : "Documents")
-                .navigationDestination(for: URL.self) { ReaderView(url: $0) }
+                .navigationDestination(for: URL.self) { url in
+                    OpenDocument(url: url)
+                }
                 .searchable(text: $searchText, prompt: "Search documents")
                 .toolbar { toolbar }
                 .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
                 .background(Color(.systemGroupedBackground))
+                .background {
+                    // Not a menu command: the system keeps Command-O there for itself.
+                    if store.path.isEmpty {
+                        KeyboardShortcuts {
+                            Button("Open from Files") { showImporter = true }
+                                .keyboardShortcut("o")
+                        }
+                    }
+                }
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             // Opened where they are: nothing is copied into PDFoundry.
             perform {
                 let opened = try await store.open(urls)
-                if opened.count == 1 { path = opened }
+                if opened.count == 1 { store.path = opened }
             }
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: 30, matching: .images)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
-            perform { photosNotice = try await store.createFromPhotos(items).notice }
+            run("Creating PDF…") { job in
+                photosNotice = try await store.createFromPhotos(items) { job.progress($0, $1) }.notice
+            }
         }
         .fullScreenCover(isPresented: $showScanner, onDismiss: { scanProblem = .after(failed: &scanFailed) }) {
-            DocumentScanner { images in
-                perform { try await store.createFromScan(images) }
+            DocumentScanner { scan in
+                run("Creating PDF…") { job in
+                    try await store.createFromScan(pageCount: scan.pageCount) { job.progress($0, $1) } page: { scan.imageOfPage(at: $0) }
+                }
             } onFail: {
                 scanFailed = true
             }
             .ignoresSafeArea()
         }
+        .sheet(isPresented: Binding(get: { !shared.isEmpty }, set: { if !$0 { finishSharing() } })) {
+            ShareSheet(items: shared)
+        }
         .scanProblemAlert($scanProblem)
         .photosNoticeAlert($photosNotice)
         .sheet(item: Binding(get: { mergeCandidates.map(MergeRequest.init) }, set: { mergeCandidates = $0?.items })) { request in
             MergeSheet(items: request.items) { ordered, name, deleteOriginals in
-                perform {
-                    let url = try await store.merge(ordered, named: name, deleteOriginals: deleteOriginals)
+                run("Merging…") { job in
+                    let url = try await store.merge(ordered, named: name, deleteOriginals: deleteOriginals) { job.progress($0, $1) }
                     endSelection()
-                    path = [url]
+                    store.path = [url]
                 }
             }
         }
@@ -117,11 +146,10 @@ struct LibraryView: View {
             guard let url else { return }
             store.pendingOpen = nil
             endSelection()
-            path = [url]
+            store.show(url)
         }
-        .onChange(of: path) { _, newPath in
-            if newPath.isEmpty { Task { await store.refresh() } }
-        }
+        .onChange(of: store.path) { Task { await store.settleReaders() } }
+        .jobProgress(job)
     }
 
     // MARK: Content
@@ -189,7 +217,7 @@ struct LibraryView: View {
             if isSelecting {
                 toggle(item)
             } else {
-                path.append(item.url)
+                store.path.append(item.url)
             }
         } label: {
             DocumentCell(item: item, isSelecting: isSelecting, isSelected: selection.contains(item.url), isPinned: store.isPinned(item))
@@ -197,7 +225,7 @@ struct LibraryView: View {
         .buttonStyle(.plain)
         .contextMenu {
             if !isSelecting {
-                Button("Open", systemImage: "doc.text") { path.append(item.url) }
+                Button("Open", systemImage: "doc.text") { store.path.append(item.url) }
                 if store.isPinned(item) {
                     Button("Unpin", systemImage: "pin.slash") { store.unpin(item) }
                 } else {
@@ -233,7 +261,7 @@ struct LibraryView: View {
                 }
             }
         }
-        .accessibilityLabel([item.name, store.isPinned(item) ? "Pinned" : nil, item.detail, item.location].compactMap(\.self).joined(separator: ", "))
+        .accessibilityLabel([item.name, store.isPinned(item) ? "Pinned" : nil, item.detail, item.place].compactMap(\.self).joined(separator: ", "))
         .accessibilityAddTraits(selection.contains(item.url) ? .isSelected : [])
     }
 
@@ -243,23 +271,26 @@ struct LibraryView: View {
     private var toolbar: some ToolbarContent {
         if isSelecting {
             ToolbarItem(placement: .topBarLeading) {
-                Button(selection.count == visibleItems.count ? "Deselect All" : "Select All") {
-                    selection = selection.count == visibleItems.count ? [] : Set(visibleItems.map(\.url))
+                Button(isAllSelected ? "Deselect All" : "Select All") {
+                    let visible = Set(visibleItems.map(\.url))
+                    selection = isAllSelected ? selection.subtracting(visible) : selection.union(visible)
                 }
+                .disabled(visibleItems.isEmpty)
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") { endSelection() }
+                    .keyboardShortcut(.cancelAction)
             }
             ToolbarItemGroup(placement: .bottomBar) {
                 Button("Merge", systemImage: "arrow.triangle.merge") { mergeCandidates = selectedItems }
-                    .disabled(selection.count < 2)
+                    .disabled(selectedItems.count < 2)
                 Spacer()
-                // Only documents kept in PDFoundry can be shared from here; files opened in place are shared from Files.
-                ShareLink(items: selectedItems.filter { !$0.isExternal }.map(\.url)) { Label("Share", systemImage: "square.and.arrow.up") }
-                    .disabled(selectedItems.allSatisfy(\.isExternal))
+                Button("Share", systemImage: "square.and.arrow.up") { share(selectedItems) }
+                    .disabled(selectedItems.isEmpty)
                 Spacer()
                 Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = selectedItems }
-                    .disabled(selection.isEmpty)
+                    .disabled(selectedItems.isEmpty)
+                    .keyboardShortcut(.delete)
             }
         } else {
             ToolbarItem(placement: .topBarLeading) {
@@ -289,7 +320,7 @@ struct LibraryView: View {
     // MARK: Actions
 
     private var selectionTitle: String {
-        selection.isEmpty ? "Select Documents" : "\(selection.count) Selected"
+        selectedItems.isEmpty ? "Select Documents" : "\(selectedItems.count) Selected"
     }
 
     private var deleteTitle: String {
@@ -306,6 +337,20 @@ struct LibraryView: View {
         return "This can't be undone."
     }
 
+    /// Shares the ticked documents. A file opened where it lives is shared as a copy, as its own address can't be handed on.
+    private func share(_ items: [PDFItem]) {
+        run("Preparing…") { _ in
+            var files: [URL] = []
+            do {
+                for item in items { files.append(try await store.shareableFile(for: item)) }
+            } catch {
+                files.forEach(TemporaryFiles.remove)
+                throw error
+            }
+            shared = files
+        }
+    }
+
     private func toggle(_ item: PDFItem) {
         if selection.contains(item.url) {
             selection.remove(item.url)
@@ -314,9 +359,19 @@ struct LibraryView: View {
         }
     }
 
+    private func finishSharing() {
+        // Only the copies: a document's own folder is not a temporary one.
+        shared.forEach(TemporaryFiles.remove)
+        shared = []
+    }
+
     private func endSelection() {
         isSelecting = false
         selection = []
+    }
+
+    private func run(_ title: String, _ work: @escaping (Job) async throws -> Void) {
+        job.run(title, work) { errorMessage = $0.localizedDescription }
     }
 
     private func perform(_ work: @escaping () async throws -> Void) {
@@ -343,55 +398,73 @@ struct DocumentCell: View {
     let isSelected: Bool
     var isPinned = false
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            DocumentThumbnail(item: item)
-                .aspectRatio(0.76, contentMode: .fit)
-                .clipShape(.rect(cornerRadius: 12))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 3 : 1)
-                }
-                .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
-                .overlay(alignment: .topLeading) {
-                    if isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(6)
-                            .background(Color.accentColor, in: .circle)
-                            .padding(6)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if isSelecting {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.title2)
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, isSelected ? Color.accentColor : Color.black.opacity(0.25))
-                            .padding(8)
-                    }
-                }
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(2, reservesSpace: true)
-                    .multilineTextAlignment(.leading)
-                Text(item.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let location = item.location {
-                    Label(location, systemImage: "folder")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                HStack(alignment: .top, spacing: 14) {
+                    card.frame(width: 104)
+                    details
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    card
+                    details
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentShape(.rect)
+    }
+
+    private var card: some View {
+        DocumentThumbnail(item: item)
+            .aspectRatio(0.76, contentMode: .fit)
+            .clipShape(.rect(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 3 : 1)
+            }
+            .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
+            .overlay(alignment: .topLeading) {
+                if isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(Color.accentColor, in: .circle)
+                        .padding(6)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, isSelected ? Color.accentColor : Color.black.opacity(0.25))
+                        .padding(8)
+                }
+            }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(item.name)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(typeSize.isAccessibilitySize ? 6 : 2, reservesSpace: !typeSize.isAccessibilitySize)
+                .multilineTextAlignment(.leading)
+            Text(item.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let location = item.place {
+                Label(location, systemImage: "folder")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -400,13 +473,16 @@ struct DocumentThumbnail: View {
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
 
+    private var isWide: Bool { image.map { $0.size.width > $0.size.height } ?? false }
+
     var body: some View {
-        Color.white
+        // A page on its side stands out from the card, which is as high as an upright page.
+        (isWide ? Color(.systemGray5) : .white)
             .overlay {
                 if let image {
                     Image(uiImage: image)
                         .resizable()
-                        .scaledToFill()
+                        .scaledToFit()
                 } else {
                     Image(systemName: item.isLocked ? "lock.doc" : "doc.richtext")
                         .font(.largeTitle)
@@ -568,7 +644,8 @@ func openAppSettings() {
 /// The system document camera. It asks for camera access itself, when the user taps Scan.
 struct DocumentScanner: UIViewControllerRepresentable {
     @Environment(\.dismiss) private var dismiss
-    let onScan: ([UIImage]) -> Void
+    /// The pages are read from the scan one at a time.
+    let onScan: (VNDocumentCameraScan) -> Void
     let onFail: () -> Void
 
     func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
@@ -589,9 +666,8 @@ struct DocumentScanner: UIViewControllerRepresentable {
         }
 
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
-            let images = (0..<scan.pageCount).map { scan.imageOfPage(at: $0) }
             parent.dismiss()
-            if !images.isEmpty { parent.onScan(images) }
+            if scan.pageCount > 0 { parent.onScan(scan) }
         }
 
         func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
@@ -602,5 +678,15 @@ struct DocumentScanner: UIViewControllerRepresentable {
             parent.onFail()
             parent.dismiss()
         }
+    }
+}
+
+/// The open document: a new reader for each, also when one takes another's place.
+private struct OpenDocument: View {
+    @Environment(DocumentStore.self) private var store
+    let url: URL
+
+    var body: some View {
+        ReaderView(url: url, model: store.keptReader(for: url)).id(url).id(store.visit)
     }
 }

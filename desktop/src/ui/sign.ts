@@ -16,7 +16,7 @@ const INKS = [
 /**
  * Shows the saved signatures and the pad. With `onUse`, picking or drawing one hands it over for placing;
  * without it (from Settings) the dialog only manages what is saved. Choose Image takes one from a picture instead:
- * a preview with the paper removed, then the same store and placement as a drawn one.
+ * a preview with the paper removed, then the same store and placement as a drawn one. Resolves when it is closed.
  */
 export async function signatureDialog(onUse?: (signature: Placed) => void, kind: InkKind = 'signature'): Promise<void> {
   const initials = kind === 'initials';
@@ -158,7 +158,9 @@ export async function signatureDialog(onUse?: (signature: Placed) => void, kind:
       onUse ? h('label.check', { for: 'save-signature' }, save, 'Save for next time') : null),
     problem,
   ];
-  const d = dialog(initials ? 'Initials' : onUse ? 'Sign' : 'Signatures', main, [closeButton, useButton], { wide: true });
+  let closed = () => {};
+  const done = new Promise<void>((resolve) => (closed = resolve));
+  const d = dialog(initials ? 'Initials' : onUse ? 'Sign' : 'Signatures', main, [closeButton, useButton], { wide: true, onClose: () => closed() });
   const actions = d.el.querySelector('.dialog-actions')!;
   const showMain = () => {
     d.body.replaceChildren(...main);
@@ -211,4 +213,5 @@ export async function signatureDialog(onUse?: (signature: Placed) => void, kind:
   };
 
   await refresh();
+  await done;
 }

@@ -2,6 +2,125 @@ import PDFKit
 import PencilKit
 import SwiftUI
 
+/// The page view. It keeps the pages clear of the bars, shows a link's page only while links react, and opens the document on
+/// the page last read.
+final class ReaderPDFView: PDFView {
+    var followsLinks: () -> Bool = { true }
+    /// A link was followed.
+    var onJump: (() -> Void)?
+    /// Shows the page the document opens on, once the view has a size.
+    var start: (() -> Void)?
+    /// The height of the tool bar over the bottom of the pages.
+    var barHeight: CGFloat = 0 {
+        didSet { if barHeight != oldValue { layOutInsets() } }
+    }
+
+    /// The part of the view no bar covers.
+    var clearArea: CGRect {
+        bounds.inset(by: UIEdgeInsets(top: safeAreaInsets.top, left: 0, bottom: safeAreaInsets.bottom + barHeight, right: 0))
+    }
+
+    /// Lets the first page come down from under the navigation bar and the last one up from under the tool bar. The scroll
+    /// view's own way counts the bars only when the pages are higher than the whole screen, so the top of a document a little
+    /// shorter than that stayed under the navigation bar. PDFKit puts pages that fit in the middle of what the insets leave.
+    func layOutInsets() {
+        guard let scroll = PDFKitView.Coordinator.scrollView(in: self), !bounds.isEmpty else { return }
+        scroll.contentInsetAdjustmentBehavior = .never
+        let sides = scroll.contentSize.width > bounds.width + 1 ? safeAreaInsets : .zero
+        let top = safeAreaInsets.top
+        // Sideways, PDFKit makes a page as high as the insets leave and puts it in the middle of the whole view, so equal
+        // insets keep it clear of the navigation bar.
+        let bottom = displayDirection == .vertical ? safeAreaInsets.bottom + barHeight : max(top, safeAreaInsets.bottom)
+        let insets = UIEdgeInsets(top: top, left: sides.left, bottom: bottom, right: sides.right)
+        let old = scroll.contentInset
+        guard insets != old else { return }
+        let isAtTop = abs(scroll.contentOffset.y + old.top) < 1
+        scroll.contentInset = insets
+        if isAtTop, !scroll.isTracking, !scroll.isZooming { scroll.contentOffset.y = -insets.top }
+    }
+
+    /// PDFKit brings the top of the page to the top of the view, under the navigation bar.
+    override func go(to page: PDFPage) {
+        super.go(to: page)
+        moveDown(convert(page.bounds(for: .cropBox), from: page).minY)
+    }
+
+    /// Scrolls so that what is at `y` in the view is just below the navigation bar, as far as the pages go.
+    private func moveDown(_ y: CGFloat) {
+        guard let scroll = PDFKitView.Coordinator.scrollView(in: self) else { return }
+        let first = -scroll.contentInset.top
+        let last = max(first, scroll.contentSize.height + scroll.contentInset.bottom - bounds.height)
+        scroll.contentOffset.y = min(max(scroll.contentOffset.y + y - clearArea.minY, first), last)
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        layOutInsets()
+    }
+
+    override func go(to destination: PDFDestination) {
+        guard followsLinks() else { return }
+        super.go(to: destination)
+        onJump?()
+        if let page = destination.page { moveDown(convert(destination.point, from: page).y) }
+    }
+
+    /// The most pixels the picture of one mark may have (about 64 MB in memory).
+    static let maximumMarkPixels: CGFloat = 16_000_000
+
+    /// PDFKit shows some marks (typed text, stamps, signatures) in layers of their own over the page, drawn with one pixel for
+    /// each point of the page, so they looked coarse beside the page's own text. They get as many pixels as the screen has;
+    /// far from what is seen, only as many as the whole page in view needs, so a page full of marks stays small in memory.
+    func sharpenMarks() {
+        guard let documentView, let scroll = PDFKitView.Coordinator.scrollView(in: self), !scroll.isZooming, !scroll.isZoomBouncing else { return }
+        let scale = scaleFactor * traitCollection.displayScale
+        guard scale > 0, scale.isFinite else { return }
+        let far = min(scale, scaleFactorForSizeToFit * traitCollection.displayScale)
+        let near = bounds.insetBy(dx: -bounds.width / 2, dy: -bounds.height / 2)
+        var changed = false
+        func sharpen(_ layer: CALayer) {
+            for part in layer.sublayers ?? [] { sharpen(part) }
+            // Only the marks' layers are enlarged without smoothing.
+            guard layer.magnificationFilter == .nearest, !layer.bounds.isEmpty else { return }
+            let isNear = near.intersects(layer.convert(layer.bounds, to: self.layer))
+            let wanted = min(isNear || far <= 0 ? scale : far, (Self.maximumMarkPixels / (layer.bounds.width * layer.bounds.height)).squareRoot())
+            guard abs(layer.contentsScale - wanted) > 0.001 else { return }
+            layer.contentsScale = wanted
+            layer.setNeedsDisplay()
+            changed = true
+        }
+        sharpen(documentView.layer)
+        // The screen was already updated in this turn, and without another turn the marks stay coarse until the next touch.
+        if changed { CFRunLoopWakeUp(CFRunLoopGetMain()) }
+    }
+
+    private var beforeRest: CFRunLoopObserver?
+
+    /// PDFKit makes the marks' layers whenever it needs them and doesn't tell, so they are looked at before the app comes to
+    /// rest, after the screen was updated.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let beforeRest { CFRunLoopObserverInvalidate(beforeRest) }
+        beforeRest = nil
+        guard window != nil else { return }
+        // Core Animation updates the screen at 2,000,000.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.sharpenMarks() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        beforeRest = observer
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layOutInsets()
+        guard let start, !bounds.isEmpty, document != nil else { return }
+        self.start = nil
+        // After this layout pass, when the pages have their places.
+        DispatchQueue.main.async { start() }
+    }
+}
+
 /// The PDF page view. Reports page changes, selection changes and taps on annotations to the model.
 struct PDFKitView: UIViewRepresentable {
     let model: ReaderModel
@@ -9,8 +128,13 @@ struct PDFKitView: UIViewRepresentable {
     /// The height of the bar over the bottom of the pages.
     var barHeight: CGFloat = 0
 
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
+    func makeUIView(context: Context) -> ReaderPDFView {
+        let view = ReaderPDFView()
+        let index = model.startIndex ?? model.pageIndex
+        view.start = { [weak model] in model?.open(atPage: index) }
+        view.followsLinks = { [weak model] in model?.followsLinks ?? true }
+        view.onJump = { [weak model] in model?.leaveChosenPage() }
+        view.delegate = context.coordinator
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
@@ -45,7 +169,7 @@ struct PDFKitView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: PDFView, context: Context) {
+    func updateUIView(_ view: ReaderPDFView, context: Context) {
         if view.document !== model.document {
             view.document = model.document
         }
@@ -60,17 +184,17 @@ struct PDFKitView: UIViewRepresentable {
             view.displayDirection = direction
             view.autoScales = true
         }
-        // The end of the last page scrolls clear of the bar. Sideways, a page is as high as the view, so nothing scrolls.
-        context.coordinator.setBottomInset(horizontal ? 0 : barHeight, in: view)
+        view.barHeight = barHeight
+        view.layOutInsets()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
-    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+    static func dismantleUIView(_ view: ReaderPDFView, coordinator: Coordinator) {
         coordinator.setSwipeBack(enabled: true, from: view)
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, PDFViewDelegate {
         private let model: ReaderModel
         private var scrollObservation: NSKeyValueObservation?
 
@@ -88,12 +212,11 @@ struct PDFKitView: UIViewRepresentable {
             }
         }
 
-        func setBottomInset(_ inset: CGFloat, in view: PDFView) {
-            guard let scroll = Self.scrollView(in: view), scroll.contentInset.bottom != inset else { return }
-            scroll.contentInset.bottom = inset
+        func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+            model.tapped(link: url)
         }
 
-        private static func scrollView(in view: UIView) -> UIScrollView? {
+        static func scrollView(in view: UIView) -> UIScrollView? {
             for subview in view.subviews {
                 if let scroll = subview as? UIScrollView { return scroll }
                 if let found = scrollView(in: subview) { return found }
@@ -103,6 +226,9 @@ struct PDFKitView: UIViewRepresentable {
 
         @objc func viewportChanged() {
             model.viewportTick &+= 1
+            guard let view = model.pdfView as? ReaderPDFView else { return }
+            view.layOutInsets()
+            model.syncPage(scrolled: Self.scrollView(in: view)?.isDragging ?? false)
         }
 
         weak var boxPan: UIPanGestureRecognizer?
@@ -117,6 +243,10 @@ struct PDFKitView: UIViewRepresentable {
         @objc func dragged(_ recognizer: UIPanGestureRecognizer) {
             guard let view = recognizer.view else { return }
             let point = recognizer.location(in: view)
+            if model.mode == .marking {
+                mark(recognizer.state, at: point)
+                return
+            }
             switch recognizer.state {
             case .began:
                 // The pan is recognised only after the finger has moved: start where it went down.
@@ -131,6 +261,22 @@ struct PDFKitView: UIViewRepresentable {
             default:
                 dragStart = nil
                 model.boxDraft = nil
+            }
+        }
+
+        /// The markup tool selects the text it is dragged over, and marks it when the finger is lifted.
+        private func mark(_ state: UIGestureRecognizer.State, at point: CGPoint) {
+            switch state {
+            case .began:
+                dragStart = touchDown ?? point
+            case .changed:
+                if let dragStart { model.dragMarker(from: dragStart, to: point) }
+            case .ended:
+                if let dragStart { model.finishMarker(from: dragStart, to: point) }
+                dragStart = nil
+            default:
+                dragStart = nil
+                model.pdfView?.clearSelection()
             }
         }
 
@@ -185,21 +331,25 @@ struct PDFKitView: UIViewRepresentable {
     }
 }
 
-/// A transparent PencilKit canvas laid over the page while drawing.
+/// A transparent PencilKit canvas laid over the page while drawing. One finger (or the Pencil) draws; two fingers scroll
+/// and zoom, and the page underneath follows.
 struct DrawingCanvas: UIViewRepresentable {
-    @Binding var drawing: PKDrawing
+    let model: ReaderModel
 
-    func makeUIView(context: Context) -> PKCanvasView {
-        let canvas = PKCanvasView()
+    func makeUIView(context: Context) -> StrokeCanvas {
+        let canvas = StrokeCanvas()
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.drawingPolicy = .anyInput
-        canvas.isScrollEnabled = false
         canvas.contentInsetAdjustmentBehavior = .never
+        canvas.showsVerticalScrollIndicator = false
+        canvas.showsHorizontalScrollIndicator = false
         // Keep ink colours true on the white page in Dark Mode.
         canvas.overrideUserInterfaceStyle = .light
         canvas.tool = PKInkingTool(.pen, color: .black, width: 3)
         canvas.delegate = context.coordinator
+        canvas.onFirstLayout = { [weak coordinator = context.coordinator] in coordinator?.attach($0) }
+        model.strokeUndo = canvas.strokes
 
         let picker = context.coordinator.toolPicker
         picker.addObserver(canvas)
@@ -208,53 +358,210 @@ struct DrawingCanvas: UIViewRepresentable {
         return canvas
     }
 
-    func updateUIView(_ canvas: PKCanvasView, context: Context) {
-        if canvas.drawing != drawing {
-            canvas.drawing = drawing
-        }
-    }
+    func updateUIView(_ canvas: StrokeCanvas, context: Context) {}
 
-    static func dismantleUIView(_ canvas: PKCanvasView, coordinator: Coordinator) {
+    static func dismantleUIView(_ canvas: StrokeCanvas, coordinator: Coordinator) {
         coordinator.toolPicker.setVisible(false, forFirstResponder: canvas)
         coordinator.toolPicker.removeObserver(canvas)
         canvas.resignFirstResponder()
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(drawing: $drawing) }
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    /// A canvas with its own Undo history, which ends with it.
+    final class StrokeCanvas: PKCanvasView {
+        let strokes = UndoManager()
+        var onFirstLayout: ((StrokeCanvas) -> Void)?
+
+        override var undoManager: UndoManager? { strokes }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard !bounds.isEmpty, let attach = onFirstLayout else { return }
+            onFirstLayout = nil
+            attach(self)
+        }
+    }
 
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         let toolPicker = PKToolPicker()
-        private let drawing: Binding<PKDrawing>
+        private let model: ReaderModel
 
-        init(drawing: Binding<PKDrawing>) {
-            self.drawing = drawing
+        /// How the page view was when drawing began. The strokes are kept in the canvas's own space, which is the page
+        /// view's content at that moment, so they stay on the page however it is scrolled or zoomed.
+        private struct Start {
+            let scale: CGFloat
+            let page: PDFPage
+            /// A point of the page, and where it is in the canvas's space.
+            let pagePoint: CGPoint
+            let canvasPoint: CGPoint
+        }
+
+        private var start: Start?
+        private var isFollowing = false
+
+        init(model: ReaderModel) {
+            self.model = model
+        }
+
+        func attach(_ canvas: StrokeCanvas) {
+            guard let view = model.pdfView, let scroll = PDFKitView.Coordinator.scrollView(in: view), let page = view.currentPage else { return }
+            let point = page.bounds(for: .cropBox).origin
+            let shown = view.convert(point, from: page)
+            start = Start(scale: view.scaleFactor, page: page, pagePoint: point,
+                          canvasPoint: CGPoint(x: shown.x + scroll.contentOffset.x, y: shown.y + scroll.contentOffset.y))
+            isFollowing = true
+            canvas.contentSize = scroll.contentSize
+            canvas.contentInset = scroll.adjustedContentInset
+            canvas.minimumZoomScale = min(1, view.scaleFactorForSizeToFit / view.scaleFactor)
+            canvas.maximumZoomScale = max(1, view.maxScaleFactor / view.scaleFactor)
+            canvas.contentOffset = scroll.contentOffset
+            isFollowing = false
+            updateTransform(canvas)
+        }
+
+        /// The page view shows the page where the canvas has it.
+        private func follow(_ canvas: UIScrollView) {
+            guard !isFollowing, let start, let view = model.pdfView, let scroll = PDFKitView.Coordinator.scrollView(in: view) else { return }
+            isFollowing = true
+            defer { isFollowing = false }
+            let scale = start.scale * canvas.zoomScale
+            if abs(view.scaleFactor / scale - 1) > 0.0005 {
+                view.scaleFactor = scale
+                view.layoutIfNeeded()
+            }
+            let wanted = place(in: canvas, of: start), now = view.convert(start.pagePoint, from: start.page)
+            if abs(wanted.x - now.x) > 0.1 || abs(wanted.y - now.y) > 0.1 {
+                scroll.contentOffset = CGPoint(x: scroll.contentOffset.x + now.x - wanted.x, y: scroll.contentOffset.y + now.y - wanted.y)
+            }
+            updateTransform(canvas)
+        }
+
+        /// At rest the page view has the last word (it centres a page smaller than the screen): the strokes go with it.
+        private func settle(_ canvas: UIScrollView) {
+            DispatchQueue.main.async { [self] in
+                guard let start, let view = model.pdfView, !canvas.isTracking, !canvas.isZooming else { return }
+                view.layoutIfNeeded()
+                let drawn = place(in: canvas, of: start), now = view.convert(start.pagePoint, from: start.page)
+                isFollowing = true
+                canvas.contentOffset = CGPoint(x: canvas.contentOffset.x + drawn.x - now.x, y: canvas.contentOffset.y + drawn.y - now.y)
+                isFollowing = false
+                updateTransform(canvas)
+            }
+        }
+
+        private func place(in canvas: UIScrollView, of start: Start) -> CGPoint {
+            CGPoint(x: start.canvasPoint.x * canvas.zoomScale - canvas.contentOffset.x, y: start.canvasPoint.y * canvas.zoomScale - canvas.contentOffset.y)
+        }
+
+        private func updateTransform(_ canvas: UIScrollView) {
+            model.drawingTransform = CGAffineTransform(a: canvas.zoomScale, b: 0, c: 0, d: canvas.zoomScale, tx: -canvas.contentOffset.x, ty: -canvas.contentOffset.y)
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) { follow(scrollView) }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { follow(scrollView) }
+        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { settle(scrollView) }
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle(scrollView) }
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate { settle(scrollView) }
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-            if drawing.wrappedValue != canvasView.drawing {
-                drawing.wrappedValue = canvasView.drawing
-            }
+            model.drawing = canvasView.drawing
+            // PencilKit adds its Undo step after telling about the change.
+            DispatchQueue.main.async { [model] in model.strokesChanged() }
         }
     }
 }
 
-/// Lets the user drag and resize a signature or text box before it is placed on the page.
+/// Moves for VoiceOver, which can't drag: the names of the custom actions and what each does.
+enum Nudge: CaseIterable {
+    case up, down, left, right, larger, smaller
+
+    var title: String {
+        switch self {
+        case .up: "Move Up"
+        case .down: "Move Down"
+        case .left: "Move Left"
+        case .right: "Move Right"
+        case .larger: "Make Larger"
+        case .smaller: "Make Smaller"
+        }
+    }
+
+    /// By a step of `points` on the screen.
+    func delta(_ points: CGFloat) -> CGSize {
+        switch self {
+        case .up: CGSize(width: 0, height: -points)
+        case .down: CGSize(width: 0, height: points)
+        case .left: CGSize(width: -points, height: 0)
+        case .right: CGSize(width: points, height: 0)
+        case .larger, .smaller: .zero
+        }
+    }
+
+    var factor: CGFloat {
+        switch self {
+        case .larger: 1.25
+        case .smaller: 0.8
+        default: 1
+        }
+    }
+
+    var key: KeyEquivalent? {
+        switch self {
+        case .up: .upArrow
+        case .down: .downArrow
+        case .left: .leftArrow
+        case .right: .rightArrow
+        case .larger, .smaller: nil
+        }
+    }
+}
+
+extension View {
+    func nudgeActions(_ allowed: [Nudge] = Nudge.allCases, _ perform: @escaping (Nudge) -> Void) -> some View {
+        accessibilityActions {
+            ForEach(allowed, id: \.self) { nudge in Button(nudge.title) { perform(nudge) } }
+        }
+    }
+}
+
+/// Buttons that are only for a hardware keyboard: nothing on screen, and nothing for VoiceOver.
+struct KeyboardShortcuts<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack { Group { content }.accessibilityHidden(true) }
+            .opacity(0)
+            .frame(width: 0, height: 0)
+    }
+}
+
+/// Lets the user drag and resize a signature, mark or typed text before it is placed on the page.
 struct PlacementOverlay: View {
-    @Binding var placement: Placement
-    /// Where the last item was placed, so the next one starts beside it instead of on top of it.
-    var avoiding: CGRect?
+    let model: ReaderModel
+    let placement: Placement
+
+    /// How large an item without a size of its own starts.
+    static func startSize(aspect: CGFloat, in size: CGSize) -> CGSize {
+        let width = min(size.width * 0.5, 240)
+        return CGSize(width: width, height: width / max(aspect, 0.01))
+    }
+
+    static func startRect(aspect: CGFloat, in size: CGSize, avoiding last: CGRect?) -> CGRect {
+        startRect(startSize(aspect: aspect, in: size), in: CGRect(origin: .zero, size: size), avoiding: last)
+    }
 
     /// Where a new item starts: centred, or, if that covers the last item placed, just below it (or above it when
     /// there's no room below).
-    static func startRect(aspect: CGFloat, in size: CGSize, avoiding last: CGRect?) -> CGRect {
-        let width = min(size.width * 0.5, 240)
-        let height = width / max(aspect, 0.01)
-        var rect = CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+    static func startRect(_ item: CGSize, in area: CGRect, avoiding last: CGRect?) -> CGRect {
+        var rect = CGRect(x: area.midX - item.width / 2, y: area.midY - item.height / 2, width: item.width, height: item.height)
         guard let last, rect.intersects(last) else { return rect }
-        if last.maxY + 12 + height <= size.height {
+        if last.maxY + 12 + item.height <= area.maxY {
             rect.origin.y = last.maxY + 12
-        } else if last.minY - 12 - height >= 0 {
-            rect.origin.y = last.minY - 12 - height
+        } else if last.minY - 12 - item.height >= area.minY {
+            rect.origin.y = last.minY - 12 - item.height
         }
         return rect
     }
@@ -276,38 +583,67 @@ struct PlacementOverlay: View {
                 if !rect.isEmpty {
                     box
                         .frame(width: rect.width, height: rect.height)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 4)
-                                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                        }
+                        .position(x: rect.midX, y: rect.midY)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    // A little room around the item, so the line doesn't cover small text.
+                    RoundedRectangle(cornerRadius: 4)
+                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                        .frame(width: rect.width + 8, height: rect.height + 8)
+                        .position(x: rect.midX, y: rect.midY)
+                        .allowsHitTesting(false)
+                    Color.clear
+                        .frame(width: max(44, rect.width), height: max(44, rect.height))
                         .contentShape(.rect)
                         .gesture(move(in: proxy.size))
-                        .overlay(alignment: .bottomTrailing) {
-                            Circle()
-                                .fill(Color.accentColor)
-                                .frame(width: 26, height: 26)
-                                .overlay {
-                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white)
-                                }
-                                .shadow(radius: 2, y: 1)
-                                .frame(width: 44, height: 44)
-                                .contentShape(.rect)
-                                .offset(x: 22, y: 22)
-                                .gesture(resize(in: proxy.size))
-                                .accessibilityLabel("Resize")
+                        .accessibilityElement()
+                        .accessibilityLabel(spokenName)
+                        .accessibilityValue(model.spokenPlace(of: rect))
+                        .accessibilityHint("Use the actions to move or resize it, then Place.")
+                        .nudgeActions { nudge(by: $0, step: 20, in: proxy.size) }
+                        .position(x: rect.midX, y: rect.midY)
+                    // Beside a small item, so it stays clear of the part that moves it.
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 26, height: 26)
+                        .overlay {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
                         }
-                        .offset(x: rect.minX, y: rect.minY)
-                        .accessibilityLabel("Item to place. Drag to move.")
+                        .shadow(radius: 2, y: 1)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                        .gesture(resize(in: proxy.size))
+                        .accessibilityHidden(true)
+                        .position(x: max(rect.maxX, rect.midX + 30), y: max(rect.maxY, rect.midY + 30))
+                }
+                KeyboardShortcuts {
+                    ForEach(Nudge.allCases.filter { $0.key != nil }, id: \.self) { item in
+                        Button(item.title) { nudge(by: item, step: 2, in: proxy.size) }
+                            .keyboardShortcut(item.key ?? .space, modifiers: [])
+                        Button(item.title) { nudge(by: item, step: 20, in: proxy.size) }
+                            .keyboardShortcut(item.key ?? .space, modifiers: .shift)
+                    }
                 }
             }
             .coordinateSpace(.named(Self.space))
             .onAppear {
-                guard placement.rect.isEmpty else { return }
-                placement.rect = Self.startRect(aspect: placement.aspect, in: proxy.size, avoiding: avoiding)
+                // The bars cover the top and bottom of the screen.
+                model.layPlacement(in: proxy.size, insets: UIEdgeInsets(top: min(120, proxy.size.height * 0.15), left: 0, bottom: min(60, proxy.size.height * 0.1), right: 0))
             }
         }
+    }
+
+    private var spokenName: String {
+        switch placement.content {
+        case .image: "Item to place"
+        case .text(let layout): "Text to place: \(layout.text)"
+        }
+    }
+
+    private func nudge(by nudge: Nudge, step: CGFloat, in size: CGSize) {
+        model.nudgePlacement(nudge.delta(step), factor: nudge.factor, in: size)
     }
 
     @ViewBuilder
@@ -316,14 +652,8 @@ struct PlacementOverlay: View {
         case .image(let image):
             Image(uiImage: image)
                 .resizable()
-        case .text(let text):
-            Text(text)
-                .font(.custom("Helvetica", fixedSize: max(6, placement.rect.height * 0.62)))
-                .foregroundStyle(.black)
-                .lineLimit(1)
-                .minimumScaleFactor(0.3)
-                .padding(.horizontal, 3)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        case .text(let layout):
+            TypedTextPreview(layout: layout)
         }
     }
 
@@ -335,7 +665,7 @@ struct PlacementOverlay: View {
                 var rect = start.offsetBy(dx: value.translation.width, dy: value.translation.height)
                 rect.origin.x = min(max(rect.origin.x, 0), max(0, size.width - rect.width))
                 rect.origin.y = min(max(rect.origin.y, 0), max(0, size.height - rect.height))
-                placement.rect = rect
+                model.placement?.rect = rect
             }
             .onEnded { _ in dragStart = nil }
     }
@@ -345,9 +675,25 @@ struct PlacementOverlay: View {
             .onChanged { value in
                 let start = resizeStart ?? placement.rect
                 resizeStart = start
-                let width = min(max(44, start.width + value.translation.width), size.width - start.minX)
-                placement.rect = CGRect(x: start.minX, y: start.minY, width: width, height: width / placement.aspect)
+                let smallest = min(start.width, max(6, 6 * placement.aspect))
+                let width = min(max(smallest, start.width + value.translation.width), max(smallest, size.width - start.minX))
+                model.placement?.rect = CGRect(x: start.minX, y: start.minY, width: width, height: width / placement.aspect)
             }
             .onEnded { _ in resizeStart = nil }
+    }
+}
+
+/// Typed text as it will be drawn on the page, filling the view.
+struct TypedTextPreview: View {
+    let layout: TypedTextLayout
+
+    var body: some View {
+        Canvas { context, size in
+            context.withCGContext { cg in
+                cg.translateBy(x: 0, y: size.height)
+                cg.scaleBy(x: 1, y: -1)
+                layout.draw(in: size, context: cg)
+            }
+        }
     }
 }

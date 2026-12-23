@@ -39,14 +39,6 @@ nonisolated enum Compress {
     /// The compressed file's bytes, or nil when it would not be at least 5% smaller. A protected file needs its
     /// password (full access), and the result keeps it.
     @concurrent
-    static func run(_ url: URL, password: String?, level: Level = .smaller) async throws -> Data? {
-        let name = url.deletingPathExtension().lastPathComponent
-        guard let data = await FileAccess.readCoordinated(url) else { throw PDFoundryError.unreadable(name) }
-        return try compress(data, password: password, level: level, name: name)
-    }
-
-    /// The same, for a file already read into memory.
-    @concurrent
     static func run(data: Data, password: String?, level: Level, name: String) async throws -> Data? {
         try compress(data, password: password, level: level, name: name)
     }
@@ -57,7 +49,7 @@ nonisolated enum Compress {
         // Image streams of an encrypted file are encrypted: work on a plain copy, and protect the result again.
         let plain: Data
         if source.isEncrypted {
-            guard let copy = PDFOperations.unencrypted(source).dataRepresentation() else { throw PDFoundryError.writeFailed }
+            guard let copy = try PDFOperations.unencrypted(source).dataRepresentation() else { throw PDFoundryError.writeFailed }
             plain = copy
         } else {
             plain = data
@@ -71,8 +63,9 @@ nonisolated enum Compress {
         // An image never needs more pixels than cover the largest page at the level's resolution.
         let maximumSide = max(64, longest / 72 * level.dpi)
 
-        let replacements = ImageObjects.find(in: plain).compactMap { image in
-            image.recompressed(maximumSide: maximumSide, quality: level.quality)
+        let replacements = try ImageObjects.find(in: plain).compactMap { image in
+            try Task.checkCancellation()
+            return image.recompressed(maximumSide: maximumSide, quality: level.quality)
         }
         guard !replacements.isEmpty else { return nil }
         guard let updated = ImageObjects.update(plain, replacing: replacements),

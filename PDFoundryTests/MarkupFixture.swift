@@ -67,6 +67,25 @@ enum MarkupFixture {
         model.commitPlacement()
     }
 
+    /// Moves or resizes the selected mark to `bounds` (page space), as a drag in the view does.
+    static func drag(_ model: ReaderModel, to bounds: CGRect) {
+        guard let selected = model.selectedAnnotation, let view = model.pdfView else { return }
+        model.dragSelected(toViewRect: view.convert(bounds, from: selected.page))
+        model.finishDrag()
+    }
+
+    /// Whether two boxes are the same but for rounding.
+    static func same(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.01 && abs(a.minY - b.minY) < 0.01 && abs(a.width - b.width) < 0.01 && abs(a.height - b.height) < 0.01
+    }
+
+    /// A PDF with one page per picture, made as a scan is.
+    static func picturePDF(_ pictures: [UIImage], in folder: URL) async throws -> URL {
+        let url = folder.appending(path: "Pictures-\(UUID().uuidString).pdf")
+        _ = try await PicturePDF.write(count: pictures.count, to: url) { pictures[$0] }
+        return url
+    }
+
     /// Selects the text `word` on `page` in the view, as a long press does.
     static func select(_ word: String, on page: PDFPage, in view: PDFView, model: ReaderModel) {
         let text = page.string ?? ""
