@@ -142,18 +142,27 @@ export async function renderFormLayer(doc: PDFDocumentProxy, index: number, cont
 const TEXT_LAYOUT_SCALE = 20;
 
 /**
+ * Web views have a largest font size, and text laid out beyond it comes out too small. The lowest is 10000 device
+ * pixels (WebView2); this stays well below it. Large text needs less enlarging: the rounding hardly shows there.
+ */
+const LARGEST_LAYOUT_FONT = 8000;
+
+/**
  * Lays the page's text over its picture as invisible, selectable text (pdf.js's text layer), so the user can select
  * words to mark up or copy. `container` gets the class "textLayer" and fills the page box; the page box must set
- * --total-scale-factor to its CSS pixels per point. Returns how many pieces of text the page has (0 = a scan).
+ * --total-scale-factor to its CSS pixels per point, which is also given as `pixelsPerPoint`. Returns how many pieces of text the page has (0 = a scan).
  */
-export async function renderTextLayer(doc: PDFDocumentProxy, index: number, container: HTMLElement): Promise<number> {
+export async function renderTextLayer(doc: PDFDocumentProxy, index: number, container: HTMLElement, pixelsPerPoint: number): Promise<number> {
   const page = await doc.getPage(index + 1);
   const content = await page.getTextContent();
   container.classList.add('textLayer');
-  // The viewport's scale is only the size pdf.js measures the text at.
-  const layer = new pdfjs.TextLayer({ textContentSource: content, container, viewport: page.getViewport({ scale: TEXT_LAYOUT_SCALE }) });
+  // pdf.js measures the text at the viewport's scale (without the zoom) and the layer shows it with the zoom.
+  const tallest = content.items.reduce((most, item) => ('str' in item ? Math.max(most, Math.hypot(item.transform[2], item.transform[3])) : most), 1);
+  const largest = tallest * Math.max(1, pixelsPerPoint) * (window.devicePixelRatio || 1);
+  const enlarge = Math.max(1, Math.min(TEXT_LAYOUT_SCALE, LARGEST_LAYOUT_FONT / largest));
+  const layer = new pdfjs.TextLayer({ textContentSource: content, container, viewport: page.getViewport({ scale: enlarge }) });
   const smallest = parseFloat(container.style.getPropertyValue('--min-font-size')) || 1; // the web view's own limit, set by pdf.js
-  container.style.setProperty('--min-font-size', String(Math.max(smallest, TEXT_LAYOUT_SCALE)));
+  container.style.setProperty('--min-font-size', String(Math.max(smallest, enlarge)));
   await layer.render();
   return content.items.filter((item) => 'str' in item && item.str.trim()).length;
 }
