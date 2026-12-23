@@ -405,6 +405,9 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   check('removing a file from the list leaves the file alone', !card() && same(await onDisk(), afterHighlight));
 }
 
+/** A line of ordinary size on page 1 of the markup sample: small text shows best when the text layer is off. */
+const SMALL_LINE = { text: 'The tenant agrees to pay the monthly rent on or before the first day of each month, to keep the', x: 56, y: 300, size: 11 };
+
 /** Three pages: words to mark up, the same on a page turned 90 degrees, and a scanned-looking page with no text. */
 async function markupSample(): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -413,6 +416,7 @@ async function markupSample(): Promise<Uint8Array> {
   for (const [line, y] of [['Highlight Bravo here', 660], ['Underline Delta here', 560], ['Strike Echo here', 460]] as const) {
     first.drawText(line, { x: 72, y, size: 36, font, color: rgb(0, 0, 0) });
   }
+  first.drawText(SMALL_LINE.text, { x: SMALL_LINE.x, y: SMALL_LINE.y, size: SMALL_LINE.size, font, color: rgb(0, 0, 0) });
   const turned = doc.addPage([612, 792]);
   turned.drawText('Turned Foxtrot page', { x: 72, y: 660, size: 36, font, color: rgb(0, 0, 0) });
   turned.setRotation(degrees(90));
@@ -512,6 +516,34 @@ async function modesTest(check: (name: string, pass: boolean, detail?: string) =
     await wait(100);
   };
   clickButton(dock, 'Markup');
+
+  // Selected words in a long line of small text lie over the drawn words at any zoom. Where they are drawn comes from
+  // the font's own widths. (WebKitGTK rounds letter widths to whole pixels: they were up to three letters off.)
+  {
+    const font = await (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
+    const measure = (text: string) => font.widthOfTextAtSize(text, SMALL_LINE.size);
+    const off: Record<string, number> = {};
+    const rezoom = async (zoom: () => void) => {
+      const old = pageAt(0).querySelector('.textLayer');
+      zoom();
+      await until(() => !!pageAt(0).querySelector('.textLayer') && pageAt(0).querySelector('.textLayer') !== old, 'the text at another zoom');
+    };
+    for (const zoom of [1, 0.8, 1.7]) {
+      if (zoom !== 1) await rezoom(() => app.reader.zoomBy(zoom));
+      for (const word of ['tenant', 'monthly rent', 'before', 'keep']) {
+        await select(word, 0);
+        const drawn = pageAt(0).getBoundingClientRect();
+        const box = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+        const left = SMALL_LINE.x + measure(SMALL_LINE.text.slice(0, SMALL_LINE.text.indexOf(word)));
+        const points = 612 / drawn.width;
+        off[`${word} at ${zoom}`] = Math.max(Math.abs((box.left - drawn.left) * points - left), Math.abs((box.right - drawn.left) * points - left - measure(word)));
+      }
+    }
+    check('selected words lie over the drawn words at any zoom', Object.values(off).every((o) => o < 3), JSON.stringify(off));
+    window.getSelection()?.removeAllRanges();
+    pageAt(0).scrollIntoView();
+    await rezoom(() => app.reader.zoomFit());
+  }
 
   // Highlight: select first, then choose a colour.
   let before = readerData();

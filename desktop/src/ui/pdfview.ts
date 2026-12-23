@@ -135,6 +135,13 @@ export async function renderFormLayer(doc: PDFDocumentProxy, index: number, cont
 }
 
 /**
+ * How much larger than shown the text layer is laid out (its CSS scales it back down). WebKitGTK on Linux rounds the
+ * width of every letter to whole pixels: at the size shown, that added up to several letters over a line, so a
+ * selection and its highlight sat beside the words. At this size the rounding is too small to see.
+ */
+const TEXT_LAYOUT_SCALE = 20;
+
+/**
  * Lays the page's text over its picture as invisible, selectable text (pdf.js's text layer), so the user can select
  * words to mark up or copy. `container` gets the class "textLayer" and fills the page box; the page box must set
  * --total-scale-factor to its CSS pixels per point. Returns how many pieces of text the page has (0 = a scan).
@@ -143,7 +150,11 @@ export async function renderTextLayer(doc: PDFDocumentProxy, index: number, cont
   const page = await doc.getPage(index + 1);
   const content = await page.getTextContent();
   container.classList.add('textLayer');
-  await new pdfjs.TextLayer({ textContentSource: content, container, viewport: page.getViewport({ scale: 1 }) }).render();
+  // The viewport's scale is only the size pdf.js measures the text at.
+  const layer = new pdfjs.TextLayer({ textContentSource: content, container, viewport: page.getViewport({ scale: TEXT_LAYOUT_SCALE }) });
+  const smallest = parseFloat(container.style.getPropertyValue('--min-font-size')) || 1; // the web view's own limit, set by pdf.js
+  container.style.setProperty('--min-font-size', String(Math.max(smallest, TEXT_LAYOUT_SCALE)));
+  await layer.render();
   return content.items.filter((item) => 'str' in item && item.str.trim()).length;
 }
 
