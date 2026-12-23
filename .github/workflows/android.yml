@@ -13,7 +13,7 @@ on:
   push:
     branches: [main]
     tags: ["android-[0-9]*"]
-    paths: &paths ["android/**", ".github/workflows/android.yml", ".github/scripts/smoke-android.sh"]
+    paths: &paths ["android/**", ".github/workflows/android.yml", ".github/scripts/smoke-android.sh", ".github/scripts/test-android.sh"]
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -70,27 +70,16 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          target: google_apis
+          # Android without Google's apps: they keep a new emulator busy for minutes, and PDFoundry does not need them.
+          target: default
           # A phone of today: without a profile the screen is 320 x 640 pixels, and the tests touch points outside it.
           profile: medium_phone
           cores: 4
           ram-size: 4096M
           working-directory: android
-          # The emulator's own "System UI isn't responding" must not cover the app. A crash still fails the test.
           script: |
-            adb shell settings put global hide_error_dialogs 1
-            ./gradlew :app:connectedDebugAndroidTest
+            ../.github/scripts/test-android.sh
             ../.github/scripts/smoke-android.sh app/build/outputs/apk/release/app-release.apk
-      - name: Which tests failed
-        if: failure()
-        working-directory: android
-        run: |
-          find app/build/outputs/androidTest-results -name 'TEST-*.xml' -print0 2>/dev/null | xargs -0 -r python3 -c '
-          import sys, xml.etree.ElementTree as xml
-          for file in sys.argv[1:]:
-              for case in xml.parse(file).iter("testcase"):
-                  for failure in case.findall("failure"):
-                      print(case.get("classname"), case.get("name"), (failure.text or "")[:600], sep="\n", end="\n\n")'
 
   publish:
     needs: test
