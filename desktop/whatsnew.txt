@@ -1,4 +1,12 @@
-PDFoundry 3.0.2 for Mac, Windows and Linux:
+PDFoundry 3.1.0 for Mac, Windows and Linux:
+• Check files you shared: a PDF made with Extract Pages or Split, or saved after deleting pages, could still contain text or pictures of the pages you left out. If you sent such a file to keep those pages private, make it again from the original.
+• Read more easily: small pictures of the pages beside the document, a zoom menu, Go to Page, links that work, and documents that open again on the page you last read.
+• Text you add can have several lines, a size and a color, and you can edit it after placing it.
+• Search goes from match to match and finds phrases that go over two lines.
+• The open document stays open in the side bar while you look at Recent, Tools or Settings.
+Bug fixes and performance improvements.
+
+From 3.0.2:
 • Linux: selecting, highlighting or redacting text now covers exactly the words you chose. Before, it could sit a few letters beside them. If you redacted selected text on Linux, check those documents.
 
 From 3.0.1:

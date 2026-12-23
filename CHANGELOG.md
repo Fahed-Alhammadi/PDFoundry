@@ -4,9 +4,15 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 ## Unreleased
 
+Nothing yet.
+
+## Desktop 3.1.0, Android 1.4.0, iOS 1.1.0 TestFlight build (2026-12-24)
+
 **A full review of all three apps: safer page removal, safer saving, and many things that were missing.**
 
 **Check files you shared (Android and computer):** in earlier versions, a PDF made with **Extract Pages** or **Split**, or saved after deleting pages, could still contain text or pictures of the pages you left out. They were not visible, but could be found inside the file. If you sent such a file to keep those pages private, make it again from the original with the new version. On iPhone and iPad, only the title of a deleted page could stay in the table of contents.
+
+**Before you update (Android):** documents and signatures are no longer part of Google's cloud backup. If you relied on it, use **Share** to keep copies elsewhere.
 
 All apps
 

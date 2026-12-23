@@ -1,6 +1,6 @@
 [package]
 name = "pdfoundry"
-version = "3.0.2"
+version = "3.1.0"
 description = "Read, merge, edit and sign PDFs on your computer"
 authors = ["Fahed Alhammadi"]
 license = "MIT"
