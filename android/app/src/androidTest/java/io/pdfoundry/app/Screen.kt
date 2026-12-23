@@ -24,6 +24,7 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
     init {
         // As with a finger: after a key press, Android would give the first text field the focus.
         InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        closeEmulatorMessage()
         if (content != null) scenario.onActivity { it.setContent { PDFoundryTheme(Appearance.Light, content) } }
         settle()
     }
@@ -36,10 +37,19 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
     private fun nodes(node: AccessibilityNodeInfo? = automation.rootInActiveWindow): List<AccessibilityNodeInfo> =
         if (node == null) emptyList() else listOf(node) + (0 until node.childCount).flatMap { nodes(node.getChild(it)) }
 
+    /** A busy emulator may say that its own System UI hangs, over the app. Only that message is closed: one about PDFoundry stays and fails the test. */
+    private fun closeEmulatorMessage() {
+        val shown = nodes()
+        if (shown.none { it.text?.toString() == "System UI isn't responding" }) return
+        shown.firstOrNull { it.text?.toString() == "Wait" }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        SystemClock.sleep(500)
+    }
+
     /** The first element whose text or description contains [text], once it is there; null after a while. */
     fun find(text: String, wait: Long = 5000): AccessibilityNodeInfo? {
         val deadline = SystemClock.uptimeMillis() + wait
         do {
+            closeEmulatorMessage()
             val shown = nodes().filter { it.isVisibleToUser }
             fun says(it: AccessibilityNodeInfo) = it.text?.contains(text) == true || it.contentDescription?.contains(text) == true
             // Android hands out what it read before: asked again, so it is how it looks now.
