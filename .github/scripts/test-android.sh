@@ -35,6 +35,7 @@ if [ "$count" -eq 0 ] || [ "$count" -gt 5 ]; then
   exit 1
 fi
 
+adb logcat -d -v time | grep -E 'I/Screen|ANR in|TestRunner: failed' | tail -60
 echo "::warning::Failed once on the emulator, run again: $(tr '\n' ' ' <<< "$failed")"
 adb install -r -g "$apks/debug/app-debug.apk"
 adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
@@ -42,6 +43,7 @@ for test in $failed; do
   answer=$(adb shell am instrument -w -e class "$test" "$package.test/androidx.test.runner.AndroidJUnitRunner" < /dev/null)
   if ! grep -q '^OK (1 test)' <<< "$answer"; then
     echo "$answer"
+    adb logcat -d -v time | grep -E 'I/Screen|ANR in' | tail -20
     echo "::error::$test failed twice."
     exit 1
   fi

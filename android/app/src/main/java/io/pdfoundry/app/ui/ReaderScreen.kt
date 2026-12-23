@@ -1399,7 +1399,10 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     ) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
         state.held?.let { reason -> HeldNotice(reason, enabled = !state.busy) { state.recheckHeld() } }
-        matches?.let { found -> MatchBar(found, onStep = { show(found.moved(it)) }, onSearch = { showSearch = true }, onClose = { matches = null }) }
+        matches?.let { found -> MatchBar(found, onStep = { step ->
+            // From the match shown now: a second quick tap may come before the first one is drawn.
+            matches?.let { show(it.moved(step)) }
+        }, onSearch = { showSearch = true }, onClose = { matches = null }) }
         Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             val source = state.source
             when {

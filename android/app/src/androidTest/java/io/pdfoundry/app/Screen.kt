@@ -4,6 +4,7 @@ import android.app.UiAutomation
 import android.graphics.PointF
 import android.graphics.Rect
 import android.os.SystemClock
+import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -32,17 +33,21 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
     fun settle() {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         SystemClock.sleep(400)
+        // A slow emulator needs longer to draw: until nothing has changed for a moment. A turning wheel never rests.
+        runCatching { automation.waitForIdle(300, 5_000) }
     }
 
     private fun nodes(node: AccessibilityNodeInfo? = automation.rootInActiveWindow): List<AccessibilityNodeInfo> =
         if (node == null) emptyList() else listOf(node) + (0 until node.childCount).flatMap { nodes(node.getChild(it)) }
 
-    /** A busy emulator may say that its own System UI hangs, over the app. Only that message is closed: one about PDFoundry stays and fails the test. */
+    /** A busy emulator may say that one of its own parts hangs, over the app. Those messages are closed; one about PDFoundry stays and fails the test. */
     private fun closeEmulatorMessage() {
-        val shown = nodes()
-        if (shown.none { it.text?.toString() == "System UI isn't responding" }) return
-        shown.firstOrNull { it.text?.toString() == "Wait" }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        SystemClock.sleep(500)
+        repeat(5) {
+            val shown = nodes()
+            if (shown.none { it.text?.endsWith("isn't responding") == true && !it.text.contains("PDFoundry") }) return
+            shown.firstOrNull { it.text?.toString() == "Wait" }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            SystemClock.sleep(500)
+        }
     }
 
     /** The first element whose text or description contains [text], once it is there; null after a while. */
@@ -56,6 +61,8 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
             (shown.firstOrNull { it.text?.toString() == text } ?: shown.firstOrNull(::says))?.takeIf { it.refresh() && says(it) }?.let { return it }
             SystemClock.sleep(100)
         } while (SystemClock.uptimeMillis() < deadline)
+        // For the log of a test that fails: what was there instead.
+        if (wait >= 1000) Log.i("Screen", "no “$text”, only ${nodes().mapNotNull { it.text ?: it.contentDescription }}")
         return null
     }
 
@@ -85,6 +92,13 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
 
     fun tap(x: Float, y: Float) {
         fingers(listOf(listOf(PointF(x, y))))
+        settle()
+    }
+
+    /** Taps [times] times, faster than a slow phone draws. */
+    fun quickTaps(text: String, times: Int) {
+        val at = bounds(text)
+        repeat(times) { fingers(listOf(listOf(PointF(at.exactCenterX(), at.exactCenterY())))) }
         settle()
     }
 
