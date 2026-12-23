@@ -149,8 +149,11 @@ class DocumentCareTest {
         val working = runBlocking { store.open(listOf(Uri.fromFile(real))).single() }
         val first = reader(working)
         outside.writeDelay = 1_500
-        first.edit { PdfEngine.addBlankPage(it, 0) }
-        first.close()
+        // On the main thread, as in the app: there the change has its turn before the document is opened again.
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            first.edit { PdfEngine.addBlankPage(it, 0) }
+            first.close()
+        }
 
         val second = reader(working)
         assertEquals("the earlier change is there", 2, second.pageCount)
