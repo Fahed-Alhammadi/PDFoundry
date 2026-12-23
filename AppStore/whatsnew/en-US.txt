@@ -8,19 +8,17 @@ Please try:
 • Tools tab: Scan, Create from Photos, Merge, Split, Extract Pages, Compress, Export as Images, Protect with Password, Make Searchable, Page Numbers and Watermark.
 
 New in this build:
-• Every Markup, Fill & Sign and Pages tool is now on screen with its name. Nothing is inside a More menu any more. Please try it on your device and tell us if a name is cut off.
-• Scan Document and Contents are always listed, and say so when they can't be used.
-• A new sample document with a form, a scanned page and a table of contents. It appears once in Documents; the old one stays.
-• Fixed: Contents led to the wrong page after Redact or Make Searchable.
-• Fixed: Make Searchable could not be started for a scanned page that was on screen. Please try it on a scan.
-• Export as Images says when Photos access is off.
-• PDFs made from photos or scans now have normal page sizes. Please try Create from Photos or Scan, then Page Numbers, Compress and Make Searchable.
-• Fixed: Pages > Extract on a password-protected PDF now keeps the password.
-• Fixed: Compress could crash on a damaged PDF.
-• The app now says when a photo was left out, a scan failed or a page couldn't be redacted.
-• Settings has your saved initials next to your signatures.
-• Fixed: tapping Black or Blue now also changes what you have already drawn of a signature or initials.
-• Fixed: a signature, text or mark you place now follows your finger exactly, when you move it and when you resize it.
+• Fixed on iOS 27: nothing could be chosen in the Highlight and Shapes menus. Please try a highlight color and a shape.
+• Tap the page counter to go to a page. A document opens again on the page you last read.
+• Text can have several lines, a size and a color. Tap it after placing it, then Edit.
+• Text, signatures, dates and check marks are now as sharp as the page. Please zoom in on one on your device.
+• Pages: move several pages at once, undo, and add pages from another PDF, photos or a scan.
+• Links in a PDF work. A web or mail address is shown in full and asks before it opens.
+• Share and Print ask about redaction boxes that are not applied yet. Please draw a box and tap Share.
+• Draw has Undo and Redo, and two fingers scroll and zoom.
+• New initials start small. If your last edits can't be saved, PDFoundry says so and lets you go back to them.
+• Highlight, Underline and Strikethrough stay on until you are done.
+• VoiceOver can move and resize marks and reads the names of form fields. Please tell us if something is not read out.
 
 Also in 1.1.0: a new About screen, safer saving (PDFoundry asks before overwriting a file another app changed), Redo, Contents, Document Info, pinned documents and Crop.
 
