@@ -472,7 +472,8 @@ private fun DocumentCard(
     onPin: () -> Unit = {}
 ) {
     var menu by remember { mutableStateOf(false) }
-    Column(modifier.clip(RoundedCornerShape(12.dp)).semantics { contentDescription = listOfNotNull(item.name, item.detail, item.location, if (item.unsaved) "Not saved" else null).joinToString(", ") }) {
+    // Only the picture has rounded corners: rounding the whole card cut into the text at its bottom left.
+    Column(modifier.semantics { contentDescription = listOfNotNull(item.name, item.detail, item.location, if (item.unsaved) "Not saved" else null).joinToString(", ") }) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.76f).clip(RoundedCornerShape(12.dp)).background(Color.White)
                 .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))

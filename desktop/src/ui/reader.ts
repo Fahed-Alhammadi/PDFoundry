@@ -706,8 +706,9 @@ export class Reader {
       page.querySelector('canvas.sheet')?.replaceWith(fresh); // swapped in when ready, so a redraw never flashes blank
       // The selectable text over the picture, sized by the page box's pixels per point.
       const layer = h('div');
-      page.style.setProperty('--total-scale-factor', String(page.clientWidth / this.sizes[index].width));
-      const pieces = await renderTextLayer(doc, index, layer);
+      const pixelsPerPoint = page.clientWidth / this.sizes[index].width;
+      page.style.setProperty('--total-scale-factor', String(pixelsPerPoint));
+      const pieces = await renderTextLayer(doc, index, layer, pixelsPerPoint);
       // A newer paint of this page (a zoom, a change) may have replaced the picture meanwhile; its own text layer wins.
       if (doc !== this.doc || !fresh.isConnected) return;
       page.querySelector('.textLayer')?.remove();
