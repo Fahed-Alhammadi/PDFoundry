@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 9 to 11: only the settings go to a cloud backup. Documents, signatures and the list go to a new
+     phone when the old one is copied to it directly. -->
+<full-backup-content>
+    <include domain="sharedpref" path="settings.xml" />
+    <include domain="sharedpref" path="library.xml" requireFlags="deviceToDeviceTransfer" />
+    <include domain="file" path="." requireFlags="deviceToDeviceTransfer" />
+    <exclude domain="file" path="tesseract" />
+</full-backup-content>

@@ -13,6 +13,8 @@ nonisolated struct PDFItem: Identifiable, Hashable, Sendable {
     /// Where the file lives when it is not in PDFoundry's own folder, for example "iCloud Drive › Contracts".
     /// Nil for documents kept in PDFoundry.
     var location: String?
+    /// The folder inside PDFoundry's own folder the document is in ("Invoices/2026"); nil at the top.
+    var folder: String?
     /// The file is in iCloud and not on this device yet. It downloads when it is opened.
     var needsDownload = false
     /// For a file opened in place: the id of its saved link, which stays the same when the file is moved or renamed.
@@ -25,6 +27,11 @@ nonisolated struct PDFItem: Identifiable, Hashable, Sendable {
 
     /// Opened in place from the Files app, not copied into PDFoundry.
     var isExternal: Bool { location != nil }
+
+    /// Where the file is, when that isn't simply PDFoundry.
+    var place: String? {
+        location ?? folder.map { DocumentStore.place(inFolder: $0) }
+    }
 
     var detail: String {
         if needsDownload { return "In iCloud" }
@@ -53,7 +60,7 @@ struct OpenFailure: Equatable {
     let reason: String
 }
 
-/// The library: every PDF in the app's Documents folder (also visible in the Files app), plus files that were
+/// The library: every PDF in the app's Documents folder and the folders in it (also visible in the Files app), plus files that were
 /// opened where they live (iCloud Drive, another folder) and are edited in place without being copied.
 @Observable
 final class DocumentStore {
@@ -65,6 +72,57 @@ final class DocumentStore {
     var openFailure: OpenFailure?
     /// The tool to open on top of `pendingOpen` (Page Numbers, Watermark, Make Searchable, Redact from Tools).
     @ObservationIgnored private var pendingTool: (url: URL, tool: ReaderTool)?
+
+    // MARK: The document on screen
+
+    /// The Documents tab's navigation: the document open in the reader, or nothing.
+    var path: [URL] = []
+    /// Goes up when the open document is replaced by a new reader of the same file, which `path` can't say.
+    private(set) var visit = 0
+    /// A document waiting for the open one to be closed, which has something to ask first.
+    @ObservationIgnored private(set) var waitingOpen: URL?
+
+    /// Shows a document. If another one is open with redaction boxes waiting or edits that aren't in its file, it asks
+    /// about them first, and this one opens after the answer.
+    func show(_ url: URL) {
+        if let open = path.last {
+            let reader = readers.last { $0.openedURL == open }
+            // After Save a Copy the reader shows the copy, not the file it was opened for.
+            guard (reader?.url ?? open).standardizedFileURL != url.standardizedFileURL else { return }
+            if let reader {
+                reader.finishMode()
+                if reader.mustAskBeforeLeaving {
+                    waitingOpen = url
+                    reader.wantsToLeave = true
+                    return
+                }
+            }
+        }
+        present(url)
+    }
+
+    private func present(_ url: URL) {
+        guard let open = path.last, open.standardizedFileURL == url.standardizedFileURL else {
+            path = [url]
+            return
+        }
+        readers.last { $0.openedURL == open }?.followFile()
+        visit += 1
+    }
+
+    /// Opens the waiting document, if there is one.
+    func openWaiting() -> Bool {
+        guard let next = waitingOpen else { return false }
+        waitingOpen = nil
+        present(next)
+        return true
+    }
+
+    /// The open document stays: nothing waits for it any more.
+    func stay() {
+        waitingOpen = nil
+        pendingTool = nil
+    }
 
     /// Shows the document in the reader with `tool` on top.
     func open(_ url: URL, with tool: ReaderTool) {
@@ -89,11 +147,16 @@ final class DocumentStore {
     /// The pinned files, in the order they were pinned (see `pinKey`).
     private let pinsFile: URL
 
+    /// The page each document was last read on (see `lastPage`).
+    private let pagesFile: URL
+
     init(directory: URL = URL.documentsDirectory, linksFile: URL? = nil, copyRoots: [URL]? = nil, pinsFile: URL? = nil) {
         self.directory = directory
         self.linksFile = linksFile ?? URL.applicationSupportDirectory.appending(path: "OpenedFiles.json")
         self.copyRoots = copyRoots ?? [URL(filePath: NSHomeDirectory())]
         self.pinsFile = pinsFile ?? URL.applicationSupportDirectory.appending(path: "PinnedFiles.json")
+        pagesFile = self.pinsFile.deletingLastPathComponent().appending(path: "LastPages.json")
+        lastPages = (try? JSONDecoder().decode([String: Int].self, from: Data(contentsOf: pagesFile))) ?? [:]
         pinned = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: self.pinsFile))) ?? []
     }
 
@@ -110,7 +173,7 @@ final class DocumentStore {
         refreshCount += 1
         let turn = refreshCount
         let kept = await Self.scan(directory)
-        let (linked, dead, renewed) = await Self.resolve(links)
+        let (linked, dead, renewed) = await Self.resolve(links, device: Self.device)
         // Files that were deleted drop off the list. Only those exact bookmarks are removed: another file may
         // have been opened while this was working, and it must not be lost. A file that just can't be reached
         // right now (its app is signed out, a drive is unplugged) keeps its bookmark and comes back later.
@@ -129,14 +192,19 @@ final class DocumentStore {
 
     // MARK: Pins
 
-    /// Pinned files, in the order they were pinned. Kept by identity: a document in PDFoundry by its file name,
-    /// a file opened in place by its link (so it stays pinned when moved or renamed). Pinning never copies or
+    /// Pinned files, in the order they were pinned. Kept by identity: a document in PDFoundry by its place
+    /// and name, a file opened in place by its link (so it stays pinned when moved or renamed). Pinning never copies or
     /// moves a file.
     private(set) var pinned: [String] = []
 
     func pinKey(_ item: PDFItem) -> String {
         if let link = item.linkID { return "link:" + link }
-        return item.isExternal ? "file:" + item.url.standardizedFileURL.path : "library:" + item.url.lastPathComponent
+        return item.isExternal ? "file:" + item.url.standardizedFileURL.path : libraryKey(item.url)
+    }
+
+    private func libraryKey(_ url: URL) -> String {
+        let folders = Self.folders(of: url, in: directory) ?? []
+        return "library:" + (folders + [url.lastPathComponent]).joined(separator: "/")
     }
 
     func isPinned(_ item: PDFItem) -> Bool { pinned.contains(pinKey(item)) }
@@ -176,6 +244,35 @@ final class DocumentStore {
         let present = Set(items.map(pinKey))
         let linked = Set(links.map { "link:" + $0.id })
         setPins(pinned.filter { present.contains($0) || linked.contains($0) })
+        setLastPages(lastPages.filter { present.contains($0.key) || linked.contains($0.key) })
+    }
+
+    // MARK: Last page
+
+    /// The page (from 0) each document was last read on, by the same identity as pins. Nothing else is kept, and only here
+    /// on the device. The first page is not kept: documents open on it anyway.
+    @ObservationIgnored private var lastPages: [String: Int]
+
+    func lastPage(of url: URL) -> Int { pageKey(url).flatMap { lastPages[$0] } ?? 0 }
+
+    func setLastPage(_ index: Int, of url: URL) {
+        guard let key = pageKey(url) else { return }
+        var pages = lastPages
+        pages[key] = index > 0 ? index : nil
+        setLastPages(pages)
+    }
+
+    /// Nil for a file that isn't on the list.
+    private func pageKey(_ url: URL) -> String? {
+        let file = url.standardizedFileURL
+        return items.first { $0.url.standardizedFileURL == file }.map(pinKey) ?? (isInLibrary(url) ? libraryKey(url) : nil)
+    }
+
+    private func setLastPages(_ pages: [String: Int]) {
+        guard pages != lastPages else { return }
+        lastPages = pages
+        try? FileManager.default.createDirectory(at: pagesFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(pages).write(to: pagesFile, options: .atomic)
     }
 
     // MARK: Files opened in place
@@ -218,6 +315,32 @@ final class DocumentStore {
         }
     }
 
+    /// The folders between PDFoundry's own folder and the file; nil when it isn't in there. Hidden folders (what the
+    /// Files app deleted) and Inbox (where iOS puts hand-overs) don't count as PDFoundry's.
+    private nonisolated static func folders(of url: URL, in directory: URL) -> [String]? {
+        let root = directory.standardizedFileURL.path + "/"
+        let path = url.deletingLastPathComponent().standardizedFileURL.path + "/"
+        guard path.hasPrefix(root) else { return nil }
+        let parts = path.dropFirst(root.count).split(separator: "/").map(String.init)
+        return parts.first == "Inbox" || parts.contains { $0.hasPrefix(".") } ? nil : parts
+    }
+
+    /// "PDFoundry › Invoices › 2026"
+    nonisolated static func place(inFolder folder: String) -> String {
+        (["PDFoundry"] + folder.split(separator: "/").map(String.init)).joined(separator: " › ")
+    }
+
+    /// Where a file is, for people to read.
+    static func place(of url: URL, library: URL = .documentsDirectory) -> String {
+        folders(of: url, in: library).map { place(inFolder: $0.joined(separator: "/")) } ?? location(of: url)
+    }
+
+    /// Every PDF in the library, also in folders made in the Files app.
+    private nonisolated static func libraryFiles(in directory: URL, keys: [URLResourceKey]) -> [URL] {
+        let found = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        return (found?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension.lowercased() == "pdf" && folders(of: $0, in: directory) != nil }
+    }
+
     /// Is this a temporary hand-over that must be copied, not a file with a lasting home?
     private func mustCopy(_ url: URL) -> Bool {
         let path = url.standardizedFileURL.path
@@ -225,7 +348,7 @@ final class DocumentStore {
     }
 
     private func isInLibrary(_ url: URL) -> Bool {
-        url.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL
+        Self.folders(of: url, in: directory) != nil
     }
 
     /// Opens files from the Files app. A file with a lasting home is opened where it is and listed with its
@@ -233,7 +356,7 @@ final class DocumentStore {
     @discardableResult
     func open(_ urls: [URL]) async throws -> [URL] {
         var opened: [URL] = []
-        let known = Set(await Self.resolve(links).0.map { $0.url.standardizedFileURL })
+        let known = Set(await Self.resolve(links, device: Self.device).0.map { $0.url.standardizedFileURL })
         var added: [Link] = []
         for url in urls {
             if isInLibrary(url) {
@@ -277,6 +400,13 @@ final class DocumentStore {
         return destination
     }
 
+    /// The file to hand to the share sheet: the document itself, or a temporary copy of a file opened in place.
+    func shareableFile(for item: PDFItem) async throws -> URL {
+        guard item.isExternal else { return item.url }
+        guard let data = await Self.readCoordinated(item.url) else { throw PDFoundryError.unreadable(item.name) }
+        return try TemporaryFiles.share(data, named: item.name)
+    }
+
     /// Describes a file picked in the Files app for a single job (a tool), without opening it here or adding it
     /// to the list. It is read through a file coordinator, so a file still in iCloud is downloaded first and its
     /// page count is right. It carries its location and `isPicked`, so it is never deleted or taken off the list.
@@ -285,6 +415,7 @@ final class DocumentStore {
         let document = PDFDocument(data: data)
         guard let document else { return nil }
         let modified = FileAccess.with(url) { try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        let device = await Self.device
         return PDFItem(
             url: url,
             name: url.deletingPathExtension().lastPathComponent,
@@ -292,7 +423,7 @@ final class DocumentStore {
             size: Int64(data.count),
             modified: modified ?? .now,
             isLocked: document.isLocked,
-            location: location(of: url),
+            location: location(of: url, device: device),
             isPicked: true
         )
     }
@@ -305,8 +436,13 @@ final class DocumentStore {
         return head.isEmpty ? url.pathExtension.lowercased() == "pdf" : head.range(of: Data("%PDF-".utf8)) != nil
     }
 
+    /// "iPad" or "iPhone". UIDevice can only be asked on the main actor.
+    private static var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+    static func location(of url: URL) -> String { location(of: url, device: device) }
+
     /// A short, readable place name for a file outside PDFoundry: "iCloud Drive › Contracts".
-    nonisolated static func location(of url: URL) -> String {
+    private nonisolated static func location(of url: URL, device: String) -> String {
         let folder = url.deletingLastPathComponent()
         let parts = folder.pathComponents
         var root = "Files"
@@ -318,7 +454,7 @@ final class DocumentStore {
             root = "iCloud Drive"
             rest = Array(parts[(index + 1)...]).filter { $0 != "Documents" && !$0.contains("~") }
         } else if let index = parts.firstIndex(of: "File Provider Storage") {
-            root = "On My \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")"
+            root = "On My \(device)"
             rest = Array(parts[(index + 1)...])
         } else if let last = parts.last, last != "/" {
             rest = [last]
@@ -345,7 +481,7 @@ final class DocumentStore {
     func importFiles(_ urls: [URL]) async throws -> [URL] {
         var imported: [URL] = []
         for url in urls {
-            if url.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL {
+            if isInLibrary(url) {
                 imported.append(url)
                 continue
             }
@@ -367,12 +503,9 @@ final class DocumentStore {
     /// Files handed over by other apps arrive as temporary copies, so contents are the only thing to compare.
     func existingCopy(of url: URL) -> URL? {
         let manager = FileManager.default
-        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
-              let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])
-        else { return nil }
-        return files.first { candidate in
-            candidate.pathExtension.lowercased() == "pdf"
-                && (try? candidate.resourceValues(forKeys: [.fileSizeKey]))?.fileSize == size
+        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return nil }
+        return Self.libraryFiles(in: directory, keys: [.fileSizeKey]).first { candidate in
+            (try? candidate.resourceValues(forKeys: [.fileSizeKey]))?.fileSize == size
                 && manager.contentsEqual(atPath: candidate.path, andPath: url.path)
         }
     }
@@ -402,9 +535,8 @@ final class DocumentStore {
     @discardableResult
     func save(_ document: PDFDocument, named name: String, password: String? = nil, refreshing: Bool = true) async throws -> URL {
         let destination = uniqueURL(named: name)
-        guard document.write(to: destination, withOptions: PDFOperations.writeOptions(password: password)) else {
-            throw PDFoundryError.writeFailed
-        }
+        guard let data = PDFOperations.data(of: document, password: password),
+              (try? data.write(to: destination, options: .atomic)) != nil else { throw PDFoundryError.writeFailed }
         if refreshing { await refresh() }
         return destination
     }
@@ -451,7 +583,8 @@ final class DocumentStore {
     /// Splits the file at `url` into new documents in the library, one per entry of `parts` (zero-based page
     /// lists), named "<name> (part 1)", "(part 2)"… Like Extract, the source is only read, never written or listed.
     /// A protected source needs its password (with full access), and every part is protected with it too.
-    /// The work is done away from the main thread. If a part can't be made, the parts already written are removed.
+    /// The work is done away from the main thread. If a part can't be made, or the task is
+    /// cancelled, the parts already written are removed.
     func split(_ url: URL, into parts: [[Int]], password: String?) async throws -> [PDFItem] {
         let name = url.deletingPathExtension().lastPathComponent
         let destinations = uniqueURLs(named: parts.indices.map { FileNaming.splitPart(of: name, index: $0) })
@@ -492,13 +625,16 @@ final class DocumentStore {
         var counts: [Int] = []
         do {
             for (pages, destination) in zip(parts, destinations) {
+                try Task.checkCancellation()
                 let document = try PDFOperations.extract(pages, from: source)
                 guard document.write(to: destination, withOptions: PDFOperations.writeOptions(password: keep)) else {
+                    try? FileManager.default.removeItem(at: destination)
                     throw PDFoundryError.writeFailed
                 }
                 written.append(destination)
                 counts.append(document.pageCount)
             }
+            try Task.checkCancellation()
         } catch {
             for url in written { try? FileManager.default.removeItem(at: url) }
             throw error
@@ -506,31 +642,53 @@ final class DocumentStore {
         return (counts, keep != nil)
     }
 
-    @discardableResult
-    func create(from images: [UIImage], named name: String) async throws -> URL {
-        try await save(PDFOperations.document(from: images), named: name)
+    /// Puts a document made in a temporary file into the library.
+    func take(_ file: URL, named name: String) async throws -> URL {
+        let destination = uniqueURL(named: name)
+        do {
+            try FileManager.default.moveItem(at: file, to: destination)
+        } catch {
+            throw PDFoundryError.writeFailed
+        }
+        await refresh()
+        return destination
     }
 
     @discardableResult
-    func merge(_ sources: [PDFItem], named name: String, deleteOriginals: Bool) async throws -> URL {
-        // Read through a file coordinator into memory, so files in iCloud are downloaded first and the sources are
-        // not needed while the merged document is written.
-        var contents: [(name: String, data: Data?)] = []
-        for source in sources {
-            contents.append((source.name, await Self.readCoordinated(source.url)))
-        }
-        let merged = try PDFOperations.merge(contents)
-        let destination = uniqueURL(named: name)
-        guard merged.write(to: destination) else { throw PDFoundryError.writeFailed }
+    func merge(_ sources: [PDFItem], named name: String, deleteOriginals: Bool,
+               progress: @escaping @MainActor @Sendable (Int, Int) -> Void = { _, _ in }) async throws -> URL {
+        let file = try TemporaryFiles.newFile()
+        defer { TemporaryFiles.remove(file) }
+        try await Self.writeMerged(sources.map { ($0.name, $0.url) }, to: file, progress: progress)
+        let destination = try await take(file, named: name)
         if deleteOriginals {
             // Only documents kept in PDFoundry are deleted. Files opened in place are just taken off the list.
             // Files picked in Files for this merge are left alone, even when the same file is also on the list.
             let kept = sources.filter { !$0.isPicked }
             for source in kept where !source.isExternal { try? FileManager.default.removeItem(at: source.url) }
             await forget(kept)
+            await refresh()
         }
-        await refresh()
         return destination
+    }
+
+    /// Copies the sources through a file coordinator (so files in iCloud are downloaded first) to beside `file`, joins them
+    /// and writes the result, all away from the main thread. The copies are read from the disk as their pages are needed, so
+    /// large sources are not all in memory at once. The file is read back: it must have every page, because the originals
+    /// may be deleted next.
+    @concurrent
+    private nonisolated static func writeMerged(_ sources: [(name: String, url: URL)], to file: URL,
+                                                progress: @MainActor @Sendable (Int, Int) -> Void) async throws {
+        var contents: [(name: String, data: Data?)] = []
+        for (step, source) in sources.enumerated() {
+            try Task.checkCancellation()
+            await progress(step, sources.count)
+            let copy = file.deletingLastPathComponent().appending(path: "Source \(step).pdf")
+            contents.append((source.name, FileAccess.copyCoordinated(source.url, to: copy) ? try? Data(contentsOf: copy, options: .alwaysMapped) : nil))
+        }
+        let merged = try PDFOperations.merge(contents)
+        guard merged.write(to: file), PDFDocument(url: file)?.pageCount == merged.pageCount else { throw PDFoundryError.writeFailed }
+        try Task.checkCancellation()
     }
 
     /// Copies the pages at `pages` (zero-based, kept in document order) of the file at `url` into a new document in
@@ -557,22 +715,56 @@ final class DocumentStore {
 
     // MARK: Open readers
 
-    private struct OpenReader {
-        weak var model: ReaderModel?
-    }
-
-    @ObservationIgnored private var readers: [OpenReader] = []
+    /// The readers whose edits may not all be saved yet: the one on screen, and closed ones until their last save is done.
+    @ObservationIgnored private var readers: [ReaderModel] = []
+    /// A closed reader whose edits couldn't be saved, until it is shown again.
+    private(set) var unsavedReader: ReaderModel?
+    /// The app says so.
+    var showUnsaved = false
 
     /// The reader showing a file tells the store, so a tool that changes the file (Protect) can tell it back.
-    /// Held weakly: a closed reader drops off by itself.
     func attach(_ reader: ReaderModel) {
-        readers.removeAll { $0.model == nil || $0.model === reader }
-        readers.append(OpenReader(model: reader))
+        keep(reader)
+        if unsavedReader === reader {
+            unsavedReader = nil
+            showUnsaved = false
+        }
+    }
+
+    /// A reader that is closing: it may have one more edit to save (a field that was still being typed in).
+    func keep(_ reader: ReaderModel) {
+        if !readers.contains(where: { $0 === reader }) { readers.append(reader) }
     }
 
     private func openReader(for url: URL) -> ReaderModel? {
         let target = url.standardizedFileURL
-        return readers.lazy.compactMap(\.model).first { $0.url.standardizedFileURL == target }
+        return readers.last { $0.url.standardizedFileURL == target }
+    }
+
+    /// The closed reader of `url` that still holds unsaved edits: it is shown again instead of reading the file anew.
+    func keptReader(for url: URL) -> ReaderModel? {
+        readers.last { $0.openedURL == url && $0.hasUnsavedEdits }
+    }
+
+    /// Lets go of the readers that are closed, once their edits are in their files. If they couldn't be written,
+    /// the reader is kept with them and `unsavedReader` says so. Refreshes the list before and after.
+    func settleReaders() async {
+        let closed = readers.filter { !path.contains($0.openedURL) }
+        for reader in closed { reader.followFile() }
+        if closed.contains(where: \.hasUnsavedEdits) { await refresh() }
+        for reader in closed {
+            reader.flushSaves()
+            await reader.saved()
+            guard !path.contains(reader.openedURL) else { continue }
+            if !reader.hasUnsavedEdits {
+                readers.removeAll { $0 === reader }
+            } else if reader.saveProblem != nil, unsavedReader == nil || unsavedReader === reader {
+                reader.showSaveProblem = false
+                unsavedReader = reader
+                showUnsaved = true
+            }
+        }
+        await refresh()
     }
 
     /// Protects the file at `url` with `password`, in place: the file itself is overwritten with the encrypted
@@ -615,16 +807,17 @@ final class DocumentStore {
     func rename(_ item: PDFItem, to newName: String) async throws {
         let clean = Self.sanitized(newName)
         guard !clean.isEmpty, clean != item.name else { return }
-        let destination = uniqueURL(named: clean)
+        let destination = uniqueURL(named: clean, in: item.url.deletingLastPathComponent())
         try FileManager.default.moveItem(at: item.url, to: destination)
         // A pinned document stays pinned, in the same place.
         let old = pinKey(item)
-        setPins(pinned.map { $0 == old ? "library:" + destination.lastPathComponent : $0 })
+        setPins(pinned.map { $0 == old ? libraryKey(destination) : $0 })
+        if let page = lastPages[old] { setLastPages(lastPages.merging([libraryKey(destination): page]) { $1 }) }
         await refresh()
     }
 
     func duplicate(_ item: PDFItem) async throws {
-        try FileManager.default.copyItem(at: item.url, to: uniqueURL(named: item.name + " copy"))
+        try FileManager.default.copyItem(at: item.url, to: uniqueURL(named: item.name + " copy", in: item.url.deletingLastPathComponent()))
         await refresh()
     }
 
@@ -637,9 +830,10 @@ final class DocumentStore {
 
     // MARK: Helpers
 
-    func uniqueURL(named rawName: String) -> URL {
+    /// A free name in the library, or in one of its folders.
+    func uniqueURL(named rawName: String, in folder: URL? = nil) -> URL {
         let base = Self.sanitized(rawName).isEmpty ? "Untitled" : Self.sanitized(rawName)
-        return FileNaming.freeURL(base: base, extension: "pdf", in: directory)
+        return FileNaming.freeURL(base: base, extension: "pdf", in: folder ?? directory)
     }
 
     static func sanitized(_ name: String) -> String {
@@ -664,8 +858,8 @@ final class DocumentStore {
     @concurrent
     private nonisolated static func scan(_ directory: URL) async -> [PDFItem] {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
-        let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
-        return urls.filter { $0.pathExtension.lowercased() == "pdf" }.map { url in
+        return libraryFiles(in: directory, keys: keys).map { url in
+            let folders = folders(of: url, in: directory) ?? []
             let values = try? url.resourceValues(forKeys: Set(keys))
             let document = PDFDocument(url: url)
             return PDFItem(
@@ -674,7 +868,8 @@ final class DocumentStore {
                 pageCount: document?.pageCount ?? 0,
                 size: Int64(values?.fileSize ?? 0),
                 modified: values?.contentModificationDate ?? .distantPast,
-                isLocked: document?.isLocked ?? false
+                isLocked: document?.isLocked ?? false,
+                folder: folders.isEmpty ? nil : folders.joined(separator: "/")
             )
         }
     }
@@ -692,7 +887,7 @@ extension DocumentStore {
     /// (deleted) so they can be dropped, and fresh bookmarks for the ones the system reported as stale.
     /// A file that can't be reached right now is left out of the items but keeps its bookmark.
     @concurrent
-    fileprivate nonisolated static func resolve(_ links: [Link]) async -> ([PDFItem], Set<Data>, [Data: Data]) {
+    fileprivate nonisolated static func resolve(_ links: [Link], device: String) async -> ([PDFItem], Set<Data>, [Data: Data]) {
         var items: [PDFItem] = []
         var dead: Set<Data> = []
         var renewed: [Data: Data] = [:]
@@ -726,7 +921,7 @@ extension DocumentStore {
                     size: Int64(values?.fileSize ?? 0),
                     modified: max(values?.contentModificationDate ?? .distantPast, link.added),
                     isLocked: document?.isLocked ?? false,
-                    location: location(of: url),
+                    location: location(of: url, device: device),
                     needsDownload: waiting,
                     linkID: link.id
                 ))
@@ -754,7 +949,8 @@ enum Thumbnailer {
     private nonisolated static func generate(_ url: URL, scale: CGFloat) async -> UIImage? {
         // Each call opens its own document, so rendering off the main thread is safe.
         FileAccess.with(url) {
-            guard let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
+            // A locked document draws its page as an empty sheet: the card shows a lock instead.
+            guard let document = PDFDocument(url: url), !document.isLocked, let page = document.page(at: 0) else { return nil }
             return page.thumbnail(of: CGSize(width: 240 * scale, height: 320 * scale), for: .cropBox)
         }
     }

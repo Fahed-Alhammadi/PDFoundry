@@ -73,58 +73,66 @@ export function paintStrokes(canvas: HTMLCanvasElement, strokes: Stroke[]): void
   ctx.globalAlpha = 1;
 }
 
-/**
- * The strokes of one page as a PNG covering only their bounding box, plus that box as fractions of the page.
- * `page` is the page's size in points; the image has three pixels per point.
- */
-export async function rasterize(strokes: Stroke[], page: { width: number; height: number }): Promise<{ png: Uint8Array; rect: { x: number; y: number; width: number; height: number } } | null> {
-  if (!strokes.length) return null;
-  let left = 1, top = 1, right = 0, bottom = 0;
-  for (const s of strokes) {
-    const padX = s.width / 2;
-    const padY = (s.width * page.width) / page.height / 2;
-    for (const p of s.points) {
-      left = Math.min(left, p.x - padX);
-      right = Math.max(right, p.x + padX);
-      top = Math.min(top, p.y - padY);
-      bottom = Math.max(bottom, p.y + padY);
+/** `text` in lines no wider than `width` (in the context's font): broken between words, a longer word inside it. */
+function wrapped(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
+  const fits = (line: string) => ctx.measureText(line).width <= width;
+  const lines: string[] = [];
+  for (const paragraph of text.replace(/\r\n?/g, '\n').split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(' ')) {
+      const next = line ? `${line} ${word}` : word;
+      if (fits(next)) {
+        line = next;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = '';
+      for (const letter of word) {
+        if (line && !fits(line + letter)) {
+          lines.push(line);
+          line = '';
+        }
+        line += letter;
+      }
     }
+    lines.push(line);
   }
-  left = Math.max(0, left); top = Math.max(0, top); right = Math.min(1, right); bottom = Math.min(1, bottom);
-  if (right <= left || bottom <= top) return null;
-  const scale = Math.min(3, 4000 / Math.max((right - left) * page.width, (bottom - top) * page.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round((right - left) * page.width * scale));
-  canvas.height = Math.max(1, Math.round((bottom - top) * page.height * scale));
-  const ctx = canvas.getContext('2d')!;
-  for (const s of strokes) {
-    drawStroke(ctx, s, (x) => (x - left) * page.width * scale, (y) => (y - top) * page.height * scale, s.width * page.width * scale);
-  }
-  return { png: await toPng(canvas), rect: { x: left, y: top, width: right - left, height: bottom - top } };
+  return lines;
 }
 
-/** Typed text as an image. Drawn by the browser, so every script (Arabic included) is shaped correctly. */
-export async function textImage(text: string, color: string, points: number): Promise<Placed & { widthPoints: number }> {
-  const scale = 3;
-  const font = `${points * scale}px -apple-system, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif`;
-  const lines = text.replace(/\r/g, '').split('\n');
+/**
+ * Typed text as an image, `points` high letters, in lines at most `maxWidth` points wide. Drawn by the browser, so
+ * every script (Arabic included) is shaped correctly. A very large text gets fewer pixels, never less of the text.
+ */
+export async function textImage(text: string, color: string, points: number, maxWidth = Infinity): Promise<Placed & { widthPoints: number; heightPoints: number }> {
+  const sharp = 3;
+  const family = '-apple-system, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif';
   const measure = document.createElement('canvas').getContext('2d')!;
-  measure.font = font;
-  const lineHeight = points * scale * 1.3;
-  const width = Math.ceil(Math.max(...lines.map((l) => measure.measureText(l || ' ').width))) + 8 * scale;
+  measure.font = `${points * sharp}px ${family}`;
+  const [padX, padY] = [4, 2];
+  const lines = wrapped(measure, text, (maxWidth - 2 * padX) * sharp);
+  const lineHeight = points * 1.3;
+  const width = Math.min(maxWidth, Math.max(...lines.map((l) => measure.measureText(l || ' ').width)) / sharp + 2 * padX);
+  const height = lineHeight * lines.length + 2 * padY;
+  const scale = Math.min(sharp, 6000 / Math.max(width, height));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.min(width, 6000);
-  canvas.height = Math.ceil(lineHeight * lines.length + 4 * scale);
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(height * scale);
   const ctx = canvas.getContext('2d')!;
-  ctx.font = font;
+  ctx.font = `${points * scale}px ${family}`;
   ctx.fillStyle = color;
   ctx.textBaseline = 'top';
-  const rtl = /[\u0590-\u08ff]/.test(text);
+  const rtl = isRtl(text);
   ctx.direction = rtl ? 'rtl' : 'ltr';
   ctx.textAlign = rtl ? 'right' : 'left';
-  lines.forEach((line, i) => ctx.fillText(line, rtl ? canvas.width - 4 * scale : 4 * scale, 2 * scale + i * lineHeight + points * scale * 0.12));
+  lines.forEach((line, i) => ctx.fillText(line, rtl ? canvas.width - padX * scale : padX * scale, (padY + i * lineHeight + points * 0.12) * scale));
   const png = await toPng(canvas);
-  return { png, url: pngUrl(png), aspect: canvas.width / canvas.height, widthPoints: canvas.width / scale };
+  return { png, url: pngUrl(png), aspect: canvas.width / canvas.height, widthPoints: canvas.width / scale, heightPoints: canvas.height / scale };
+}
+
+/** Is the text written from right to left (Hebrew, Arabic, …)? */
+export function isRtl(text: string): boolean {
+  return /[\u0590-\u08ff\ufb50-\ufdff\ufe70-\ufefe]/.test(text);
 }
 
 /**
@@ -203,7 +211,7 @@ export function fieldTextPng(text: string, size: { width: number; height: number
   canvas.width = Math.max(1, Math.round(size.width * scale));
   canvas.height = Math.max(1, Math.round(size.height * scale));
   const ctx = canvas.getContext('2d')!;
-  const rtl = /[\u0590-\u08ff\ufb50-\ufdff\ufe70-\ufefe]/.test(text);
+  const rtl = isRtl(text);
   const pad = 2 * scale;
   const family = '-apple-system, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "Noto Sans Arabic", sans-serif';
   ctx.fillStyle = TEXT_INK;
@@ -222,18 +230,7 @@ export function fieldTextPng(text: string, size: { width: number; height: number
     const points = Math.min(11, size.height * 0.62);
     ctx.font = `${points * scale}px ${family}`;
     ctx.textBaseline = 'top';
-    const lines: string[] = [];
-    for (const paragraph of text.replace(/\r/g, '').split('\n')) {
-      let line = '';
-      for (const word of paragraph.split(' ')) {
-        const next = line ? `${line} ${word}` : word;
-        if (line && ctx.measureText(next).width > canvas.width - 2 * pad) {
-          lines.push(line);
-          line = word;
-        } else line = next;
-      }
-      lines.push(line);
-    }
+    const lines = wrapped(ctx, text, canvas.width - 2 * pad);
     lines.forEach((line, i) => ctx.fillText(line, x, pad + i * points * scale * 1.25));
   }
   return toPng(canvas);

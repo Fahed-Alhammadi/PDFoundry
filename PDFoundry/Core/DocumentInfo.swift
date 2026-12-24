@@ -45,7 +45,7 @@ struct DocumentInfo {
     init(url: URL, document: PDFDocument?, savedSize: Int?) {
         let attributes = document?.documentAttributes ?? [:]
         fileName = url.lastPathComponent
-        location = PDFOperations.isInsideFolder(url, URL.documentsDirectory) ? "PDFoundry" : DocumentStore.location(of: url)
+        location = DocumentStore.place(of: url)
         fileSize = savedSize ?? 0
         pageCount = document?.pageCount ?? 0
         if let page = document?.page(at: 0) {

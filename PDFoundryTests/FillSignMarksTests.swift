@@ -91,7 +91,7 @@ struct FillSignMarksTests {
             Issue.record("the date is placed as text")
             return
         }
-        #expect(text == ReaderModel.todayText())
+        #expect(text.text == ReaderModel.todayText())
         model.placement?.rect = CGRect(x: 100, y: 200, width: 160, height: 40)
         model.commitPlacement()
         #expect(model.mode == .reading && model.toolMode == .fillSign)

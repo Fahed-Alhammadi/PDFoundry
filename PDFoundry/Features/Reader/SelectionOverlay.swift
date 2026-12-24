@@ -7,6 +7,7 @@ import SwiftUI
 struct SelectionOverlay: View {
     let model: ReaderModel
     let onOpenComment: (PDFAnnotation) -> Void
+    let onEditText: (AnnotationSelection) -> Void
 
     @State private var startFrame: CGRect?
 
@@ -19,6 +20,8 @@ struct SelectionOverlay: View {
         GeometryReader { proxy in
             if let selected = model.selectedAnnotation, let frame = model.selectionFrame {
                 let box = frame.insetBy(dx: -3, dy: -3)
+                // The handles of a small mark stand a little away from it.
+                let outer = box.insetBy(dx: min(0, (box.width - 56) / 2), dy: min(0, (box.height - 56) / 2))
                 ZStack(alignment: .topLeading) {
                     Color.clear.allowsHitTesting(false)
 
@@ -28,23 +31,35 @@ struct SelectionOverlay: View {
                         .frame(width: max(box.width, 1), height: max(box.height, 1))
                         .contentShape(.rect)
                         .gesture(move(frame), including: selected.isMovable ? .all : .none)
-                        .offset(x: box.minX, y: box.minY)
+                        .accessibilityElement()
                         .accessibilityLabel("Selected \(selected.title)")
-                        .accessibilityHint(selected.isMovable ? "Drag to move." : "")
+                        .accessibilityValue(model.spokenPlace(of: frame))
+                        .accessibilityHint(selected.isMovable ? "Use the actions to move or resize it." : "")
+                        .nudgeActions(selected.isMovable ? Nudge.allCases.filter { !selected.isComment || $0.factor == 1 } : []) { nudge in
+                            model.nudgeSelected(nudge.delta(20), factor: nudge.factor)
+                        }
+                        .offset(x: box.minX, y: box.minY)
 
                     // A comment is a small icon: no resize handles, which would cover it.
                     if selected.isMovable, !selected.isComment {
                         ForEach(Corner.allCases, id: \.self) { corner in
                             handle
-                                .position(point(of: corner, in: box))
                                 .gesture(resize(corner, frame: frame, keepsShape: Annotations.keepsProportion(selected.annotation)))
+                                .position(point(of: corner, in: outer))
                         }
+                        // The middle always moves the mark, also when it is so small that the handles meet there.
+                        Color.clear
+                            .frame(width: max(30, box.width - 44), height: max(30, box.height - 44))
+                            .contentShape(.rect)
+                            .gesture(move(frame))
+                            .accessibilityHidden(true)
+                            .position(x: box.midX, y: box.midY)
                     }
 
                     menu(for: selected)
                         .fixedSize()
                         .position(x: min(max(box.midX, 90), max(90, proxy.size.width - 90)),
-                                  y: box.minY > 120 ? box.minY - 34 : min(box.maxY + 34, proxy.size.height - 30))
+                                  y: outer.minY > 150 ? outer.minY - 40 : min(outer.maxY + 40, proxy.size.height - 30))
                 }
             }
         }
@@ -59,7 +74,7 @@ struct SelectionOverlay: View {
             .shadow(radius: 1.5, y: 1)
             .frame(width: 44, height: 44)
             .contentShape(.rect)
-            .accessibilityLabel("Resize")
+            .accessibilityHidden(true)
     }
 
     private func menu(for selected: AnnotationSelection) -> some View {
@@ -69,12 +84,18 @@ struct SelectionOverlay: View {
                     .padding(.horizontal, 14)
                 Divider().frame(height: 22)
             }
+            if selected.typed != nil {
+                Button("Edit") { onEditText(selected) }
+                    .padding(.horizontal, 14)
+                Divider().frame(height: 22)
+            }
             Button("Delete", role: .destructive) { model.deleteSelectedAnnotation() }
+                .keyboardShortcut(.delete, modifiers: [])
                 .padding(.horizontal, 14)
         }
         .font(.subheadline.weight(.medium))
         .padding(.vertical, 9)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(.regular, in: .capsule)
     }
 
     private func point(of corner: Corner, in rect: CGRect) -> CGPoint {
@@ -114,7 +135,8 @@ struct SelectionOverlay: View {
 
     /// `rect` with `corner` dragged by `delta`; the opposite corner stays put.
     private static func resized(_ rect: CGRect, corner: Corner, by delta: CGSize, keepsShape: Bool) -> CGRect {
-        let minimum: CGFloat = 14
+        // A mark smaller than that is not made larger just by touching a handle.
+        let minimum = min(14, rect.width, rect.height)
         var left = rect.minX, right = rect.maxX, top = rect.minY, bottom = rect.maxY
         switch corner {
         case .topLeft: left += delta.width; top += delta.height

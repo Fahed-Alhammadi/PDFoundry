@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.pdfoundry.app.data.Edge
@@ -12,6 +14,7 @@ import io.pdfoundry.app.data.PdfEngine
 import io.pdfoundry.app.data.PdfSource
 import io.pdfoundry.app.data.TextMark
 import io.pdfoundry.app.data.TextWord
+import io.pdfoundry.app.ui.handlePlace
 import io.pdfoundry.app.ui.lineAreas
 import io.pdfoundry.app.ui.nearestWord
 import io.pdfoundry.app.ui.selectedWords
@@ -111,5 +114,44 @@ class TextSelectionTest {
 
         // Level with B but on A's line, further along it: A is the nearest along the line.
         assertEquals(0, nearestWord(listOf(a, b), 0.515f, 0.30f, aspect))
+    }
+
+    /** On a page of 1000 × 1000 pixels, with 100 for the finger and drops of 20 to 40. */
+    private fun place(word: TextWord, start: Boolean) = handlePlace(word, start, Size(1000f, 1000f), 100f, 20f..40f)
+
+    @Test
+    fun handlesHangFromTheEndsOfTheSelection() {
+        val word = TextWord("word", RectF(0.4f, 0.5f, 0.6f, 0.53f))
+        val first = place(word, true)
+        val last = place(word, false)
+
+        assertEquals("as large as the line, left of its start and below it", Rect(370f, 530f, 400f, 560f), first.drop)
+        assertEquals(Rect(600f, 530f, 630f, 560f), last.drop)
+        for (it in listOf(first, last)) {
+            assertEquals(100f, it.touch.width, 0.1f)
+            assertEquals("the finger's area lies around the drop", it.drop.center.y, it.touch.center.y, 0.1f)
+            assertTrue(it.drop.left >= it.touch.left && it.drop.right <= it.touch.right)
+        }
+        // Small print and a headline: neither tiny nor huge.
+        assertEquals(20f, place(TextWord("a", RectF(0.4f, 0.5f, 0.41f, 0.505f)), true).drop.width, 0.1f)
+        assertEquals(40f, place(TextWord("a", RectF(0.4f, 0.5f, 0.6f, 0.6f)), true).drop.width, 0.1f)
+    }
+
+    @Test
+    fun theHandlesOfAShortWordDoNotCoverEachOther() {
+        val word = TextWord("I", RectF(0.5f, 0.5f, 0.51f, 0.52f))
+        assertTrue(place(word, true).touch.right <= place(word, false).touch.left + 0.1f)
+        // At the edge of the page the finger still gets the whole area.
+        val edge = place(TextWord("Edge", RectF(0.01f, 0.97f, 0.1f, 0.99f)), true).touch
+        assertEquals(Rect(0f, 900f, 100f, 1000f), edge)
+    }
+
+    @Test
+    fun handlesFollowSidewaysAndRightToLeftText() {
+        // Lines run down the page and their lower side is at the left.
+        val sideways = place(TextWord("Down", RectF(0.5f, 0.4f, 0.53f, 0.6f), Edge.Left), true)
+        assertEquals(Rect(470f, 370f, 500f, 400f), sideways.drop)
+        // Hebrew starts at the right.
+        assertEquals(600f, place(TextWord("\u05D0\u05D1", RectF(0.4f, 0.5f, 0.6f, 0.53f)), true).drop.left, 0.1f)
     }
 }

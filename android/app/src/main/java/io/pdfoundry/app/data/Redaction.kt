@@ -30,28 +30,10 @@ object Redaction {
     /** Keeps a very large page's picture within memory: about 3300 × 5100 pixels at most. */
     private const val MAX_PIXELS = 17_000_000L
 
-    /**
-     * Applies [boxes] (page index → rects in fractions of the displayed page) to [file]. With [password],
-     * [file] is opened with it and saved protected with it (AES-256, as Password-protect does).
-     */
-    fun apply(file: File, boxes: Map<Int, List<RectF>>, password: String? = null) {
+    /** Applies [boxes] (page index → rects in fractions of the displayed page) to [file]. */
+    fun apply(file: File, boxes: Map<Int, List<RectF>>) {
         val marked = boxes.filterValues { it.isNotEmpty() }
         if (marked.isEmpty()) return
-        if (password == null) {
-            applyPlain(file, marked)
-            return
-        }
-        val work = File(file.parentFile, "${file.name}.redact.${System.nanoTime()}.pdf")
-        try {
-            if (PdfEngine.unlock(file, password, work, evenIfLimited = false) != UnlockResult.Full) throw PdfException("Password-protected documents are read-only.")
-            applyPlain(work, marked)
-            PdfEngine.protect(work, password, file)
-        } finally {
-            work.delete()
-        }
-    }
-
-    private fun applyPlain(file: File, boxes: Map<Int, List<RectF>>) {
         // The pictures are made from the file as it is now (PdfRenderer for the content, the marks and
         // fields on top), one page at a time: each is drawn, written into the new file and freed before
         // the next, so only one page picture is ever in memory.
@@ -61,7 +43,8 @@ object Redaction {
                 AnnotationLayer(file, widgets = true, strict = true).use { marks ->
                     PdfEngine.edit(file) { document ->
                         val dropped = HashSet<COSDictionary>()
-                        for ((index, rects) in boxes.toSortedMap()) {
+                        val content = PageResources.contentOf(marked.keys.filter { it in 0 until document.numberOfPages }.map { document.getPage(it).cosObject })
+                        for ((index, rects) in marked.toSortedMap()) {
                             if (index !in 0 until renderer.pageCount || index !in 0 until document.numberOfPages) continue
                             val picture = picture(renderer, marks, index, rects)
                             try {
@@ -72,6 +55,8 @@ object Redaction {
                         }
                         unlink(document, dropped)
                         scrubDocument(document)
+                        // Pictures and texts of these pages that are also in the resources of others.
+                        PageResources.prune(document, content)
                     }
                 }
             }
@@ -110,6 +95,26 @@ object Redaction {
      * picture has no tagged content anyway. Tags on the other pages are lost with it (known limit).
      */
     private fun scrubDocument(document: PDDocument) {
+        dropStructure(document)
+        val catalog = document.documentCatalog.cosObject
+        val form = catalog.getDictionaryObject(COSName.ACRO_FORM) as? COSDictionary ?: return
+        // XFA holds its own copy of every value.
+        form.removeItem(COSName.XFA)
+        // The calculation order may list fields that were removed with the page's widgets.
+        val co = form.getDictionaryObject(COSName.CO) as? COSArray ?: return
+        val live = HashSet<COSDictionary>()
+        fun collect(kids: COSArray?) {
+            if (kids == null) return
+            for (i in 0 until kids.size()) (kids.getObject(i) as? COSDictionary)?.let { if (live.add(it)) collect(it.getDictionaryObject(COSName.KIDS) as? COSArray) }
+        }
+        collect(form.getDictionaryObject(COSName.FIELDS) as? COSArray)
+        val kept = COSArray()
+        for (i in 0 until co.size()) (co.getObject(i) as? COSDictionary)?.takeIf { it in live }?.let { kept.add(it) }
+        if (kept.size() == 0) form.removeItem(COSName.CO) else form.setItem(COSName.CO, kept)
+    }
+
+    /** Removes the structure tree and every link to it from the pages, the marks and the outline. */
+    internal fun dropStructure(document: PDDocument) {
         val catalog = document.documentCatalog.cosObject
         catalog.removeItem(COSName.STRUCT_TREE_ROOT)
         catalog.removeItem(COSName.MARK_INFO)
@@ -126,20 +131,6 @@ object Redaction {
             }
         }
         outline((catalog.getDictionaryObject(COSName.OUTLINES) as? COSDictionary)?.getDictionaryObject(COSName.FIRST) as? COSDictionary)
-        val form = catalog.getDictionaryObject(COSName.ACRO_FORM) as? COSDictionary ?: return
-        // XFA holds its own copy of every value.
-        form.removeItem(COSName.XFA)
-        // The calculation order may list fields that were removed with the page's widgets.
-        val co = form.getDictionaryObject(COSName.CO) as? COSArray ?: return
-        val live = HashSet<COSDictionary>()
-        fun collect(kids: COSArray?) {
-            if (kids == null) return
-            for (i in 0 until kids.size()) (kids.getObject(i) as? COSDictionary)?.let { if (live.add(it)) collect(it.getDictionaryObject(COSName.KIDS) as? COSArray) }
-        }
-        collect(form.getDictionaryObject(COSName.FIELDS) as? COSArray)
-        val kept = COSArray()
-        for (i in 0 until co.size()) (co.getObject(i) as? COSDictionary)?.takeIf { it in live }?.let { kept.add(it) }
-        if (kept.size() == 0) form.removeItem(COSName.CO) else form.setItem(COSName.CO, kept)
     }
 
     private fun replace(document: PDDocument, index: Int, picture: Bitmap, dropped: MutableSet<COSDictionary>) {

@@ -8,25 +8,26 @@
 // step, works on the decrypted bytes in memory, and Save and Save As encrypt them again with the same password. The
 // password is kept here only while the document is open.
 import { SaveConflict, api, revealLabel, title } from './api.ts';
-import type { RecoveryRecord } from './api.ts';
-import { button, choose, confirm, dialog, h, icon, iconButton, message, prompt, showMenu, toast } from './dom.ts';
+import type { MenuState, RecoveryRecord } from './api.ts';
+import { button, choose, confirm, dialog, h, icon, iconButton, message, promptPassword, showMenu, toast, topDialog } from './dom.ts';
 import type { MenuItem } from './dom.ts';
-import { TEXT_INK, fieldTextPng, markPng, paintStrokes, placedFromPng, textImage, toPng } from './images.ts';
+import { TEXT_INK, fieldTextPng, isRtl, markPng, paintStrokes, placedFromPng, textImage, toPng } from './images.ts';
 import type { Placed, Stroke } from './images.ts';
 import { HIGHLIGHT_COLOURS, MARK_RED, SHAPE_COLOURS, SHAPE_NAMES, modeBar } from './modebar.ts';
 import type { ShapeTool, TextTool, ToolMode } from './modebar.ts';
 import { organizer } from './organizer.ts';
-import { alreadyProtected, protectSheet } from './protect.ts';
-import { PasswordNeeded, openPdf, pageSizes, renderFormLayer, renderPage, renderTextLayer, search } from './pdfview.ts';
+import { alreadyProtected, passwordTitle, protectSheet } from './protect.ts';
+import { PasswordNeeded, annotationAt, linkTarget, openPdf, pageLinks, pageSizes, renderFormLayer, renderPage, renderTextLayer, search, searchPage, within } from './pdfview.ts';
 import { infoSheet } from './info.ts';
 import { readOutline } from '../core/outline.ts';
 import type { OutlineEntry } from '../core/outline.ts';
 import { documentInfo, setDocumentInfo } from '../core/info.ts';
-import type { Match, PDFDocumentProxy, Size, Widget } from './pdfview.ts';
+import type { Match, PDFDocumentProxy, PageLink, RenderTask, Size, Widget } from './pdfview.ts';
+import { Thumbs } from './thumbs.ts';
 import { signatureDialog } from './sign.ts';
 import { todayText } from '../core/dates.ts';
 import * as pdf from '../core/pdf.ts';
-import type { FieldInfo, FieldValue, MarkInfo, PagePoint, PageRect, Rgba, ShapeKind, TextMark } from '../core/pdf.ts';
+import type { FieldInfo, FieldValue, MarkInfo, PagePoint, PageRect, Rgba, ShapeKind, TextMark, TypedText } from '../core/pdf.ts';
 import { joinBoxes } from '../core/rects.ts';
 import { redact } from '../core/redaction.ts';
 import { addPageNumbers, addWatermark } from '../core/pagestamps.ts';
@@ -42,6 +43,19 @@ const PENS = [
   { name: 'Blue', color: '#1a3fb0' },
   { name: 'Red', color: '#c62828' },
 ];
+/** The sizes typed text can have, in points, and the one it starts with. */
+const TEXT_SIZES = [8, 10, 12, 14, 18, 24, 36];
+const TEXT_SIZE = 12;
+/** The height ✓ and ✗ start with, in points. */
+const MARK_SIZE = 14;
+/** Nothing is placed smaller than this, in points. */
+const SMALLEST = 6;
+/** How long the printed pages are kept once the window is used again after printing (the print may still be running). */
+const PRINT_KEPT = 5 * 60_000;
+/** Once scrolling has stopped this long, pages far away are let go and the page is remembered. */
+const SCROLL_REST = 250;
+/** Pages further than this from what is shown (in CSS pixels, or two windows if that is more) are let go. */
+const FAR = 2000;
 /** Draw's highlighter pen: the freehand marker of earlier versions. */
 const MARKER = { name: 'Highlighter', color: '#ffe14d' };
 const NO_TEXT = 'This page has no text to mark up. Use Draw instead.';
@@ -53,9 +67,17 @@ const MARK_HINTS: Record<TextMark, string> = {
 
 /** A drawing in progress. `marker`: the highlighter pen is the one in use. */
 type Ink = { marker: boolean; color: string; strokes: Map<number, Stroke[]> };
-type Placement = { item: Placed; page: number; x: number; y: number; width: number; box: HTMLElement };
+/** `typed`: the item is typed text, `points` wide as it was made (its size follows when it is resized). */
+type Placement = { item: Placed; page: number; x: number; y: number; width: number; box: HTMLElement; typed?: TypedText; points: number };
 
-export type ReaderHost = { back: () => void; opened: (file: string) => void };
+export type ReaderHost = {
+  back: () => void;
+  opened: (file: string) => void;
+  /** A file is being read to be opened ('': no longer). */
+  opening: (file: string) => void;
+  /** The open document, or what can be done with it (Save, Undo, Contents), is another than before. */
+  changed: () => void;
+};
 
 /**
  * A page as it is shown (its content, marks and form fields as saved) at 300 dpi, with `rects` painted solid black,
@@ -138,6 +160,8 @@ export class Reader {
   private fieldWork: Promise<void> = Promise.resolve();
   /** A form field has been typed in and not yet left: its value is only in the input so far. */
   private typing = false;
+  /** That field. A redraw can take it off the page, and WebKit then sends no event for leaving it. */
+  private typingIn: HTMLElement | null = null;
   /** Field changes queued or being written. Until they are done the document counts as changed. */
   private pendingFields = 0;
   /** Opened with an owner password that is not the open password: the next save sets the open password to it. */
@@ -146,9 +170,16 @@ export class Reader {
   private widgets = new Map<string, Widget>();
   /** The document's signature fields (drawn over the page as "Sign here" boxes). */
   private signatureFields: Promise<FieldInfo[]> | null = null;
-  private zoom: number | 'fit' = 'fit';
+  /** A share of the page's size in points, or fitted: the widest page to the window's width, or the whole page. */
+  private zoom: number | 'fit' | 'page' = 'fit';
   private scale = 1;
   private busy = false;
+  /** Changes with every document that is opened or closed: what was begun for one must not be applied to another. */
+  private session = 0;
+  /** The version of the open document the user agreed to leave (saved, given up, or without changes). */
+  private left: Uint8Array | null = null;
+  /** Removes the pages prepared for the last print. */
+  private releasePrint: (() => void) | null = null;
   private ink: Ink | null = null;
   private placement: Placement | null = null;
   /** The bar's mode. The reader always opens in the reading bar, and stays in a mode until its close button. */
@@ -176,17 +207,49 @@ export class Reader {
   /** The selected mark as it was before the moves now being written (put back when they fail). */
   private moveFrom: MarkInfo | null = null;
   private matches: Match[] = [];
+  /** The match Next and Previous are at, or -1. */
   private matchAt = -1;
+  /** Counts searches: one that is no longer the latest draws nothing. */
+  private searches = 0;
+  private findTimer: ReturnType<typeof setTimeout> | undefined;
   private observer: IntersectionObserver | null = null;
+  /** The pages drawn or being drawn. A page's newer drawing takes the place of an older one, which is stopped. */
+  private readonly paints = new Map<HTMLElement, { task?: RenderTask }>();
+  private readonly links = new WeakMap<Element, PageLink>();
+  private restTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The page the file was last known to be read at. */
+  private lastPage = 0;
+  /** Where the reader was when another view took its place (nothing has a place or a size while it is hidden). */
+  private away: { index: number; offset: number } | null = null;
+  private shownWidth = 0;
+  private shownHeight = 0;
+  /** The height of the bar while its tools show their names, and the room Fit Page last left for the bar. */
+  private namedHeight = 0;
+  private toolsRoom = 0;
+  /** The file being opened. Asking for it again waits for it; asking for another one gives it up. */
+  private opening: { file: string; done: Promise<boolean> } | null = null;
+  private loads = 0;
+  private thumbs: Thumbs | null = null;
   private readonly host: ReaderHost;
 
   private readonly heading = h('h1.doc-title');
   private readonly edited = h('span.edited', { hidden: true }, 'Edited');
   private readonly locked = h('span.locked', { hidden: true, title: 'Protected with a password', 'aria-label': 'Protected with a password', role: 'img' }, icon('lock', 16));
   private readonly contentsButton = iconButton('contents', 'Contents', () => this.showContents());
-  private readonly saveButton = h('button.button.save', { type: 'button', disabled: true, title: 'Save (Ctrl+S)', onclick: () => void this.save() }, 'Save');
-  private readonly counter = h('span.page-counter', { role: 'status' });
-  private readonly zoomLabel = h('span.zoom-label');
+  private readonly saveButton = h('button.button.save', { type: 'button', disabled: true, title: document.documentElement.dataset.platform === 'darwin' ? 'Save (⌘S)' : 'Save (Ctrl+S)', onclick: () => void this.save() }, 'Save');
+  private readonly counter = h('button.page-counter', { type: 'button', title: 'Go to page', onclick: () => this.goToPage() });
+  private readonly zoomLabel: HTMLButtonElement = h('button.zoom-label', {
+    type: 'button', title: 'Zoom', 'aria-haspopup': 'menu', onclick: () => showMenu(this.zoomLabel, [
+      { label: 'Fit Width', action: () => this.zoomFit() },
+      { label: 'Fit Page', action: () => this.zoomPage() },
+      { label: 'Actual Size (100%)', action: () => this.zoomActual() },
+      'separator',
+      { label: 'Zoom in', icon: 'zoomIn', action: () => this.zoomBy(1.2) },
+      { label: 'Zoom out', icon: 'zoomOut', action: () => this.zoomBy(1 / 1.2) },
+    ]),
+  });
+  private readonly panelButton = iconButton('panel', 'Page thumbnails', () => this.toggleThumbnails());
+  private readonly panel = h('nav.page-panel', { 'aria-label': 'Page thumbnails', hidden: true });
   private readonly notice = h('div.notice', { hidden: true });
   private readonly findBar = h('div.find-bar', { hidden: true });
   private readonly scroller = h('div.pages', { tabIndex: 0, 'aria-label': 'Pages' });
@@ -196,6 +259,7 @@ export class Reader {
   constructor(host: ReaderHost) {
     this.host = host;
     const more = iconButton('more', 'More', () => showMenu(more, this.moreMenu()));
+    const dockArea = h('div.dock-area', this.dockNote, this.dock);
     this.el.append(
       h('header.reader-bar',
         iconButton('back', 'Close document', () => void this.close()),
@@ -203,33 +267,44 @@ export class Reader {
         this.locked,
         this.edited,
         this.counter,
+        this.panelButton,
         h('span.spacer'),
         this.contentsButton,
         iconButton('search', 'Search in document', () => this.toggleFind()),
-        iconButton('zoomOut', 'Zoom out', () => this.zoomBy(1 / 1.2)),
+        iconButton('zoomOut', 'Zoom out', () => this.zoomBy(1 / 1.2), 'zoom-step'),
         this.zoomLabel,
-        iconButton('zoomIn', 'Zoom in', () => this.zoomBy(1.2)),
+        iconButton('zoomIn', 'Zoom in', () => this.zoomBy(1.2), 'zoom-step'),
         iconButton('pages', 'Organize pages', () => this.organize()),
         this.saveButton,
         more,
       ),
       this.findBar,
       this.notice,
-      this.scroller,
-      this.dockNote,
-      this.dock,
+      h('div.reader-body', this.panel, this.scroller),
+      dockArea,
     );
-    this.scroller.addEventListener('scroll', () => this.updateCounter(), { passive: true });
+    this.panelButton.setAttribute('aria-pressed', 'false');
+    this.scroller.addEventListener('scroll', () => {
+      this.updateCounter();
+      this.rest();
+    }, { passive: true });
+    this.listenForZoom();
+    this.panel.addEventListener('keydown', (e) => this.panelKey(e));
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && this.doc && !this.el.hidden && !topDialog()) this.escape(e);
+    });
     // With a text tool chosen, letting go of the mouse after selecting text marks it.
     this.scroller.addEventListener('pointerup', (e) => {
       if (this.textTool) setTimeout(() => void this.markSelection(e), 0);
       else if (this.redactTool) setTimeout(() => this.redactSelection(), 0);
     });
     // A form field changed (text when it loses focus, a box when it is ticked, a choice when picked): write it.
-    this.scroller.addEventListener('change', (e) => this.fieldChanged(e));
+    this.scroller.addEventListener('change', (e) => this.fieldChanged(e.target));
     // Typing in a field already counts as a change (the Save button, the window's close question).
     this.scroller.addEventListener('input', (e) => {
-      if (!(e.target as HTMLElement)?.closest?.('.annotationLayer') || this.typing) return;
+      if (!(e.target as HTMLElement)?.closest?.('.annotationLayer')) return;
+      this.typingIn = e.target as HTMLElement;
+      if (this.typing) return;
       this.typing = true;
       this.report();
     });
@@ -237,24 +312,42 @@ export class Reader {
     // input method): a change event, when there is one, comes first and has already cleared `typing`.
     this.scroller.addEventListener('focusout', (e) => {
       if (!(e.target as HTMLElement)?.closest?.('.annotationLayer') || !this.typing) return;
-      this.fieldChanged(e);
+      this.fieldChanged(e.target);
     });
     // Pressing a tool must not take away the text selection it is meant for.
     this.dock.addEventListener('mousedown', (e) => e.preventDefault());
     this.contentsButton.hidden = true;
     new ResizeObserver(() => {
-      if (this.doc && this.zoom === 'fit') this.layout(true);
+      const { clientWidth, clientHeight } = this.scroller;
+      if (clientWidth === this.shownWidth && clientHeight === this.shownHeight) return; // only the space after the last page (makeRoom)
+      if (this.doc && typeof this.zoom !== 'number' && clientWidth) this.layout(true);
     }).observe(this.scroller);
+    new ResizeObserver(() => this.makeRoom(dockArea)).observe(dockArea);
     this.buildFindBar();
   }
 
   // Opening and closing
 
-  async open(file: string): Promise<boolean> {
-    if (file === this.file) return true;
+  /** Opens `file`. One file is opened at a time: a second click on it changes nothing, another file takes its place. */
+  open(file: string): Promise<boolean> {
+    if (this.opening?.file === file) return this.opening.done;
+    const done = (file === this.file ? Promise.resolve(true) : this.openNow(file)).finally(() => {
+      if (this.opening?.done !== done) return;
+      this.opening = null;
+      this.host.opening('');
+    });
+    if (file === this.file) this.loads++; // back to the open one: whatever else was on its way is given up
+    this.opening = { file, done };
+    this.host.opening(file === this.file ? '' : file);
+    return done;
+  }
+
+  private async openNow(file: string): Promise<boolean> {
+    const turn = ++this.loads;
     if (!(await this.leave())) return false;
     // Unsaved changes of this file left by a run that ended before they were saved: asked about first.
     const record = (await api.recoveries()).find((r) => r.path === file);
+    if (turn !== this.loads) return false;
     if (record) {
       const answer = await this.askRecovery(record);
       if (answer === 'recover') return this.recover(record);
@@ -269,17 +362,33 @@ export class Reader {
    * changes over the file, which itself is not touched.
    */
   private async load(file: string, recovered?: Uint8Array): Promise<boolean> {
+    const turn = ++this.loads;
+    const outdated = () => turn !== this.loads; // another file was asked for meanwhile
     const known = file === this.file ? this.password : null; // Reload: try the password it was opened with first
     try {
       const bytes = await api.openDocument(file);
       let tried: string | null = null; // the password pdf.js was last given: the one that worked, once it opens
-      const doc = await openPdf(bytes, async (wrong) => (tried = !wrong && known && tried === null ? known
-        : await prompt(wrong ? 'That password didn’t work' : 'This PDF is protected', 'Password', '', 'Unlock', 'password')));
+      const doc = await openPdf(bytes, async (wrong) => (tried = outdated() ? null : !wrong && known && tried === null ? known
+        : await promptPassword(passwordTitle(file, wrong), 'Password')));
       // Protected: editable only when the password gives full access. Then the document is worked on decrypted.
       // Anything else (a password that only opens it, protection PDFoundry can't undo itself) is shown read-only.
       const access = await pdf.access(bytes, tried);
       const shown = recovered ? await openPdf(recovered) : doc;
       if (recovered) void doc.loadingTask.destroy();
+      const sizes = await pageSizes(shown);
+      const editable = access.editable && (!recovered || (await pdf.isEditable(recovered)));
+      const page = file === this.file ? this.currentPage() : (await api.recent()).find((f) => f.path === file)?.page ?? 0;
+      // What was done to the open document while this one was being read is asked about like anything else. From here
+      // to the end nothing waits, so no change can come in between.
+      while (this.file && (this.busy || this.typing || this.pendingFields || this.pending.size || this.unfinished || this.bytes !== this.left)) {
+        if (!outdated() && (await this.leave())) continue;
+        void shown.loadingTask.destroy();
+        return false;
+      }
+      if (outdated()) {
+        void shown.loadingTask.destroy();
+        return false;
+      }
       this.reset();
       this.file = file;
       this.bytes = recovered ?? access.bytes;
@@ -287,21 +396,23 @@ export class Reader {
       this.password = access.password;
       this.passwordNote = access.changesPassword;
       this.doc = shown;
-      this.sizes = await pageSizes(shown);
-      this.editable = access.editable && (!recovered || (await pdf.isEditable(recovered)));
+      this.sizes = sizes;
+      this.editable = editable;
       this.kept = !!recovered;
       this.heading.textContent = title(file);
       this.heading.title = file;
       this.showProtection();
       this.zoom = 'fit';
+      this.host.opened(file); // on screen first: hidden, the pages would have no size
       this.layout(false);
+      if (page > 0) this.scrollToPage(Math.min(page, sizes.length - 1));
+      this.lastPage = this.currentPage();
       this.drawDock();
       this.report();
       void this.loadOutline();
-      this.host.opened(file);
       return true;
     } catch (e) {
-      if (!(e instanceof PasswordNeeded)) toast(message(e), true);
+      if (!(e instanceof PasswordNeeded) && !outdated()) toast(message(e), true);
       return false;
     }
   }
@@ -356,7 +467,12 @@ export class Reader {
   }
 
   private reset(): void {
+    this.rememberPage();
+    this.session++;
     this.observer?.disconnect();
+    clearTimeout(this.restTimer);
+    this.paints.forEach((_, page) => this.release(page));
+    this.away = null;
     this.password = null;
     this.passwordNote = false;
     this.typing = false;
@@ -375,10 +491,9 @@ export class Reader {
     this.disarm();
     this.selected = null;
     this.pending.clear();
-    this.matches = [];
-    this.matchAt = -1;
-    this.findBar.hidden = true;
+    this.toggleFind(false);
     this.scroller.replaceChildren();
+    this.drawPanel();
   }
 
   /** Closes the document and goes back to the recent files. Asks first when there are unsaved changes. */
@@ -404,10 +519,52 @@ export class Reader {
     const active = document.activeElement;
     if (active instanceof HTMLElement && active.closest('.annotationLayer')) {
       active.blur(); // fires its change
-      // While the window itself doesn't have the focus, leaving a field fires no events: write it directly.
-      if (this.typing) this.fieldChanged({ target: active } as unknown as Event);
     }
+    // No event came: the window doesn't have the focus, or a redraw took the field off the page. Write it directly.
+    if (this.typing && this.typingIn) this.fieldChanged(this.typingIn);
     await this.fieldWork;
+  }
+
+  /** The user is typing in a form field: Undo is the field's own until it is left. */
+  get typingInField(): boolean {
+    return this.typing;
+  }
+
+  /** A drawing, or something being placed, that is not on the page yet. */
+  private get unfinished(): boolean {
+    return !!this.placement || [...(this.ink?.strokes.values() ?? [])].some((strokes) => strokes.length > 0);
+  }
+
+  /** Puts a drawing or an item being placed on the page, as Done and Place do. False when that failed. */
+  async finishUnfinished(): Promise<boolean> {
+    if (this.unfinished) await (this.ink ? this.saveInk() : this.place());
+    return !this.unfinished;
+  }
+
+  /** Before something that would end a drawing or a placing: asks whether to keep it. False = stay. */
+  private async settleUnfinished(): Promise<boolean> {
+    if (!this.unfinished) {
+      if (this.ink) this.endInk();
+      return true;
+    }
+    const answer = await choose(this.ink ? 'Keep your drawing?' : 'Keep what you are placing?', 'It isn’t on the page yet.', [
+      { label: 'Cancel', value: 'cancel' },
+      { label: 'Discard', value: 'discard' },
+      { label: 'Keep', value: 'keep', kind: 'primary' },
+    ]);
+    if (answer === 'keep') return this.finishUnfinished();
+    if (answer !== 'discard') return false;
+    if (this.ink) this.endInk();
+    this.endPlacement();
+    return true;
+  }
+
+  /** Waits for the change being applied. False, and said so, when it takes long. */
+  private async changeDone(): Promise<boolean> {
+    if (this.busy) toast('Finishing the last change…');
+    await this.idle();
+    if (this.busy) toast('PDFoundry is still working on this document. Please try again in a moment.', true);
+    return !this.busy;
   }
 
   /** Shows whether there are unsaved changes, here and in the window's title bar. */
@@ -415,7 +572,8 @@ export class Reader {
     this.edited.hidden = !this.dirty;
     this.saveButton.disabled = !this.dirty;
     this.saveButton.classList.toggle('primary', this.dirty);
-    void api.setDocument(this.file || null, this.dirty, this.pendingCount);
+    void api.setDocument(this.file || null, this.dirty || this.unfinished, this.pendingCount);
+    this.host.changed();
     this.keepForRecovery();
   }
 
@@ -444,9 +602,18 @@ export class Reader {
 
   /** Before closing or opening something else: with unsaved changes, asks whether to save them. False = stay. */
   private async leave(): Promise<boolean> {
+    if (!this.file) return true;
+    if (!(await this.changeDone())) return false;
     await this.commitFields();
-    if (!(await this.settleRedactions())) return false;
-    if (!this.dirty) return true;
+    if (!(await this.settleUnfinished()) || !(await this.settleRedactions())) return false;
+    if (this.dirty && !(await this.askToSave())) return false;
+    this.left = this.bytes;
+    this.typing = false;
+    return true;
+  }
+
+  /** The save question. False = stay. */
+  private async askToSave(): Promise<boolean> {
     const answer = await choose(`Save the changes to “${title(this.file)}”?`, 'Your changes will be lost if you don’t save them.', [
       { label: 'Cancel', value: 'cancel' },
       { label: 'Don’t Save', value: 'discard' },
@@ -464,16 +631,17 @@ export class Reader {
   /** Writes the changes back to the file that was opened. Returns false when it could not be saved. */
   async save(): Promise<boolean> {
     await this.commitFields(); // the field being typed in (Ctrl+S, the close question) is written first
-    if (!this.file || this.busy) return false;
+    if (!this.file || !(await this.changeDone())) return false;
     if (!(await this.settleRedactions())) return false; // never a file saved with areas the user meant to remove
     if (!this.dirty) return true;
     if (this.ink || this.placement) {
       toast('Finish what you are placing or drawing first.', true);
       return false;
     }
-    const bytes = this.bytes;
+    const { bytes, session, file } = this;
     try {
-      if (!(await this.writeSource(await this.encrypted(bytes)))) return false;
+      if (!(await this.writeSource(file, await this.encrypted(bytes)))) return false;
+      if (session !== this.session) return true; // written; another document is open now
       this.savedBytes = bytes;
       this.passwordNote = false; // done: the file now opens with the password that was entered
       this.showProtection();
@@ -487,20 +655,21 @@ export class Reader {
   }
 
   /**
-   * Writes `disk` over the open file, unless another app changed (or removed) it since it was read: then nothing is
+   * Writes `disk` over `file` (the open one), unless another app changed (or removed) it since it was read: then nothing is
    * written and the user chooses. Save a Copy (the default) writes it as a new file and continues there; Reload
    * drops the edits and opens the changed file; Replace writes over the other version; Cancel keeps the edits
    * unsaved. True when `disk` was written (to the file or to the copy).
    */
-  private async writeSource(disk: Uint8Array): Promise<boolean> {
+  private async writeSource(file: string, disk: Uint8Array): Promise<boolean> {
+    const { session } = this;
     let replace = false;
     for (;;) {
       try {
-        await api.save(this.file, disk, replace);
+        await api.save(file, disk, replace);
         return true;
       } catch (e) {
         if (!(e instanceof SaveConflict)) throw e;
-        const name = title(this.file);
+        const name = title(file);
         const answer = e.reason === 'missing'
           ? await choose(`“${name}” can’t be reached right now.`, 'Your edits haven’t been saved to it.', [
             { label: 'Cancel', value: 'cancel' },
@@ -513,15 +682,16 @@ export class Reader {
             { label: 'Save a Copy…', value: 'copy', kind: 'primary' },
           ], 'cancel');
         if (answer === 'copy') {
-          const saved = await api.saveAs(name, disk, this.file, [this.file]);
+          const saved = await api.saveAs(name, disk, file, [file]);
           if (!saved) return false;
-          this.continueIn(saved);
+          if (session === this.session) this.continueIn(saved);
           return true;
         }
         if (answer === 'reload') {
           if (await confirm('Discard your edits and open the changed file?', 'Your edits will be lost.', 'Reload')) {
-            if (this.kept) await api.dropRecovery(this.file); // the edits are given up
-            await this.load(this.file);
+            if (this.kept) await api.dropRecovery(file); // the edits are given up
+            this.left = this.bytes;
+            await this.load(file);
           }
           return false;
         }
@@ -539,18 +709,24 @@ export class Reader {
     this.file = file;
     this.heading.textContent = title(file);
     this.heading.title = file;
+    void api.setPage(file, this.lastPage).catch(() => {});
     this.host.opened(file);
   }
 
   /** Saves the document, changes included, as a new file and continues in that file. The original is left as it was. */
   async saveAs(): Promise<boolean> {
     await this.commitFields();
-    if (!this.file || this.busy) return false;
+    if (!this.file || !(await this.changeDone())) return false;
     if (!(await this.settleRedactions())) return false;
-    const bytes = this.bytes;
+    if (this.ink || this.placement) {
+      toast('Finish what you are placing or drawing first.', true);
+      return false;
+    }
+    const { bytes, session, file } = this;
     try {
-      const saved = await api.saveAs(title(this.file), await this.encrypted(bytes), this.file);
+      const saved = await api.saveAs(title(file), await this.encrypted(bytes), file);
       if (!saved) return false;
+      if (session !== this.session) return true;
       this.continueIn(saved);
       this.savedBytes = bytes;
       this.passwordNote = false;
@@ -603,11 +779,13 @@ export class Reader {
       ]);
       if (answer !== 'save') return false;
     }
-    const password = await protectSheet(this.file);
-    if (!password || !this.file) return false;
+    const { session, file } = this;
+    const password = await protectSheet(file);
+    if (!password || session !== this.session) return false;
     const bytes = this.bytes;
     try {
-      if (!(await this.writeSource(await pdf.protect(bytes, password)))) return false;
+      if (!(await this.writeSource(file, await pdf.protect(bytes, password)))) return false;
+      if (session !== this.session) return true;
       this.password = password;
       this.savedBytes = bytes;
       this.passwordNote = false;
@@ -630,12 +808,14 @@ export class Reader {
       toast('Finish what you are placing or drawing first.', true);
       return false;
     }
+    const { session, file } = this;
     const ok = await confirm(`Remove the password from “${title(this.file)}”?`,
       `Anyone who has the file will be able to open it.${this.dirty ? ' Your unsaved changes are saved too.' : ''}`, 'Remove Password');
-    if (!ok || !this.file) return false;
+    if (!ok || session !== this.session) return false;
     const bytes = this.bytes;
     try {
-      if (!(await this.writeSource(bytes))) return false;
+      if (!(await this.writeSource(file, bytes))) return false;
+      if (session !== this.session) return true;
       this.password = null;
       this.savedBytes = bytes;
       this.passwordNote = false;
@@ -659,9 +839,16 @@ export class Reader {
   private layout(keepPosition: boolean): void {
     if (!this.doc) return;
     const anchor = keepPosition ? this.position() : null;
-    const available = Math.max(200, this.scroller.clientWidth - 64);
-    const widest = Math.max(...this.sizes.map((s) => s.width));
-    this.scale = this.zoom === 'fit' ? Math.min(available / widest, 1.6) : this.zoom;
+    this.shownWidth = this.scroller.clientWidth || this.shownWidth;
+    this.shownHeight = this.scroller.clientHeight;
+    const available = Math.max(200, this.shownWidth - 64);
+    const widest = this.sizes.reduce((most, s) => Math.max(most, s.width), 1);
+    if (this.zoom === 'fit') this.scale = Math.min(available / widest, 1.6);
+    else if (this.zoom === 'page') {
+      const size = this.sizes[Math.min(anchor ? this.currentPage() : 0, this.sizes.length - 1)];
+      this.toolsRoom = this.roomForTools();
+      this.scale = Math.max(0.1, Math.min(available / size.width, (this.scroller.clientHeight - 16 - this.toolsRoom) / size.height, 1.6));
+    } else this.scale = this.zoom;
     this.zoomLabel.textContent = `${Math.round(this.scale * 100)}%`;
 
     this.observer?.disconnect();
@@ -671,11 +858,17 @@ export class Reader {
 
     const existing = this.pageEls();
     const reuse = existing.length === this.sizes.length;
-    if (!reuse) this.scroller.replaceChildren();
+    if (!reuse) {
+      this.paints.forEach((_, page) => this.release(page));
+      this.scroller.replaceChildren();
+    }
     this.sizes.forEach((size, index) => {
       const page = reuse ? existing[index] : h('div.page', { dataset: { index: String(index) }, 'aria-label': `Page ${index + 1}` }, h('canvas.sheet'));
       page.style.width = `${Math.round(size.width * this.scale)}px`;
       page.style.height = `${Math.round(size.height * this.scale)}px`;
+      // The text and form layers are sized by this. A page out of view keeps them until it is drawn again: with the old
+      // size they would stick out of a page that became smaller.
+      page.style.setProperty('--total-scale-factor', String(Math.round(size.width * this.scale) / size.width));
       delete page.dataset.painted;
       if (!reuse) {
         this.scroller.append(page);
@@ -686,9 +879,31 @@ export class Reader {
     });
     if (anchor) this.restore(anchor);
     this.updateCounter();
-    this.drawMatches();
+    if (!reuse) this.drawMatches();
     this.drawPending();
     this.redrawInk();
+    this.rest();
+  }
+
+  /** How much of the bottom of the pages `tools` (the bar, or the bar with its note) covers, with some room above it. */
+  private covered(tools: HTMLElement): number {
+    return tools.offsetHeight ? this.scroller.getBoundingClientRect().bottom - tools.getBoundingClientRect().top + 12 : 0;
+  }
+
+  /**
+   * The room Fit Page leaves for the bar: as high as the bar is with the names of its tools, also while they are left
+   * out. So another mode or tool neither changes the zoom nor draws the page again, which would take away selected text.
+   */
+  private roomForTools(): number {
+    const height = this.dock.getBoundingClientRect().height;
+    return height ? Math.round(this.covered(this.dock) + Math.max(0, this.namedHeight - height)) : 16;
+  }
+
+  /** The bar changed its size: the end of the document can still be scrolled clear of it, and Fit Page fits above it. */
+  private makeRoom(dockArea: HTMLElement): void {
+    this.fitDock();
+    this.scroller.style.paddingBottom = `${Math.max(120, Math.ceil(this.covered(dockArea)))}px`;
+    if (this.doc && this.zoom === 'page' && this.scroller.clientWidth && this.roomForTools() !== this.toolsRoom) this.layout(true);
   }
 
   private async paint(page: HTMLElement): Promise<void> {
@@ -696,32 +911,91 @@ export class Reader {
     if (!this.doc || page.dataset.painted === key) return;
     page.dataset.painted = key;
     const doc = this.doc;
+    this.paints.get(page)?.task?.cancel();
+    const job: { task?: RenderTask } = {};
+    this.paints.set(page, job);
+    const outdated = () => doc !== this.doc || this.paints.get(page) !== job; // drawn again, or let go
     try {
       const index = Number(page.dataset.index);
       const fresh = h('canvas.sheet');
       // An editable document gets its form fields as inputs; otherwise they are drawn as saved.
       const forms = this.editable ? new Map<string, HTMLCanvasElement>() : undefined;
-      await (await renderPage(doc, index, fresh, page.clientWidth, undefined, forms)).promise;
-      if (doc !== this.doc || page.dataset.painted !== key) return; // outdated: a newer paint is under way
+      job.task = await renderPage(doc, index, fresh, page.clientWidth, undefined, forms);
+      if (outdated()) job.task.cancel();
+      await job.task.promise;
+      if (outdated()) return;
       page.querySelector('canvas.sheet')?.replaceWith(fresh); // swapped in when ready, so a redraw never flashes blank
       // The selectable text over the picture, sized by the page box's pixels per point.
       const layer = h('div');
       const pixelsPerPoint = page.clientWidth / this.sizes[index].width;
-      page.style.setProperty('--total-scale-factor', String(pixelsPerPoint));
       const pieces = await renderTextLayer(doc, index, layer, pixelsPerPoint);
       // A newer paint of this page (a zoom, a change) may have replaced the picture meanwhile; its own text layer wins.
-      if (doc !== this.doc || !fresh.isConnected) return;
+      if (outdated()) return;
       page.querySelector('.textLayer')?.remove();
       fresh.after(layer);
       page.dataset.text = String(pieces);
+      void this.placeMatches(doc, index).catch(() => {});
       if (forms) await this.paintForms(doc, index, page, layer, forms);
+      const links = await pageLinks(doc, index);
+      if (outdated()) return;
+      page.querySelectorAll('.page-link').forEach((el) => el.remove());
+      page.append(...links.map((link) => this.linkButton(link)));
     } catch {
-      delete page.dataset.painted;
+      if (!outdated()) delete page.dataset.painted;
     }
+  }
+
+  /** Lets go of a drawn page (its picture and the layers over it); it is drawn again when it comes into view. */
+  private release(page: HTMLElement): void {
+    this.paints.get(page)?.task?.cancel();
+    this.paints.delete(page);
+    delete page.dataset.painted;
+    page.querySelectorAll('.textLayer, .annotationLayer, .sign-field, .page-link').forEach((el) => el.remove());
+    const canvas = page.querySelector<HTMLCanvasElement>('canvas.sheet');
+    if (canvas) canvas.width = canvas.height = 0; // gives its memory back at once
+    void this.doc?.getPage(Number(page.dataset.index) + 1).then((p) => p.cleanup()).catch(() => {});
+  }
+
+  /** After scrolling, zooming or a change: once it is quiet, lets go of pages far away and remembers the page. */
+  private rest(): void {
+    clearTimeout(this.restTimer);
+    this.restTimer = setTimeout(() => {
+      if (!this.doc || !this.scroller.clientHeight) return;
+      const view = this.scroller.getBoundingClientRect();
+      const far = Math.max(FAR, view.height * 2);
+      const selection = window.getSelection();
+      for (const page of [...this.paints.keys()]) {
+        const box = page.getBoundingClientRect();
+        // Kept: a page being typed in, and one with selected text (it may still be copied).
+        const inUse = page.contains(document.activeElement) || (selection && !selection.isCollapsed && selection.containsNode(page, true));
+        if ((box.bottom < view.top - far || box.top > view.bottom + far) && !inUse) this.release(page);
+      }
+      this.rememberPage();
+    }, SCROLL_REST);
+  }
+
+  /** Keeps the page being read, so the file opens there next time. Only its number, on this computer. */
+  private rememberPage(): void {
+    if (!this.file || !this.doc || !this.scroller.clientHeight) return;
+    const page = this.currentPage();
+    if (page === this.lastPage) return;
+    this.lastPage = page;
+    void api.setPage(this.file, page).catch(() => {});
+  }
+
+  /** Shows the reader, or hides it behind another view and keeps its place. */
+  setShown(on: boolean): void {
+    if (on !== this.el.hidden) return;
+    if (!on) this.away = this.doc ? this.position() : null;
+    this.el.hidden = !on;
+    if (!on || !this.away) return;
+    this.layout(true);
+    this.away = null;
   }
 
   /** The page nearest the top of the view and how far into it we are, to restore after a redraw. */
   private position(): { index: number; offset: number } {
+    if (this.away) return this.away;
     const top = this.scroller.scrollTop;
     const els = this.pageEls();
     const index = Math.max(0, els.findIndex((el) => el.offsetTop + el.offsetHeight > top));
@@ -736,30 +1010,208 @@ export class Reader {
 
   /** The page that fills most of the view. */
   currentPage(): number {
-    const middle = this.scroller.scrollTop + this.scroller.clientHeight / 2;
+    if (this.away) return Math.min(this.away.index, this.sizes.length - 1);
+    const { scrollTop, clientHeight, scrollHeight } = this.scroller;
+    if (scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 1) return Math.max(0, this.sizes.length - 1); // at the very end
+    const middle = scrollTop + clientHeight / 2;
     const index = this.pageEls().findIndex((el) => el.offsetTop + el.offsetHeight >= middle);
     return index === -1 ? Math.max(0, this.sizes.length - 1) : index;
   }
 
   private updateCounter(): void {
-    if (this.sizes.length) this.counter.textContent = `${this.currentPage() + 1} of ${this.sizes.length}`;
+    if (!this.sizes.length) return;
+    const page = this.currentPage();
+    this.counter.textContent = `${page + 1} of ${this.sizes.length}`;
+    this.counter.setAttribute('aria-label', `Page ${page + 1} of ${this.sizes.length}. Go to page`);
+    this.markPanel(page);
   }
 
-  scrollToPage(index: number): void {
+  /** Scrolls to a page: its top, or `y` (0 to 1) of the way down it. */
+  scrollToPage(index: number, y: number | null = null): void {
     const el = this.pageEls()[index];
-    if (el) this.scroller.scrollTop = el.offsetTop - 16;
+    if (!el) return;
+    // A page much lower than the window goes to its middle, so that it is the page being read.
+    const room = this.scroller.clientHeight;
+    const above = y === null && el.offsetHeight < room / 2 ? (room - el.offsetHeight) / 2 : 16;
+    this.scroller.scrollTop = el.offsetTop + (y ?? 0) * el.offsetHeight - above;
   }
 
-  zoomBy(factor: number): void {
+  /** View › Next Page and Previous Page. */
+  turnPage(by: 1 | -1): void {
+    this.scrollToPage(this.currentPage() + by);
+  }
+
+  /** The page counter, View › Go to Page: asks for a page's number and goes there. */
+  goToPage(): void {
     if (!this.doc) return;
+    const count = this.sizes.length;
+    const input = h('input', { type: 'number', min: '1', max: String(count), step: '1', value: String(this.currentPage() + 1), 'aria-label': 'Page number' });
+    const problem = h('p.field-error', { role: 'alert' });
+    const go = () => {
+      const page = Number(input.value);
+      if (!Number.isInteger(page) || page < 1 || page > count) {
+        problem.textContent = count === 1 ? 'This document has only page 1.' : `Enter a page number from 1 to ${count}.`;
+        return input.select();
+      }
+      d.close();
+      this.scrollToPage(page - 1);
+    };
+    input.addEventListener('input', () => (problem.textContent = ''));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') go();
+    });
+    const d = dialog('Go to Page', [h('label.go-to-page', input, h('span.hint', `1 to ${count}`)), problem], [button('Cancel', () => d.close()), button('Go', go, 'primary')]);
+    input.select();
+  }
+
+  /** Zooms by `factor`, keeping what is under `at` (a place in the window; the middle of the pages when not given) where it is. */
+  zoomBy(factor: number, at?: { x: number; y: number }): void {
+    if (!this.doc || !this.scroller.clientHeight) return;
+    const view = this.scroller.getBoundingClientRect();
+    const { x, y } = at ?? { x: view.left + view.width / 2, y: view.top + view.height / 2 };
+    const els = this.pageEls();
+    const page = els.find((el) => el.getBoundingClientRect().bottom >= y) ?? els[els.length - 1];
+    const before = page.getBoundingClientRect();
     this.zoom = Math.min(4, Math.max(0.25, this.scale * factor));
     this.layout(true);
+    const after = page.getBoundingClientRect();
+    this.scroller.scrollLeft += after.left + ((x - before.left) / before.width) * after.width - x;
+    this.scroller.scrollTop += after.top + ((y - before.top) / before.height) * after.height - y;
   }
 
   zoomFit(): void {
+    this.setZoom('fit');
+  }
+
+  zoomPage(): void {
     if (!this.doc) return;
-    this.zoom = 'fit';
+    const page = this.currentPage();
+    this.setZoom('page');
+    this.scrollToPage(page);
+  }
+
+  zoomActual(): void {
+    if (this.doc) this.zoomBy(1 / this.scale);
+  }
+
+  private setZoom(zoom: 'fit' | 'page'): void {
+    if (!this.doc) return;
+    this.zoom = zoom;
     this.layout(true);
+  }
+
+  /** Ctrl and the mouse wheel, and a pinch on a trackpad: zoom around the pointer. */
+  private listenForZoom(): void {
+    let factor = 1;
+    let at = { x: 0, y: 0 };
+    let waiting = false;
+    const zoom = (by: number, e: { clientX: number; clientY: number }) => {
+      factor *= by;
+      at = { x: e.clientX, y: e.clientY };
+      if (waiting) return;
+      waiting = true;
+      requestAnimationFrame(() => {
+        waiting = false;
+        const all = factor;
+        factor = 1;
+        this.zoomBy(all, at);
+      });
+    };
+    // A pinch comes as a wheel turned with Ctrl on Windows and Linux, in small steps; a mouse wheel's are large.
+    this.scroller.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const turned = e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? e.deltaY : e.deltaY * 16;
+      zoom(Math.exp(-Math.min(20, Math.max(-20, turned)) / 100), e);
+    }, { passive: false });
+    // On the Mac it is a gesture of its own, which says how much larger than at its start.
+    let last = 1;
+    const gesture = (e: Event) => {
+      const { scale, clientX, clientY } = e as Event & { scale: number; clientX: number; clientY: number };
+      e.preventDefault();
+      if (e.type === 'gesturechange' && scale > 0) zoom(scale / last, { clientX, clientY });
+      last = e.type === 'gesturechange' && scale > 0 ? scale : 1;
+    };
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) this.scroller.addEventListener(type, gesture);
+  }
+
+  // The page panel: small pictures of the pages beside the document
+
+  toggleThumbnails(): void {
+    if (!this.doc) return;
+    this.panel.hidden = !this.panel.hidden;
+    this.panelButton.setAttribute('aria-pressed', String(!this.panel.hidden));
+    this.drawPanel();
+    this.updateCounter();
+  }
+
+  private drawPanel(): void {
+    this.thumbs?.close();
+    this.thumbs = null;
+    if (!this.doc || this.panel.hidden) return this.panel.replaceChildren();
+    const thumbs = (this.thumbs = new Thumbs(this.doc, this.panel));
+    const at = this.panel.scrollTop;
+    this.panel.replaceChildren(...this.sizes.map((size, index) =>
+      h('button.panel-page', { type: 'button', tabIndex: -1, 'aria-label': `Page ${index + 1}`, onclick: () => this.scrollToPage(index) },
+        thumbs.canvas(index, size, 104, 136), h('span', String(index + 1)))));
+    this.panel.scrollTop = at;
+  }
+
+  /** Marks the page being read in the panel and keeps it in view. */
+  private markPanel(index: number): void {
+    const item = this.panel.children[index] as HTMLElement | undefined;
+    if (!item || item.hasAttribute('aria-current')) return;
+    const before = this.panel.querySelector<HTMLElement>('[aria-current]');
+    before?.removeAttribute('aria-current');
+    if (before) before.tabIndex = -1;
+    item.setAttribute('aria-current', 'page');
+    item.tabIndex = 0;
+    const { offsetTop: top, offsetHeight: height } = item;
+    if (top < this.panel.scrollTop) this.panel.scrollTop = top - 8;
+    else if (top + height > this.panel.scrollTop + this.panel.clientHeight) this.panel.scrollTop = top + height + 8 - this.panel.clientHeight;
+  }
+
+  /** Up and Down in the panel go from page to page. */
+  private panelKey(e: KeyboardEvent): void {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    const items = [...this.panel.children] as HTMLElement[];
+    const next = by && items[items.indexOf(document.activeElement as HTMLElement) + by];
+    if (!next) return;
+    e.preventDefault();
+    next.focus();
+    next.click();
+  }
+
+  // Links in the document
+
+  private linkButton(link: PageLink): HTMLElement {
+    const el = h('button.page-link', { type: 'button', title: link.url, 'aria-label': link.url ? `Link: ${link.url}` : 'Link to another place in this document' });
+    Object.assign(el.style, { left: `${link.rect.x * 100}%`, top: `${link.rect.y * 100}%`, width: `${link.rect.width * 100}%`, height: `${link.rect.height * 100}%` });
+    this.links.set(el, link);
+    return el;
+  }
+
+  /** A link inside the document goes there. A web or mail address is shown in full first; the system opens it. */
+  private async followLink(link: PageLink, from: number): Promise<void> {
+    const { url } = link;
+    if (!url) {
+      const { doc } = this;
+      const target = doc && (await linkTarget(doc, link, from));
+      if (doc !== this.doc) return;
+      if (target) this.scrollToPage(target.page, target.y);
+      else toast('This link doesn’t lead anywhere in this document.');
+      return;
+    }
+    const d = dialog('Open this link?', [
+      h('p.link-address', url),
+      h('p', /^mailto:/i.test(url) ? 'It opens in your mail app.' : 'It opens in your web browser.'),
+    ], [
+      button('Cancel', () => d.close()),
+      button('Open', () => {
+        d.close();
+        void api.openLink(url).catch((e) => toast(message(e), true));
+      }, 'primary'),
+    ], { light: true });
   }
 
   // Changing the document
@@ -773,17 +1225,19 @@ export class Reader {
     }
     this.busy = true;
     this.el.classList.add('busy');
+    const { session } = this;
     try {
       const before = this.bytes;
       const after = await action(before);
+      if (session !== this.session) return false; // for a document that is no longer open
       if (after !== before) {
-        this.redoStack = []; // a new edit: what was undone can no longer be redone
-        this.undoStack.push(before);
-        trimHistory(this.undoStack);
         if (quiet) {
           this.bytes = after;
           this.stale = true;
-        } else await this.show(after);
+        } else if (!(await this.show(after))) return false;
+        this.redoStack = []; // a new edit: what was undone can no longer be redone
+        this.undoStack.push(before);
+        trimHistory(this.undoStack);
       }
       if (done) toast(done);
       return true;
@@ -798,10 +1252,15 @@ export class Reader {
     }
   }
 
-  /** Reloads the view from new bytes, staying at the same place. */
-  private async show(bytes: Uint8Array): Promise<void> {
+  /** Reloads the view from new bytes, staying at the same place. False when another document was opened meanwhile. */
+  private async show(bytes: Uint8Array): Promise<boolean> {
+    const { session } = this;
     const doc = await openPdf(bytes);
     const sizes = await pageSizes(doc);
+    if (session !== this.session) {
+      void doc.loadingTask.destroy();
+      return false;
+    }
     void this.doc?.loadingTask.destroy();
     this.bytes = bytes;
     this.doc = doc;
@@ -810,9 +1269,12 @@ export class Reader {
     this.typing = false; // the inputs are drawn again from the bytes
     this.widgets.clear();
     this.signatureFields = null;
-    this.matches = [];
     this.layout(true);
+    this.drawPanel();
+    this.updateCounter();
     void this.loadOutline();
+    void this.find(false); // the matches are where they are now
+    return true;
   }
 
   /** Redraws from `bytes` when field changes were written without a redraw (before printing or organizing). */
@@ -846,7 +1308,7 @@ export class Reader {
     try {
       const target = from[from.length - 1];
       const current = this.bytes;
-      await this.show(target);
+      if (!(await this.show(target))) return;
       from.pop();
       to.push(current);
       trimHistory(to, from);
@@ -865,6 +1327,18 @@ export class Reader {
 
   get canRedo(): boolean {
     return this.redoStack.length > 0;
+  }
+
+  /** The commands of the menu bar that would do something now. */
+  get available(): MenuState {
+    const free = !this.ink && !this.placement;
+    return {
+      document: !!this.file,
+      save: this.dirty || this.pendingCount > 0,
+      undo: free && this.canUndo,
+      redo: free && this.canRedo,
+      contents: this.hasContents,
+    };
   }
 
   get data(): Uint8Array {
@@ -926,11 +1400,11 @@ export class Reader {
           this.textDialog();
         },
         draw: () => this.beginInk(),
-        signature: () => void signatureDialog((signature) => this.beginPlacement(signature, 0.32)),
-        initials: () => void signatureDialog((initials) => this.beginPlacement(initials, 0.12), 'initials'),
+        signature: () => this.pickSignature(0.32),
+        initials: () => this.pickSignature(0.12, 'initials'),
         date: () => {
           this.disarm();
-          this.textDialog(todayText(), 'Add date');
+          this.textDialog({ text: todayText() }, 'Add date');
         },
         mark: (mark) => void this.placeMark(mark),
         pages: () => this.organize(),
@@ -952,6 +1426,17 @@ export class Reader {
     this.el.classList.toggle('marking', !!this.textTool && free);
     this.el.classList.toggle('picking', (!!this.shapeTool || this.commentTool) && free);
     this.el.classList.toggle('redacting', this.redactTool && free);
+    this.fitDock();
+  }
+
+  /** The tools show their names while all of them fit on one line. */
+  private fitDock(): void {
+    this.dock.classList.remove('icons');
+    const [first, last] = [this.dock.firstElementChild, this.dock.lastElementChild];
+    if (!first || !last || !this.dock.clientWidth) return; // not on screen: looked at again when it is
+    const named = this.dock.querySelector('.tool-label')?.parentElement;
+    if (named) this.namedHeight = named.getBoundingClientRect().height + 2 * parseFloat(getComputedStyle(this.dock).paddingTop);
+    this.dock.classList.toggle('icons', last.getBoundingClientRect().top >= first.getBoundingClientRect().bottom);
   }
 
   /** Switches the bar's mode, first asking about redactions not yet applied when Markup closes. */
@@ -978,15 +1463,37 @@ export class Reader {
     this.redactTool = false;
   }
 
+  /** Escape, step by step: what is being drawn or placed, the selected mark, the tool in use, then the mode. */
+  private escape(e: KeyboardEvent): void {
+    if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select')) return; // the field's own
+    if (this.ink) void this.settleUnfinished();
+    else if (this.placement) this.endPlacement();
+    else if (this.selected) this.deselect();
+    else if (this.toolInUse) {
+      this.disarm();
+      this.drawDock();
+    } else if (this.toolMode !== 'none') void this.requestMode('none');
+    else return;
+    e.preventDefault();
+  }
+
+  /** A tool is waiting for the page, or something is being drawn or placed: clicks and links on the page are its own. */
+  private get toolInUse(): boolean {
+    return !!(this.ink || this.placement || this.textTool || this.shapeTool || this.commentTool || this.redactTool);
+  }
+
   // Marking selected text (Markup: Highlight, Underline, Strikethrough)
 
   private highlightMenu(anchor: HTMLElement): void {
     const waiting = this.selectedBoxes(); // the menu may take the selection away; remember it now
-    showMenu(anchor, HIGHLIGHT_COLOURS.map((colour) => ({
-      label: colour.name,
-      swatch: colour.css,
-      action: () => this.chooseTextTool({ mark: 'highlight', rgba: colour.rgba }, false, waiting),
-    })));
+    showMenu(anchor, [
+      ...HIGHLIGHT_COLOURS.map((colour) => ({
+        label: colour.name,
+        swatch: colour.css,
+        action: () => this.chooseTextTool({ mark: 'highlight', rgba: colour.rgba }, false, waiting),
+      })),
+      ...(this.textTool?.mark === 'highlight' ? ['separator' as const, { label: 'Stop highlighting', icon: 'close', action: () => { this.disarm(); this.drawDock(); } }] : []),
+    ]);
   }
 
   /**
@@ -1075,12 +1582,14 @@ export class Reader {
     this.disarm();
     this.ink = { marker: false, color: PENS[0].color, strokes: new Map() };
     this.drawDock();
+    this.host.changed();
   }
 
   private endInk(): void {
     this.ink = null;
     this.scroller.querySelectorAll('canvas.ink').forEach((c) => c.remove());
     this.drawDock();
+    this.report();
   }
 
   private inkCanvas(page: HTMLElement): HTMLCanvasElement {
@@ -1146,6 +1655,7 @@ export class Reader {
       page.removeEventListener('pointerup', up);
       page.removeEventListener('pointercancel', up);
       this.drawDock();
+      this.report();
     };
     page.addEventListener('pointermove', move);
     page.addEventListener('pointerup', up);
@@ -1165,6 +1675,7 @@ export class Reader {
       this.pageEls()[index]?.querySelector('canvas.ink')?.remove();
     } else paintStrokes(this.inkCanvas(this.pageEls()[index]), strokes);
     this.drawDock();
+    this.report();
   }
 
   private async saveInk(): Promise<void> {
@@ -1271,7 +1782,9 @@ export class Reader {
   private newComment(e: PointerEvent, index: number): void {
     e.preventDefault();
     const at = this.pointOn(e.currentTarget as HTMLElement, e);
+    const { session } = this;
     this.commentDialog('', async (text) => {
+      if (session !== this.session) return;
       await this.change((bytes) => pdf.comment(bytes, index, at, text));
     });
   }
@@ -1296,29 +1809,35 @@ export class Reader {
 
   // Selecting marks: a click on a mark (with no tool waiting) selects it; drag to move, corners to resize, Delete.
 
-  /** A click on a page with no tool waiting: selects the mark under the pointer, or clears the selection. */
+  /** A click on a page with no tool waiting: selects the mark under the pointer, or follows the link there. */
   private async pageClick(e: MouseEvent, index: number): Promise<void> {
-    if (!this.editable || this.busy || this.ink || this.placement || this.textTool || this.shapeTool || this.commentTool || this.redactTool) return;
+    if (this.busy || this.toolInUse) return;
     const target = e.target as HTMLElement;
     if (target.closest('.mark-selection, .annotationLayer, .sign-field, .placement')) return;
+    const linked = target.closest('.page-link');
+    const link = linked ? this.links.get(linked) : undefined;
     const selection = window.getSelection();
-    if (selection && !selection.isCollapsed) return; // the click ended a text selection
+    if (!link && selection && !selection.isCollapsed) return; // the click ended a text selection
     const page = e.currentTarget as HTMLElement;
     const point = this.pointOn(page, e);
-    const bytes = this.bytes;
+    const { bytes, doc } = this;
     let found: MarkInfo | undefined;
-    try {
-      // A few pixels of slack, so thin lines and underlines can be hit; the topmost mark wins.
-      const box = page.getBoundingClientRect();
-      const [sx, sy] = [5 / box.width, 5 / box.height];
-      found = (await pdf.marks(bytes, index)).reverse()
-        .find((m) => point.x >= m.rect.x - sx && point.x <= m.rect.x + m.rect.width + sx && point.y >= m.rect.y - sy && point.y <= m.rect.y + m.rect.height + sy);
-    } catch {
-      found = undefined;
+    // (A link chosen with the keyboard has no place of its own: no mark is looked for.)
+    if (this.editable && doc && !(link && e.detail === 0)) {
+      try {
+        // A few pixels of slack, so thin lines and underlines can be hit; the topmost mark wins. The open document says
+        // whether anything is there at all: only then is the file itself read for its marks.
+        const box = page.getBoundingClientRect();
+        const slack = { x: 5 / box.width, y: 5 / box.height };
+        if (await annotationAt(doc, index, point, slack)) found = (await pdf.marks(bytes, index)).reverse().find((m) => within(m.rect, point, slack));
+      } catch {
+        found = undefined;
+      }
     }
-    if (bytes !== this.bytes) return; // changed meanwhile
-    if (found) this.select(index, found);
-    else this.deselect();
+    if (bytes !== this.bytes || this.toolInUse) return; // changed meanwhile
+    if (found) return this.select(index, found);
+    this.deselect();
+    if (link) await this.followLink(link, index);
   }
 
   /** The selected mark's page and id, for the self-test. */
@@ -1339,11 +1858,12 @@ export class Reader {
     const resizable = mark.movable && mark.kind !== 'comment';
     const box = h('div.mark-selection', {
       tabIndex: 0, role: 'group', class: mark.movable ? 'movable' : '',
-      'aria-label': `Selected ${mark.kind === 'stamp' ? 'item' : mark.kind}. ${mark.movable ? 'Drag to move, arrow keys to nudge. ' : ''}Delete removes it.`,
+      'aria-label': `Selected ${mark.typed ? 'text' : mark.kind === 'stamp' ? 'item' : mark.kind}. ${mark.movable ? 'Drag to move, arrow keys to nudge. ' : ''}Delete removes it.`,
     });
     if (resizable) for (const corner of ['nw', 'ne', 'sw', 'se']) box.append(h('span.corner', { class: corner, dataset: { corner }, 'aria-hidden': 'true' }));
     const menu = h('div.mark-menu', { role: 'toolbar', 'aria-label': 'Selected mark' },
       ...(mark.kind === 'comment' ? [h('button', { type: 'button', onclick: () => void this.openComment() }, icon('comment', 16), 'Open')] : []),
+      ...(mark.typed ? [h('button', { type: 'button', onclick: () => this.editText() }, icon('rename', 16), 'Edit')] : []),
       h('button.danger', { type: 'button', onclick: () => void this.deleteSelected() }, icon('trash', 16), 'Delete'));
     box.append(menu);
     this.selected = { page: index, mark, box };
@@ -1353,6 +1873,7 @@ export class Reader {
     box.addEventListener('keydown', (e) => this.selectionKey(e));
     box.addEventListener('dblclick', () => {
       if (mark.kind === 'comment') void this.openComment();
+      else if (mark.typed) this.editText();
     });
     box.focus({ preventScroll: true });
   }
@@ -1403,9 +1924,13 @@ export class Reader {
     } else if (e.key === 'Escape') {
       e.preventDefault();
       this.deselect();
+      this.scroller.focus({ preventScroll: true });
     } else if (e.key === 'Enter' && s.mark.kind === 'comment') {
       e.preventDefault();
       void this.openComment();
+    } else if (e.key === 'Enter' && s.mark.typed && e.target === s.box) {
+      e.preventDefault();
+      this.editText();
     } else if (s.mark.movable && e.key.startsWith('Arrow')) {
       e.preventDefault();
       // One point at a time, ten with Shift.
@@ -1468,12 +1993,15 @@ export class Reader {
     const s = this.selected;
     if (!s || s.mark.kind !== 'comment') return;
     const { page, mark } = s;
+    const { session } = this;
     const text = await pdf.commentText(this.bytes, page, mark.id).catch(() => '');
+    if (session !== this.session) return;
     this.commentDialog(text, async (changed) => {
-      if (changed.trim() === text.trim()) return;
+      if (changed.trim() === text.trim() || session !== this.session) return;
       await this.change((bytes) => pdf.updateComment(bytes, page, mark.id, changed));
       await this.reselect(page, mark.id);
     }, async () => {
+      if (session !== this.session) return;
       this.deselect();
       await this.change((bytes) => pdf.deleteMark(bytes, page, mark.id));
     });
@@ -1633,12 +2161,22 @@ export class Reader {
 
   // Placing a signature or typed text
 
-  beginPlacement(item: Placed, widthFraction: number): void {
+  /** Signature or Initials: the sheet, then the chosen one is placed. */
+  private pickSignature(widthFraction: number, kind: 'signature' | 'initials' = 'signature'): void {
+    const { session } = this;
+    void signatureDialog((picked) => {
+      if (session === this.session) this.beginPlacement(picked, widthFraction);
+    }, kind);
+  }
+
+  beginPlacement(item: Placed, widthFraction: number, typed?: TypedText): void {
     if (!this.editable) return;
     this.endPlacement();
     const box = h('div.placement', { tabIndex: 0, 'aria-label': 'Item to place. Drag to move.' },
       h('img', { src: item.url, alt: '', draggable: false }), h('span.handle', { 'aria-label': 'Resize' }));
-    this.placement = { item, page: this.currentPage(), x: 0, y: 0, width: Math.min(0.9, widthFraction), box };
+    const page = this.currentPage();
+    const width = Math.min(0.9, widthFraction);
+    this.placement = { item, page, x: 0, y: 0, width, box, typed, points: width * this.sizes[page].width };
     this.movePlacement(this.placement.page, 0.5, this.visibleCentre(this.placement.page));
     box.addEventListener('pointerdown', (e) => this.dragPlacement(e));
     box.addEventListener('keydown', (e) => {
@@ -1649,9 +2187,9 @@ export class Reader {
         e.preventDefault();
         this.setPlacement(p.x + by[e.key][0], p.y + by[e.key][1], p.width);
       } else if (e.key === 'Enter') void this.place();
-      else if (e.key === 'Escape') this.endPlacement();
     });
     this.drawDock();
+    this.report();
     box.focus();
   }
 
@@ -1671,6 +2209,7 @@ export class Reader {
   /** Puts the item on a page, centred on a point given in page fractions. */
   private movePlacement(index: number, cx: number, cy: number): void {
     const p = this.placement!;
+    p.width *= this.sizes[p.page].width / this.sizes[index].width; // as large as before on a page of another size
     p.page = index;
     this.pageEls()[index].append(p.box);
     this.setPlacement(cx - p.width / 2, cy - this.placementHeight(p) / 2, p.width);
@@ -1678,7 +2217,7 @@ export class Reader {
 
   private setPlacement(x: number, y: number, width: number): void {
     const p = this.placement!;
-    p.width = Math.min(1, Math.max(0.04, width));
+    p.width = Math.min(1, Math.max(SMALLEST / this.sizes[p.page].width, width));
     const height = this.placementHeight(p);
     p.x = Math.min(1 - p.width, Math.max(0, x));
     p.y = Math.min(Math.max(0, 1 - height), Math.max(0, y));
@@ -1718,6 +2257,7 @@ export class Reader {
     URL.revokeObjectURL(this.placement.item.url);
     this.placement = null;
     this.drawDock();
+    this.report();
   }
 
   private async place(): Promise<void> {
@@ -1726,48 +2266,85 @@ export class Reader {
     const rect = { x: p.x, y: p.y, width: p.width, height: this.placementHeight(p) };
     this.placement = null; // the page is rebuilt by the change; the box goes with it
     p.box.remove();
-    const ok = await this.change((bytes) => pdf.stamp(bytes, p.page, p.item.png, rect));
-    if (ok) URL.revokeObjectURL(p.item.url);
+    const grown = (p.width * this.sizes[p.page].width) / p.points;
+    const typed = p.typed && { ...p.typed, size: Math.round(p.typed.size * grown * 10) / 10 };
+    const { session } = this;
+    const ok = await this.change((bytes) => pdf.stamp(bytes, p.page, p.item.png, rect, { typed }));
+    if (ok || session !== this.session) URL.revokeObjectURL(p.item.url);
     else {
       this.placement = p;
       this.pageEls()[p.page]?.append(p.box);
       this.drawDock();
+      this.report();
     }
   }
 
-  /** Text (or Date, with today's date filled in and editable) to place on the page. */
-  private textDialog(value = '', heading = 'Add text'): void {
-    const input = h('textarea', { rows: 3, placeholder: 'Type your text', 'aria-label': 'Text to add' });
-    input.value = value;
-    const size = h('select', { 'aria-label': 'Text size' },
-      h('option', { value: '10' }, 'Small'), h('option', { value: '14', selected: true }, 'Medium'), h('option', { value: '20' }, 'Large'), h('option', { value: '30' }, 'Extra large'));
-    let color = PENS[0].color;
-    const swatches = PENS.map((option, i) =>
-      h('button.swatch', {
-        type: 'button', title: option.name, 'aria-label': option.name, 'aria-pressed': String(i === 0),
-        onclick: (e: MouseEvent) => {
-          color = option.color;
-          for (const s of swatches) s.setAttribute('aria-pressed', String(s === e.currentTarget));
-        },
-      }, h('span', { class: `colour-${option.name.toLowerCase()}` })),
-    );
-    const add = button('Add', async () => {
-      const text = input.value.trim();
-      if (!text) return;
-      d.close();
-      const image = await textImage(text, color, Number(size.value));
-      const page = this.sizes[this.currentPage()];
-      this.beginPlacement(image, image.widthPoints / page.width);
-    }, 'primary');
-    const d = dialog(heading, [input, h('div.pad-tools', h('span.hint', 'Size'), size, h('span.spacer'), h('span.hint', 'Colour'), ...swatches)],
-      [button('Cancel', () => d.close()), add]);
+  /** Edit on selected text: the sheet with its text, size and colour. The mark is replaced where it is. */
+  private editText(): void {
+    const { page, mark } = this.selected ?? {};
+    if (page !== undefined && mark?.typed) this.textDialog(mark.typed, 'Edit text', { page, mark });
   }
 
-  /** ✓ or ✗, placed and resized like a signature. About 18 points wide to start with. */
+  /** Text (or Date, with today's date filled in and editable) to place on the page, or to change (`edited`). */
+  private textDialog(start: Partial<TypedText> = {}, heading = 'Add text', edited?: { page: number; mark: MarkInfo }): void {
+    const { session } = this;
+    const input = h('textarea', { rows: 4, placeholder: 'Type your text', 'aria-label': 'Text to add', dir: 'auto' });
+    input.value = start.text ?? '';
+    const chosen = start.size ?? TEXT_SIZE;
+    // Text that was resized on the page has a size of its own.
+    const sizes = [...new Set([...TEXT_SIZES, chosen])].sort((a, b) => a - b);
+    const size = h('select', { 'aria-label': 'Size' }, ...sizes.map((points) => h('option', { value: String(points), selected: points === chosen }, String(points))));
+    let color: TypedText['color'] = start.color ?? 'black';
+    const swatches = PENS.map(({ name }) => {
+      const value = name.toLowerCase() as TypedText['color'];
+      return h('button.swatch', {
+        type: 'button', title: name, 'aria-label': name, 'aria-pressed': String(value === color),
+        onclick: (e: MouseEvent) => {
+          color = value;
+          for (const s of swatches) s.setAttribute('aria-pressed', String(s === e.currentTarget));
+        },
+      }, h('span', { class: `colour-${value}` }));
+    });
+    const problem = h('p.field-error', { role: 'alert', hidden: true });
+    const add = button(edited ? 'Done' : 'Add', async () => {
+      const typed: TypedText = { text: input.value.trim(), size: Number(size.value), color };
+      if (!typed.text || session !== this.session) return;
+      const index = edited?.page ?? this.currentPage();
+      const page = this.sizes[index];
+      const image = await textImage(typed.text, PENS.find((pen) => pen.name.toLowerCase() === color)!.color, typed.size, page.width * 0.9);
+      if (image.heightPoints > page.height) {
+        URL.revokeObjectURL(image.url);
+        problem.textContent = 'This text doesn’t fit on one page. Choose a smaller size or use less text.';
+        problem.hidden = false;
+        return;
+      }
+      d.close();
+      if (session !== this.session) return;
+      if (!edited) return this.beginPlacement(image, image.widthPoints / page.width, typed);
+      URL.revokeObjectURL(image.url);
+      const { rect, id } = edited.mark;
+      const [width, height] = [image.widthPoints / page.width, image.heightPoints / page.height];
+      // It stays where its first line begins: at the left, or at the right for right-to-left text.
+      const x = isRtl(typed.text) ? rect.x + rect.width - width : rect.x;
+      const at = moved({ x, y: rect.y, width, height }, 0, 0);
+      this.deselect();
+      if (await this.change((bytes) => pdf.stamp(bytes, index, image.png, at, { typed, replaces: id }))) await this.reselect(index, id);
+    }, 'primary');
+    const update = () => {
+      add.disabled = !input.value.trim();
+      problem.hidden = true;
+    };
+    for (const control of [input, size]) control.addEventListener('input', update);
+    const d = dialog(heading, [input, h('div.pad-tools', h('span.hint', 'Size'), size, h('span.spacer'), h('span.hint', 'Color'), ...swatches), problem],
+      [button('Cancel', () => d.close()), add]);
+    update();
+  }
+
+  /** ✓ or ✗, placed and resized like a signature. */
   private async placeMark(mark: 'check' | 'cross'): Promise<void> {
     this.disarm();
     const item = await placedFromPng(await markPng(mark));
-    this.beginPlacement(item, 18 / this.sizes[this.currentPage()].width);
+    this.beginPlacement(item, (MARK_SIZE * item.aspect) / this.sizes[this.currentPage()].width);
   }
 
   // Form fields: pdf.js's inputs over each page; every committed change is written into the document (one Undo step)
@@ -1779,8 +2356,14 @@ export class Reader {
       .filter((f) => f.page === index);
     if (doc !== this.doc || !after.isConnected) return;
     for (const widget of widgets) this.widgets.set(widget.id, widget);
+    const typed = this.typing && this.typingIn && page.contains(this.typingIn) ? this.typingIn : null;
+    const focused = typed === document.activeElement;
+    // Taking the field away counts as leaving it in some web views, which would end the typing.
+    const moved = typed && this.fieldLike(typed, layer);
+    if (moved) this.typing = false;
     page.querySelectorAll('.annotationLayer, .sign-field').forEach((el) => el.remove());
     after.after(layer);
+    if (moved) this.goOnTyping(typed, moved, focused);
     for (const field of signing) {
       const box = h('button.sign-field', { type: 'button', title: `Sign ${field.name}`, 'aria-label': `Sign here (${field.name})`, onclick: () => this.signField(field) },
         icon('sign', 16), h('span', 'Sign here'));
@@ -1789,10 +2372,29 @@ export class Reader {
     }
   }
 
+  /** The same text field in a newly drawn layer. */
+  private fieldLike(field: HTMLElement, layer: HTMLElement): HTMLInputElement | HTMLTextAreaElement | null {
+    const same = layer.querySelector(`[data-element-id="${CSS.escape(field.getAttribute('data-element-id') ?? '')}"]`);
+    return same instanceof HTMLTextAreaElement || (same instanceof HTMLInputElement && same.type === 'text') ? same : null;
+  }
+
+  /** The page was drawn again (a zoom, a new window size) while the user types: the new field takes over text and cursor. */
+  private goOnTyping(from: HTMLElement, to: HTMLInputElement | HTMLTextAreaElement, focused: boolean): void {
+    const old = from as HTMLInputElement | HTMLTextAreaElement;
+    const [start, end] = [old.selectionStart, old.selectionEnd];
+    if (focused) to.focus({ preventScroll: true });
+    to.value = old.value;
+    if (focused) to.setSelectionRange(start, end);
+    // Tells pdf.js, which else puts the old text back when the field is left, and starts `typing` again.
+    to.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
   /** A signature field: the chosen signature is stamped to fit its box (the field itself stays an unsigned field). */
   private signField(field: FieldInfo): void {
     if (this.busy || this.ink || this.placement || this.textTool) return;
+    const { session } = this;
     void signatureDialog(async (signature) => {
+      if (session !== this.session) return;
       const size = this.sizes[field.page];
       const box = { width: field.rect.width * size.width, height: field.rect.height * size.height };
       const tall = Math.min(box.width / signature.aspect, box.height); // the signature's height that fits, in points
@@ -1805,8 +2407,8 @@ export class Reader {
   }
 
   /** A pdf.js form input changed: its value is written into the document's field (an Undo step; saved on Save). */
-  private fieldChanged(e: Event): void {
-    const input = e.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+  private fieldChanged(target: EventTarget | null): void {
+    const input = target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
     const id = input?.closest?.('.annotationLayer') ? input.getAttribute('data-element-id') : null;
     const widget = id ? this.widgets.get(id) : undefined;
     if (!widget || !this.editable || widget.readOnly) return;
@@ -1852,7 +2454,7 @@ export class Reader {
     // Not written: the inputs go back to what the document holds, so nothing shows that isn't in it.
     if (!written) {
       await this.idle();
-      if (!this.busy && this.doc) await this.show(this.bytes).catch(() => {});
+      if (!this.busy && this.doc) await this.show(this.bytes).catch(() => false);
     }
   }
 
@@ -1868,74 +2470,112 @@ export class Reader {
 
   // Search
 
+  private readonly findInput = h('input', { type: 'search', placeholder: 'Word or phrase', 'aria-label': 'Search in document' });
+  private readonly findStatus = h('span.find-status', { role: 'status' });
+
   private buildFindBar(): void {
-    const input = h('input', { type: 'search', placeholder: 'Word or phrase', 'aria-label': 'Search in document' });
-    const status = h('span.find-status', { role: 'status' });
-    let timer: ReturnType<typeof setTimeout>;
-    const run = async () => {
-      if (!this.doc) return;
-      const doc = this.doc;
-      const found = await search(doc, input.value);
-      if (doc !== this.doc) return;
-      this.matches = found;
-      this.matchAt = found.length ? 0 : -1;
-      this.drawMatches();
-      report();
-      if (found.length) this.scrollToPage(found[0].page);
-    };
-    const report = () => {
-      const total = this.matches.reduce((n, m) => n + m.rects.length, 0);
-      status.textContent = !input.value.trim() ? '' : !total ? 'No matches'
-        : `${total === 1 ? '1 match' : `${total} matches`}, page ${this.matches[this.matchAt].page + 1}`;
-    };
-    const step = (by: number) => {
-      if (!this.matches.length) return;
-      this.matchAt = (this.matchAt + by + this.matches.length) % this.matches.length;
-      this.scrollToPage(this.matches[this.matchAt].page);
-      report();
-    };
-    input.addEventListener('input', () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => void run(), 250);
+    this.findInput.addEventListener('input', () => {
+      clearTimeout(this.findTimer);
+      this.findTimer = setTimeout(() => void this.find(true), 250);
     });
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') step(e.shiftKey ? -1 : 1);
-      if (e.key === 'Escape') this.toggleFind(false);
+    this.findInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') this.stepMatch(e.shiftKey ? -1 : 1);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.toggleFind(false);
+        this.scroller.focus({ preventScroll: true });
+      }
     });
-    this.findBar.append(input, status, h('span.spacer'),
-      iconButton('up', 'Previous page with a match', () => step(-1)),
-      iconButton('down', 'Next page with a match', () => step(1)),
+    this.findBar.append(this.findInput, this.findStatus, h('span.spacer'),
+      iconButton('up', 'Previous match', () => this.stepMatch(-1)),
+      iconButton('down', 'Next match', () => this.stepMatch(1)),
       iconButton('close', 'Close search', () => this.toggleFind(false)));
   }
 
+  /** Searches for what is in the search bar. `move`: goes to the first match from the page being read on; otherwise the view stays. */
+  private async find(move: boolean): Promise<void> {
+    clearTimeout(this.findTimer);
+    this.findTimer = undefined;
+    const turn = ++this.searches;
+    if (!this.doc || this.findBar.hidden) return;
+    const stopped = () => turn !== this.searches; // typed on, closed, or changed
+    const found = await search(this.doc, this.findInput.value, stopped).catch(() => []);
+    if (stopped()) return;
+    const page = move ? this.currentPage() : this.matches[this.matchAt]?.page ?? this.currentPage();
+    this.matches = found;
+    // Pages drawn while the search ran: it may have measured them before their fonts were there.
+    if (this.doc) for (const el of this.paints.keys()) void this.placeMatches(this.doc, Number(el.dataset.index)).catch(() => {});
+    const next = found.findIndex((m) => m.page >= page);
+    this.matchAt = move ? Math.max(next, found.length ? 0 : -1) : Math.min(Math.max(this.matchAt, 0), found.length - 1);
+    this.drawMatches();
+    this.showMatch(move);
+  }
+
+  /** Next and Previous: one match on, round from the last to the first. */
+  private stepMatch(by: number): void {
+    if (this.findTimer !== undefined) return void this.find(true); // just typed: search now
+    if (!this.matches.length) return;
+    this.matchAt = (this.matchAt + by + this.matches.length) % this.matches.length;
+    this.showMatch(true);
+  }
+
+  /** Says which match it is and shows it in a stronger colour; `move`: scrolls it into view. */
+  private showMatch(move: boolean): void {
+    this.findStatus.textContent = this.matches.length ? `${this.matchAt + 1} of ${this.matches.length}` : this.findInput.value.trim() ? 'No matches' : '';
+    this.scroller.querySelectorAll('.match.current').forEach((m) => m.classList.remove('current'));
+    const boxes = this.scroller.querySelectorAll<HTMLElement>(`.match[data-match="${this.matchAt}"]`);
+    boxes.forEach((m) => m.classList.add('current'));
+    if (!move || !boxes.length) return;
+    const view = this.scroller.getBoundingClientRect();
+    const box = boxes[0].getBoundingClientRect();
+    // Out of view, near an edge or under the tools: to the middle.
+    if (box.top < view.top + 40 || box.bottom > view.bottom - 110) this.scroller.scrollTop += box.top + box.height / 2 - (view.top + view.height / 2);
+    if (box.left < view.left + 20 || box.right > view.right - 20) this.scroller.scrollLeft += box.left + box.width / 2 - (view.left + view.width / 2);
+  }
+
   toggleFind(show = this.findBar.hidden): void {
-    if (!this.doc) return;
+    if (show && !this.doc) return;
     this.findBar.hidden = !show;
-    const input = this.findBar.querySelector('input')!;
     if (show) {
-      input.focus();
-      input.select();
-    } else {
-      input.value = '';
-      this.findBar.querySelector('.find-status')!.textContent = '';
-      this.matches = [];
-      this.drawMatches();
+      this.findInput.focus();
+      return this.findInput.select();
     }
+    this.searches++; // a search still running shows nothing any more
+    clearTimeout(this.findTimer);
+    this.findTimer = undefined;
+    this.findInput.value = '';
+    this.findStatus.textContent = '';
+    this.matches = [];
+    this.matchAt = -1;
+    this.drawMatches();
+  }
+
+  /** A page was drawn: its fonts are there now, so the places of its matches can be measured exactly. */
+  private async placeMatches(doc: PDFDocumentProxy, index: number): Promise<void> {
+    if (!this.matches.some((m) => m.page === index)) return;
+    const turn = this.searches;
+    const exact = await searchPage(doc, index, this.findInput.value);
+    if (doc !== this.doc || turn !== this.searches) return;
+    const known = this.matches.filter((m) => m.page === index);
+    // Another number: the search bar says something else by now. The same places: nothing to draw again.
+    if (exact.length !== known.length || JSON.stringify(exact) === JSON.stringify(known)) return;
+    this.matches.splice(this.matches.indexOf(known[0]), exact.length, ...exact);
+    this.drawMatches();
   }
 
   private drawMatches(): void {
     this.scroller.querySelectorAll('.match').forEach((m) => m.remove());
     const els = this.pageEls();
-    for (const match of this.matches) {
+    this.matches.forEach((match, i) => {
       for (const rect of match.rects) {
-        const mark = h('span.match');
+        const mark = h('span.match', { class: i === this.matchAt ? 'current' : '', dataset: { match: String(i) } });
         mark.style.left = `${rect.x * 100}%`;
         mark.style.top = `${rect.y * 100}%`;
         mark.style.width = `${rect.width * 100}%`;
         mark.style.height = `${rect.height * 100}%`;
         els[match.page]?.append(mark);
       }
-    }
+    });
   }
 
   // Menu actions
@@ -1975,6 +2615,7 @@ export class Reader {
     if (doc !== this.doc) return;
     this.outline = outline;
     this.contentsButton.hidden = !outline.length;
+    this.host.changed();
   }
 
   get hasContents(): boolean {
@@ -1994,7 +2635,7 @@ export class Reader {
           },
         }, h('span', entry.title), entry.page === null ? null : h('span.contents-page', String(entry.page + 1))),
         entry.items.length ? list(entry.items) : null)));
-    const d = dialog('Contents', [list(this.outline)], [button('Close', () => d.close())]);
+    const d = dialog('Contents', [list(this.outline)], [button('Close', () => d.close())], { light: true });
     d.el.classList.add('contents');
   }
 
@@ -2003,30 +2644,33 @@ export class Reader {
     if (!this.doc || this.busy) return false;
     await this.commitFields();
     await this.fresh();
-    const file = this.file;
+    const { file, session } = this;
     const info = await documentInfo(this.bytes);
     const onDisk = (await api.recent()).find((f) => f.path === file);
     const change = await infoSheet({
       file, size: onDisk?.size ?? this.savedBytes.length, modifiedOnDisk: onDisk?.modified ?? null, pages: this.sizes.length, firstPage: this.sizes[0], info,
     }, this.editable);
-    if (!change || file !== this.file) return false;
+    if (!change || session !== this.session) return false;
     return this.change((bytes) => setDocumentInfo(bytes, change));
   }
 
   /** Page Numbers (More menu, Tools › Enhance): the sheet, then one change to the open document. */
   async pageNumbers(): Promise<boolean> {
     if (!(await this.readyForPageTool())) return false;
+    const { session } = this;
     const style = await pageNumbersSheet(this.bytes, this.sizes.length);
-    if (!style) return false;
+    if (!style || session !== this.session) return false;
     return this.change((bytes) => addPageNumbers(bytes, style), 'Page numbers were added.');
   }
 
   /** Watermark (More menu, Tools › Enhance): the sheet, then one change. Text the PDF font can't write is drawn here. */
   async watermark(): Promise<boolean> {
     if (!(await this.readyForPageTool())) return false;
+    const { session } = this;
     const style = await watermarkSheet(this.bytes);
     if (!style) return false;
     const image = pdf.canEncode(style.text) ? undefined : await watermarkPng(style);
+    if (session !== this.session) return false;
     return this.change((bytes) => addWatermark(bytes, style, image), 'The watermark was added.');
   }
 
@@ -2062,10 +2706,9 @@ export class Reader {
   async organize(): Promise<void> {
     if (!this.doc) return;
     if (!this.editable) return void toast('This PDF is protected, so its pages cannot be changed.', true);
-    if (this.ink) this.endInk();
-    this.endPlacement();
+    if (!(await this.settleUnfinished())) return;
     if (!(await this.settleRedactions())) return; // pages may move: the boxes would no longer be on theirs
-    await this.fieldWork;
+    await this.commitFields();
     await this.fresh();
     organizer(this);
   }
@@ -2081,31 +2724,51 @@ export class Reader {
 
   /** Prints through the system dialog: each page is drawn as an image on its own sheet. */
   async print(): Promise<void> {
-    if (!this.doc || this.busy) return;
-    await this.fieldWork;
+    if (!this.doc || this.busy || !(await this.settleUnfinished())) return;
+    await this.commitFields();
     await this.fresh();
+    if (!this.doc || this.busy) return;
     this.busy = true;
+    this.releasePrint?.();
     const holder = document.getElementById('print')!;
     const urls: string[] = [];
+    const release = () => {
+      if (this.releasePrint !== release) return;
+      this.releasePrint = null;
+      holder.replaceChildren();
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+    this.releasePrint = release;
     try {
       toast('Preparing to print…');
       for (let index = 0; index < this.sizes.length; index++) {
         const canvas = document.createElement('canvas');
-        await (await renderPage(this.doc, index, canvas, this.sizes[index].width, 2.5)).promise;
+        // Every sheet is upright (app.css); a wide page is turned to fill it.
+        const { width, height } = this.sizes[index];
+        const turned = width > height;
+        await (await renderPage(this.doc, index, canvas, turned ? height : width, 2.5, undefined, turned ? 270 : 0)).promise;
         const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
         if (!blob) continue;
         const url = URL.createObjectURL(blob);
         urls.push(url);
         const image = h('img', { src: url, alt: '' });
         await image.decode();
-        holder.append(h('div.print-page', { class: this.sizes[index].width > this.sizes[index].height ? 'landscape' : '' }, image));
+        holder.append(h('div.print-page', image));
       }
-      window.print();
+      // On the Mac this only opens the print sheet, and the pages are drawn from the window while it is open and
+      // after. The sheet holds the window, so the next click or key in it means the sheet is closed.
+      await (window.print() as unknown as Promise<void> | undefined);
+      const used = () => {
+        window.removeEventListener('pointerdown', used, true);
+        window.removeEventListener('keydown', used, true);
+        setTimeout(release, PRINT_KEPT);
+      };
+      window.addEventListener('pointerdown', used, true);
+      window.addEventListener('keydown', used, true);
     } catch (e) {
+      release();
       toast(message(e), true);
     } finally {
-      holder.replaceChildren();
-      urls.forEach((u) => URL.revokeObjectURL(u));
       this.busy = false;
     }
   }

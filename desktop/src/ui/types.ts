@@ -1,8 +1,8 @@
 // What the window and the app side (src-tauri) agree on: the shapes of the answers to the window's calls.
 import type { PageRect } from '../core/geometry.ts';
 
-/** `pin`: its place among the pinned files (0 = pinned first), or -1 when it is not pinned. */
-export type RecentFile = { path: string; name: string; folder: string; size: number; modified: number; opened: number; pin: number };
+/** `pin`: its place among the pinned files (0 = pinned first), or -1 when it is not pinned. `page`: the page it was last read at (0 = the first). */
+export type RecentFile = { path: string; name: string; folder: string; size: number; modified: number; opened: number; pin: number; page: number };
 /** What Save did: written, or not written because the file changed since it was read (or can't be reached now). */
 export type SaveResult = { saved: true } | { conflict: 'changed' | 'missing' };
 /** Unsaved changes kept from an earlier run (the app data folder's Recovery). */

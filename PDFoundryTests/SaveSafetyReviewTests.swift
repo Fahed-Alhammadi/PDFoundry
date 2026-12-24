@@ -247,21 +247,25 @@ struct BackgroundSaveTests {
         #expect(fake.begun == fake.ended)
     }
 
-    @Test func aFailedBackgroundWriteShowsTheErrorAndTheNextEditRetries() async throws {
+    @Test func aFailedBackgroundWriteAsksOnceAndTheNextEditRetries() async throws {
         let (model, url, fake) = try await open()
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
         sign(model, y: 150)
         await model.saved()
-        #expect(model.errorMessage == "This file can't be changed where it is. You can save a copy in PDFoundry instead.")
-        #expect(model.saveProblem == nil, "not a conflict: saving isn't paused")
+        #expect(model.saveProblem == .refused && model.showSaveProblem && model.hasUnsavedEdits)
         #expect(saved(url) == 0)
 
-        model.errorMessage = nil
+        // OK or Cancel: the problem stays, and a further failure doesn't ask again.
+        model.showSaveProblem = false
+        sign(model, y: 200)
+        await model.saved()
+        #expect(model.saveProblem == .refused && !model.showSaveProblem)
+
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         sign(model, y: 250)
         await model.saved()
-        #expect(saved(url) == 2, "the next edit writes everything")
-        #expect(model.errorMessage == nil)
+        #expect(saved(url) == 3, "the next edit writes everything")
+        #expect(model.saveProblem == nil && !model.hasUnsavedEdits)
         #expect(fake.begun == fake.ended)
     }
 

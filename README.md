@@ -89,7 +89,7 @@ Using the Mac app 2.0.x, or version 1.x on a computer? It does not find updates 
 <img src="docs/assets/redact.png" alt="A rental agreement in the computer app with two phrases marked for redaction, and the Markup bar with an Apply button" width="100%">
 
 - Highlight in four colors, underline and strike through
-- Type, draw, and add rectangles, ellipses, lines, arrows and comments
+- Type in the size and color you want and change it later, draw, and add rectangles, ellipses, lines, arrows and comments
 - Tap a mark later to move, resize or delete it, also after you reopened the file
 - Redact by drawing boxes or selecting text, then **Apply**
 - Undo, redo, or go back to the file as you opened it

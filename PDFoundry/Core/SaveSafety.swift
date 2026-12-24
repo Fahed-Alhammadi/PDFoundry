@@ -49,12 +49,6 @@ nonisolated enum FileCheck {
         Data(SHA256.hash(data: data))
     }
 
-    /// The baseline of the file as it is on disk now.
-    static func baseline(of url: URL, stamp: (URL) -> FileStamp? = FileStamp.read) -> FileBaseline? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return FileBaseline(data: data, stamp: stamp(url))
-    }
-
     /// Same stamp (fully known): unchanged, without reading. Otherwise the bytes are read and their hash decides,
     /// so a file that was only touched is not a conflict, and a provider without dates is still checked.
     static func check(_ url: URL, against baseline: FileBaseline, stamp: (URL) -> FileStamp? = FileStamp.read) -> Result {
@@ -211,7 +205,7 @@ nonisolated final class SaveChannel: @unchecked Sendable {
         var force: Bool
     }
 
-    enum Outcome: Equatable, Sendable { case written, changed, missing, failed }
+    enum Outcome: Equatable, Sendable { case written, changed, missing, failed(WriteFailure) }
 
     private let lock = NSLock()
     private var baseline: FileBaseline?
@@ -231,7 +225,7 @@ nonisolated final class SaveChannel: @unchecked Sendable {
     /// alone if something else changed it.
     func write(_ job: Job) -> Outcome {
         lock.withLock {
-            var outcome = Outcome.failed
+            var outcome = Outcome.failed(.other)
             var written: FileBaseline?
             var error: NSError?
             NSFileCoordinator().coordinate(writingItemAt: job.url, options: .forReplacing, error: &error) { target in
@@ -247,11 +241,15 @@ nonisolated final class SaveChannel: @unchecked Sendable {
                         break
                     }
                 }
-                if PDFOperations.writeInPlace(job.data, to: target, atomic: job.atomic, recovery: job.recovery) {
+                if let failure = PDFOperations.overwrite(target, with: job.data, atomic: job.atomic, recovery: job.recovery) {
+                    outcome = .failed(failure)
+                } else {
                     outcome = .written
                     written = FileBaseline(data: job.data, stamp: FileStamp.read(target))
                 }
             }
+            // The coordinator itself was refused: the block above never ran.
+            if let error { outcome = .failed(WriteFailure(error)) }
             if let written { baseline = written }
             return outcome
         }

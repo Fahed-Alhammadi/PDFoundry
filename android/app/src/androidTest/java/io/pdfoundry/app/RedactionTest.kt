@@ -198,7 +198,11 @@ class RedactionTest {
         val file = File(folder, "Protected.pdf")
         PdfEngine.protect(plain, "pw", file)
 
-        Redaction.apply(file, mapOf(1 to listOf(rect)), password = "pw")
+        // As the reader does it: on the unlocked copy, which is then saved with the password.
+        val copy = File(folder, "Unlocked copy")
+        PdfEngine.unlock(file, "pw", copy)
+        Redaction.apply(copy, mapOf(1 to listOf(rect)))
+        PdfEngine.protect(copy, "pw", file)
 
         assertTrue(PdfEngine.isProtected(file))
         assertEquals(io.pdfoundry.app.data.UnlockResult.Full, PdfEngine.access(file, "pw"))

@@ -8,9 +8,9 @@ They run in GitHub Actions on every change to the app they belong to.
 
 | App | Tests |
 | --- | --- |
-| iPhone and iPad | Unit tests on an iPhone simulator |
-| Android | Tests of the PDF engine, the document list and opening in place, on an emulator |
-| Mac, Windows and Linux | Unit tests of the PDF engine and of the Rust side, and a self-test that drives the real window on macOS, Windows and Linux. The Windows installers and the x64 `.deb` are installed and started, and the AppImages are started. The arm64 `.deb` is only built |
+| iPhone and iPad | Unit tests, and a few checks with real taps, on an iPhone simulator |
+| Android | Tests of the PDF engine, the document list, opening in place and the screens, on an emulator. The release build is then installed and used once |
+| Mac, Windows and Linux | Unit tests of the PDF engine and of the Rust side, and a self-test that drives the real window on macOS, Windows and Linux. The Windows installers and the x64 `.deb` are installed and started, and the AppImages and the Mac app are started. The arm64 `.deb` is only built |
 
 ## Checked by hand
 
@@ -20,6 +20,11 @@ They run in GitHub Actions on every change to the app they belong to.
 - **Updates of the computer app:** on a Mac from 2.0.1 to 3.0.0 and from 3.0.0 to 3.0.1, on Windows from 3.0.0 to 3.0.1 and from 3.0.1 to 3.0.2, with the
   settings kept.
 
+- **Printing from the computer app**, on 23 December 2026: a document with upright and wide pages, through the system's own dialog to a
+  PDF, on Windows and Linux. Not on paper, and not yet from the Mac app.
+- **Speed on Android**, on an emulator: saving one change takes about 0.3 to 0.5 seconds in a text document of 500 pages, and 1.6 to 4.5
+  seconds in a 100 MB file of pictures. A real phone can be slower.
+
 ## Not checked yet
 
 - **Everyday use on real devices.** Most testing was on simulators, emulators and CI machines.
@@ -27,7 +32,8 @@ They run in GitHub Actions on every change to the app they belong to.
   runs.
 - **Other PDF apps:** how marked, filled in and protected files look in Acrobat, Chrome and others.
 - **Files in iCloud Drive or Google Drive:** opening, editing and saving them.
-- **Screen readers** on Android and in the computer app.
+- **Screen readers** on Android and in the computer app, and VoiceOver on the newest iPhone and iPad screens.
+- **Scanning** on a real device since scans are read page by page, and memory use with very long scans.
 - **An update on Linux:** the AppImage replacing itself.
 - **Linux other than Ubuntu.**
 
@@ -35,8 +41,12 @@ They run in GitHub Actions on every change to the app they belong to.
 
 - **Undo and Revert** work only while a document is open. After that you can still select a mark and choose
   **Delete**, but page numbers, watermarks, redactions and page changes stay.
-- **iPhone and iPad:** passwords use AES-128 (the other apps use AES-256). Removing a password keeps the pages but loses links inside
-  the document and page labels. Merged, split and extracted PDFs also lose links between pages and the table of contents. Saving drops custom metadata (XMP and unknown Info keys).
+- **iPhone and iPad:** passwords use AES-128 (the other apps use AES-256). Removing a password loses page labels.
+  Merged, split and extracted PDFs lose the table of contents. Saving drops custom metadata (XMP and unknown Info keys).
+- **Android:** extracted and split PDFs have no table of contents. Very long pages look soft when zoomed in far.
+- **Text placed with Android 1.3.2 or older** can be moved and deleted, but not edited.
+- **Android and computer:** a signature with a certificate in a copied page keeps its picture, but is no longer a digital signature.
+- **Mac, Windows and Linux:** deleting pages removes the accessibility tags of the document, because they can repeat the deleted text.
 - **Mac, Windows and Linux:** no document scanning. The Windows installer is not code-signed. The `.deb` package does not update
   itself. Linux packages need glibc 2.35 or later.
 - **Redaction** turns the page into an image, so its other text cannot be selected until you run **Make Searchable**.

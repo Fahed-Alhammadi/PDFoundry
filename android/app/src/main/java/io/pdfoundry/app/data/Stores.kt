@@ -13,29 +13,56 @@ class SavedSignature(val file: File, val image: Bitmap)
 /**
  * Signatures the user has drawn, kept as transparent PNGs in the app's private storage. Initials are a
  * second store of the same kind in their own folder ("initials"), so the two lists never mix.
+ * [add], [delete] and [load] read and write files: call them off the main thread.
  */
-class SignatureStore(context: Context, folder: String = "signatures", root: File = context.filesDir) {
+class SignatureStore(context: Context, folder: String = "signatures", root: File = context.filesDir, loadNow: Boolean = true) {
     private val directory = File(root, folder).apply { mkdirs() }
 
     var signatures by mutableStateOf<List<SavedSignature>>(emptyList())
         private set
 
+    /** The one deleted last, until [forgetDeleted]: [undoDelete] brings it back. */
+    var deleted by mutableStateOf<SavedSignature?>(null)
+        private set
+
     init {
-        load()
+        if (loadNow) load()
     }
 
+    @Synchronized
     fun add(image: Bitmap) {
         val file = File(directory, "${System.currentTimeMillis()}.png")
         runCatching { file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         load()
     }
 
+    @Synchronized
     fun delete(signature: SavedSignature) {
-        signature.file.delete()
+        forgetDeleted()
+        // Set aside, not listed any more, for Undo.
+        if (signature.file.renameTo(aside(signature))) deleted = signature else signature.file.delete()
         load()
     }
 
-    private fun load() {
+    @Synchronized
+    fun undoDelete() {
+        val signature = deleted ?: return
+        aside(signature).renameTo(signature.file)
+        deleted = null
+        load()
+    }
+
+    /** Deletes the signature set aside for Undo for good, and any the app left behind when it was closed. */
+    @Synchronized
+    fun forgetDeleted() {
+        directory.listFiles { file -> file.extension == "deleted" }?.forEach { it.delete() }
+        deleted = null
+    }
+
+    private fun aside(signature: SavedSignature) = File(directory, "${signature.file.name}.deleted")
+
+    @Synchronized
+    fun load() {
         signatures = directory.listFiles { file -> file.extension == "png" }.orEmpty()
             .sortedByDescending { it.name }
             .mapNotNull { file -> BitmapFactory.decodeFile(file.path)?.let { SavedSignature(file, it) } }
@@ -50,12 +77,20 @@ class Settings(context: Context) {
 
     var appearance by mutableStateOf(Appearance.entries.getOrElse(preferences.getInt("appearance", 0)) { Appearance.System })
         private set
+    /** The highlight colour used last, by its place among the colours. */
+    var highlight by mutableStateOf(preferences.getInt("highlight", 0))
+        private set
     var sort by mutableStateOf(LibrarySort.entries.getOrElse(preferences.getInt("sort", 0)) { LibrarySort.Recent })
         private set
 
     fun update(value: Appearance) {
         appearance = value
         preferences.edit().putInt("appearance", value.ordinal).apply()
+    }
+
+    fun updateHighlight(value: Int) {
+        highlight = value
+        preferences.edit().putInt("highlight", value).apply()
     }
 
     fun update(value: LibrarySort) {

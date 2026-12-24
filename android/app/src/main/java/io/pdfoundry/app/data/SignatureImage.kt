@@ -154,28 +154,28 @@ object SignatureImage {
     /** [process] for a bitmap, returning a bitmap. */
     fun process(source: Bitmap, removeBackground: Boolean): Bitmap? = process(SignaturePixels.of(source), removeBackground)?.toBitmap()
 
-    /** The size that fits [MAX_SIDE] on the longer side, keeping the shape. Never larger than the original. */
-    fun fittedSize(width: Int, height: Int): Pair<Int, Int> {
+    /** The size that fits [maxSide] on the longer side, keeping the shape. Never larger than the original. */
+    fun fittedSize(width: Int, height: Int, maxSide: Int = MAX_SIDE): Pair<Int, Int> {
         val longer = max(width, height)
-        if (longer <= MAX_SIDE) return width to height
-        val scale = MAX_SIDE.toFloat() / longer
+        if (longer <= maxSide) return width to height
+        val scale = maxSide.toFloat() / longer
         return (width * scale).roundToInt().coerceAtLeast(1) to (height * scale).roundToInt().coerceAtLeast(1)
     }
 
     /**
-     * Decodes a picture the user chose: EXIF orientation applied, the longer side at most [MAX_SIDE], as a software
+     * Decodes a picture the user chose: EXIF orientation applied, the longer side at most [maxSide], as a software
      * ARGB_8888 bitmap. Null when it cannot be read. Call it off the main thread.
      */
-    fun decode(resolver: ContentResolver, uri: Uri): Bitmap? = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decodeModern(resolver, uri) else decodeLegacy(resolver, uri)
+    fun decode(resolver: ContentResolver, uri: Uri, maxSide: Int = MAX_SIDE): Bitmap? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decodeModern(resolver, uri, maxSide) else decodeLegacy(resolver, uri, maxSide)
     }.getOrNull()?.let(::asArgb)
 
     /** Android 9 and later: ImageDecoder applies EXIF orientation itself and scales while decoding. */
     @RequiresApi(Build.VERSION_CODES.P)
-    private fun decodeModern(resolver: ContentResolver, uri: Uri): Bitmap =
+    private fun decodeModern(resolver: ContentResolver, uri: Uri, maxSide: Int): Bitmap =
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val (w, h) = fittedSize(info.size.width, info.size.height)
+            val (w, h) = fittedSize(info.size.width, info.size.height, maxSide)
             if (w != info.size.width || h != info.size.height) decoder.setTargetSize(w, h)
         }
 
@@ -184,13 +184,13 @@ object SignatureImage {
      * platform ExifInterface reads the orientation tag reliably from a stream since API 24, so no AndroidX library.
      */
     @SuppressLint("ExifInterface")
-    internal fun decodeLegacy(resolver: ContentResolver, uri: Uri): Bitmap? {
+    internal fun decodeLegacy(resolver: ContentResolver, uri: Uri, maxSide: Int = MAX_SIDE): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         // Only the size is read here; decodeStream itself returns null in this mode.
         (resolver.openInputStream(uri) ?: return null).use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
-        while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_SIDE) sample *= 2
+        while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -211,7 +211,7 @@ object SignatureImage {
             ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
         }
         val rotated = if (matrix.isIdentity) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-        val (w, h) = fittedSize(rotated.width, rotated.height)
+        val (w, h) = fittedSize(rotated.width, rotated.height, maxSide)
         return if (w == rotated.width && h == rotated.height) rotated else Bitmap.createScaledBitmap(rotated, w, h, true)
     }
 

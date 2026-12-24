@@ -3,20 +3,26 @@
 import { api, title } from './api.ts';
 import type { PickedPdf, RecentFile } from './api.ts';
 import { button, dialog, h, icon, message, pages, toast } from './dom.ts';
-import { openPdf, renderPage } from './pdfview.ts';
+import { openPdf, pageSizes } from './pdfview.ts';
 import { unlockSource } from './protect.ts';
+import { Thumbs } from './thumbs.ts';
 import * as pdf from '../core/pdf.ts';
+
+/** The picker has a search field when it lists more files than this. */
+const SEARCH_FROM = 8;
 
 /**
  * Lists the recent files to pick from, with "Browse…" at the top. Single: resolves the file clicked. Multiple: files
  * are ticked in the order wanted and confirmed with `action`. `browse` opens the system dialog; what it returns is
  * either picked at once (a PickedPdf, or in single mode the first path) or added to the list and ticked (paths).
+ * `open`: the document open in the reader, listed first and marked.
  * Null when cancelled.
  */
 export function pickDocuments<T extends 'one' | 'several'>(options: {
   title: string;
   hint: string;
   mode: T;
+  open?: string;
   action?: string;
   browse: () => Promise<PickedPdf | string[] | null>;
 }): Promise<(T extends 'one' ? string | PickedPdf : string[]) | null> {
@@ -26,6 +32,7 @@ export function pickDocuments<T extends 'one' | 'several'>(options: {
     let files: RecentFile[] = [];
     const ticked: string[] = [];
     const list = h('div.picker-list', { role: 'list' });
+    const search = h('input.picker-search', { type: 'search', placeholder: 'Search recent files', 'aria-label': 'Search recent files', hidden: true, oninput: () => draw() });
     const confirm = options.mode === 'several' ? button(options.action ?? 'Next', () => {
       answer = [...ticked] as Result;
       d.close();
@@ -36,6 +43,11 @@ export function pickDocuments<T extends 'one' | 'several'>(options: {
     };
     const draw = () => {
       if (confirm) confirm.disabled = ticked.length < 2;
+      search.hidden = files.length <= SEARCH_FROM;
+      const query = search.value.trim().toLowerCase();
+      // Ticked files are always shown: what is chosen must be in view.
+      const shown = files.filter((file) => ticked.includes(file.path) || title(file.name).toLowerCase().includes(query))
+        .sort((a, b) => Number(b.path === options.open) - Number(a.path === options.open));
       list.replaceChildren(
         h('button.picker-row.browse', {
           type: 'button', 'aria-label': 'Browse…',
@@ -53,7 +65,7 @@ export function pickDocuments<T extends 'one' | 'several'>(options: {
             }
           },
         }, h('span.tile.tile-graphite', icon('folder', 18)), h('span.row-text', h('span.row-title', 'Browse…'), h('span.row-detail', 'Choose a PDF anywhere on this computer'))),
-        ...files.map((file) => {
+        ...shown.map((file) => {
           const at = ticked.indexOf(file.path);
           return h('button.picker-row', {
             type: 'button', role: 'listitem', 'aria-label': title(file.name), 'aria-pressed': options.mode === 'several' ? String(at !== -1) : undefined, title: file.path,
@@ -66,12 +78,14 @@ export function pickDocuments<T extends 'one' | 'several'>(options: {
           },
           h('span.tile.tile-grey', icon('documents', 18)),
           h('span.row-text', h('span.row-title', title(file.name)), h('span.row-detail', folderName(file.folder))),
+          file.path === options.open ? h('span.open-now', 'Open now') : null,
           options.mode === 'several' ? h('span.picker-tick', at === -1 ? '' : String(at + 1)) : null);
         }),
       );
       if (!files.length) list.append(h('p.hint.picker-empty', 'No recent files yet. Choose Browse… to pick one.'));
+      else if (!shown.length) list.append(h('p.hint.picker-empty', 'No files match your search.'));
     };
-    const d = dialog(options.title, [h('p.hint', options.hint), list], [button('Cancel', () => d.close()), confirm], { onClose: () => resolve(answer) });
+    const d = dialog(options.title, [h('p.hint', options.hint), search, list], [button('Cancel', () => d.close()), confirm], { light: options.mode === 'one', onClose: () => resolve(answer) });
     d.el.classList.add('picker');
     void api.recent().then((recent) => {
       files = recent;
@@ -91,8 +105,10 @@ export async function extractPages(source: { name: string; path: string; bytes: 
   if (!unlocked) return null;
   const { bytes: plain, password } = unlocked;
   const doc = await openPdf(plain);
+  const sizes = await pageSizes(doc);
   return new Promise((resolve) => {
     let saved: string | null = null;
+    let cancelled = false;
     const chosen = new Set<number>();
     const count = doc.numPages;
     const status = h('span.organizer-status', { role: 'status' });
@@ -107,21 +123,21 @@ export async function extractPages(source: { name: string; path: string; bytes: 
         const picked = [...chosen].sort((a, b) => a - b);
         let bytes = await pdf.extract(plain, picked);
         if (password) bytes = await pdf.protect(bytes, password);
+        if (cancelled) return;
         saved = await api.saveAs(`${title(source.name)} pages`, bytes, source.path, [source.path, ...keep]);
         if (saved) {
           toast(`Saved ${pages(picked.length)} as “${title(saved)}”.`);
           d.close();
         }
       } catch (e) {
-        toast(message(e), true);
+        if (!cancelled) toast(message(e), true);
       } finally {
         extract.disabled = !chosen.size;
       }
     }, 'primary');
     const grid = h('div.organizer-grid');
+    const thumbs = new Thumbs(doc, grid);
     const items = Array.from({ length: count }, (_, index) => {
-      const canvas = h('canvas');
-      void renderPage(doc, index, canvas, 170, 1.5).then((t) => t.promise).catch(() => {});
       const item = h('button.organizer-page', {
         type: 'button', 'aria-label': `Page ${index + 1}`,
         onclick: () => {
@@ -129,7 +145,7 @@ export async function extractPages(source: { name: string; path: string; bytes: 
           else chosen.add(index);
           draw();
         },
-      }, h('span.organizer-sheet', canvas, h('span.tick', icon('check', 14))), h('span.organizer-number', String(index + 1)));
+      }, h('span.organizer-sheet', thumbs.canvas(index, sizes[index], 112, 150), h('span.tick', icon('check', 14))), h('span.organizer-number', String(index + 1)));
       return item;
     });
     grid.append(...items);
@@ -151,6 +167,8 @@ export async function extractPages(source: { name: string; path: string; bytes: 
     ], [button('Cancel', () => d.close()), extract], {
       wide: true,
       onClose: () => {
+        cancelled = true;
+        thumbs.close();
         void doc.loadingTask.destroy();
         resolve(saved);
       },

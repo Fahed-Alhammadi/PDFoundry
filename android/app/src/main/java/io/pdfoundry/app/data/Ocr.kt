@@ -38,8 +38,8 @@ object Ocr {
     }
 
     /** The pages (0-based) with no extractable text: the ones Make Searchable would process. */
-    fun pagesNeedingText(file: File, password: String? = null): List<Int> =
-        (if (password == null) PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()) else PDDocument.load(file, password, MemoryUsageSetting.setupTempFileOnly())).use { document ->
+    fun pagesNeedingText(file: File): List<Int> =
+        PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).use { document ->
             val stripper = PDFTextStripper()
             (0 until document.numberOfPages).filter { index ->
                 stripper.startPage = index + 1
@@ -66,26 +66,19 @@ object Ocr {
     /**
      * Recognises [pages] of [file] and adds their text. The work is done on a copy; [file] is replaced
      * only when every page is done and some text was found, so Cancel ([isCancelled], checked between
-     * and during pages) or a failure leaves it exactly as it was. With [password], [file] is opened with
-     * it and saved protected with it. Returns how many pages got text (0: nothing changed).
+     * and during pages) or a failure leaves it exactly as it was. Returns how many pages got text (0: nothing changed).
      */
-    fun run(file: File, pages: List<Int>, password: String? = null, progress: (Int, Int) -> Unit = { _, _ -> }, isCancelled: () -> Boolean = { false }): Int {
+    fun run(file: File, pages: List<Int>, progress: (Int, Int) -> Unit = { _, _ -> }, isCancelled: () -> Boolean = { false }): Int {
         val context = appContext ?: throw PdfException("Text recognition isn't ready.")
         if (pages.isEmpty()) return 0
-        val stamp = System.nanoTime()
-        val plain = File(file.parentFile, "${file.name}.ocr-source.$stamp")
-        val result = File(file.parentFile, "${file.name}.ocr.$stamp")
+        val result = file.temporary()
         try {
-            val source = if (password != null) {
-                if (PdfEngine.unlock(file, password, plain, evenIfLimited = false) != UnlockResult.Full) throw PdfException("Password-protected documents are read-only.")
-                plain
-            } else file
             val found = HashMap<Int, Pair<List<OcrWord>, Float>>()
             val api = TessBaseAPI()
             try {
                 if (!api.init(dataPath(context), LANGUAGES, TessBaseAPI.OEM_LSTM_ONLY)) throw PdfException("Text recognition could not start.")
                 api.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
-                ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                     PdfRenderer(descriptor).use { renderer ->
                         pages.filter { it in 0 until renderer.pageCount }.forEachIndexed { done, index ->
                             if (isCancelled()) throw CancellationException()
@@ -114,20 +107,15 @@ object Ocr {
             if (isCancelled()) throw CancellationException()
             progress(pages.size, pages.size)
             if (found.isEmpty()) return 0
-            PDDocument.load(source, MemoryUsageSetting.setupTempFileOnly()).use { document ->
+            PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).use { document ->
                 val arabic = context.assets.open("fonts/NotoNaskhArabic-Regular.ttf").use { PDType0Font.load(document, it, true) }
                 for ((index, value) in found) addInvisibleText(document, index, value.first, value.second, arabic)
                 document.save(result)
             }
             if (isCancelled()) throw CancellationException()
-            if (password != null) {
-                PdfEngine.protect(result, password, file)
-            } else if (!result.renameTo(file)) {
-                result.copyTo(file, overwrite = true)
-            }
+            if (!result.renameTo(file)) result.copyTo(file, overwrite = true)
             return found.size
         } finally {
-            plain.delete()
             result.delete()
         }
     }
@@ -173,7 +161,8 @@ object Ocr {
         return words
     }
 
-    private fun isArabic(c: Char) = c in '؀'..'ۿ' || c in 'ݐ'..'ݿ' || c in 'ࢠ'..'ࣿ' || c in 'ﭐ'..'﷿' || c in 'ﹰ'..'﻿'
+    /** The Arabic blocks of Unicode. */
+    private fun isArabic(c: Char) = c in '\u0600'..'\u06FF' || c in '\u0750'..'\u077F' || c in '\u08A0'..'\u08FF' || c in '\uFB50'..'\uFDFF' || c in '\uFE70'..'\uFEFF'
 
     /**
      * An Arabic word as it is drawn: right to left, so its glyphs are written in visual order (each base

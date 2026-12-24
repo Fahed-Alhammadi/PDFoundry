@@ -157,3 +157,13 @@ test('a comment on a turned page is placed and read back where it was clicked', 
   const doc = await PDFDocument.load(await pdf.comment(turned, 0, { x: 0.2, y: 0.7 }, 'Hello'));
   assert.ok(rectOf(annotations(doc)[0]).width > 0);
 });
+
+test('the marks of a page are read from the file once, and each caller gets a list of its own', async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([300, 400]);
+  const bytes = await pdf.markText(await doc.save(), 0, [{ x: 0.1, y: 0.1, width: 0.2, height: 0.1 }], 'highlight', [1, 0.8, 0, 0.5]);
+  const first = await pdf.marks(bytes, 0);
+  first.pop();
+  bytes.fill(0); // nothing left to read a second time
+  assert.equal((await pdf.marks(bytes, 0)).length, 1);
+});

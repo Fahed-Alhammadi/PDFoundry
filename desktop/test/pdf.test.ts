@@ -127,8 +127,23 @@ test('images become pages of their own size', async () => {
   const doc = await pdf.imagesToPdf([{ bytes: png(), type: 'png' }, { bytes: png(), type: 'png' }]);
   assert.deepEqual(await widths(doc), [1, 1]);
   await assert.rejects(pdf.imagesToPdf([{ bytes: new Uint8Array([1, 2, 3]), type: 'jpeg' }]), /could not be read/);
+  // Told who wants to know, the others go on.
+  const unread: string[] = [];
+  const broken = { bytes: new Uint8Array([1, 2, 3]), type: 'jpeg' as const, file: 'broken.jpg' };
+  const others = await pdf.imagesToPdf([{ ...broken, bytes: png(), type: 'png', file: 'a.png' }, broken], (image) => unread.push(image.file));
+  assert.deepEqual([await widths(others), unread], [[1], ['broken.jpg']]);
 });
 
 test('the welcome guide is a one-page PDF', async () => {
   assert.equal(await pdf.pageCount(await pdf.welcomeGuide()), 1);
+});
+
+test('every part of the welcome guide stands as far from the one above it, also after a text of two lines', async () => {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await pdfjs.getDocument({ data: await pdf.welcomeGuide(), useSystemFonts: false, verbosity: 0 }).promise;
+  const { items } = await (await doc.getPage(1)).getTextContent();
+  const lines = items.flatMap((item) => ('str' in item && item.str.trim() ? [{ size: item.height, y: item.transform[5] as number }] : []));
+  const gaps = lines.flatMap(({ size, y }, i) => (size === 15 && lines[i - 1].size < 15 ? [Math.round(lines[i - 1].y - y)] : []));
+  await doc.loadingTask.destroy();
+  assert.deepEqual(gaps, [50, 50, 50, 50, 50]);
 });

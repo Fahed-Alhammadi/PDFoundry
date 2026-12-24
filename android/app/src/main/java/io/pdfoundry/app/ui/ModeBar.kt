@@ -10,11 +10,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +32,8 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatStrikethrough
@@ -54,8 +60,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -93,7 +99,8 @@ val MarkRed: Int = android.graphics.Color.rgb(255, 59, 48)
 
 /**
  * The reader's bottom bar. Reading: Markup, Fill & Sign, Pages, Undo and Redo. In a mode: close (×), that
- * mode's tools, and Undo and Redo, always at the right end. Fill & Sign: Signature, Initials, Text, Date, ✓, ✗;
+ * mode's tools, and Undo and Redo, always at the right end. Markup shows all its eight tools with their names, on
+ * two rows where one is too narrow. Fill & Sign: Signature, Initials, Text, Date, ✓, ✗;
  * where the bar is too narrow for all of them (most phones, or large text), ✓ and ✗ share one "Mark" menu, and on
  * the smallest phones Initials, Date, ✓ and ✗ share one "More" menu, so Signature and Text keep whole labels.
  */
@@ -115,72 +122,109 @@ fun ModeBar(
     onMark: (Mark) -> Unit = {},
     onShape: (ShapeKind, Int) -> Unit = { _, _ -> },
     onComment: () -> Unit = {},
-    onRedact: (() -> Unit)? = null
+    onRedact: () -> Unit = {},
+    highlight: HighlightColor = HighlightColors.first()
 ) {
     Surface(tonalElevation = 3.dp) {
-      BoxWithConstraints {
-        val foldMarks = maxWidth < 480.dp || largeText()
-        // A 320 dp phone has room for six buttons with readable labels: ×, Signature, Text, More, Undo, Redo.
-        val foldFillSign = maxWidth < FillSignFoldWidth
-        // Markup has eight tools: on a phone (or with large text) Underline, Strikethrough, Comment and
-        // Redact fold under "More".
-        val foldMarkup = maxWidth < 720.dp || largeText()
-        Row(
-            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).heightIn(min = 72.dp).padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            when (mode) {
-                ToolMode.None -> {
-                    // Four buttons have room for their labels at any text size (wrapped onto two lines if needed).
-                    ToolButton(Icons.Filled.Edit, "Markup", iconOnlyWhenLarge = false) { onMode(ToolMode.Markup) }
-                    ToolButton(Icons.Filled.HistoryEdu, "Fill & Sign", iconOnlyWhenLarge = false) { onMode(ToolMode.FillSign) }
-                    ToolButton(Icons.Filled.GridView, "Pages", iconOnlyWhenLarge = false, onClick = onPages)
-                }
-                ToolMode.Markup -> {
-                    CloseButton("Close Markup") { onMode(ToolMode.None) }
-                    HighlightButton { onTextMark(TextMark.Highlight, it) }
-                    if (!foldMarkup) {
-                        ToolButton(Icons.Filled.FormatUnderlined, "Underline") { onTextMark(TextMark.Underline, MarkRed) }
-                        ToolButton(Icons.Filled.FormatStrikethrough, "Strikethrough") { onTextMark(TextMark.Strikethrough, MarkRed) }
+        BoxWithConstraints {
+            // With large text the tools go on two rows, so every one keeps its name; a wide window has room in one.
+            val twoRows = largeText() && maxWidth < 600.dp
+            val foldMarks = maxWidth < 480.dp || largeText()
+            // A 320 dp phone has room for six buttons with readable labels: ×, Signature, Text, More, Undo, Redo.
+            val foldFillSign = maxWidth < FillSignFoldWidth && !twoRows
+            // Markup has eight tools: two rows on a phone. Held sideways it has little height and room for one row.
+            val low = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
+            val markupRows = mode == ToolMode.Markup && maxWidth < if (low) 600.dp else 720.dp
+            val undo: @Composable RowScope.() -> Unit = { ToolButton(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo) }
+            val tools = buildList<@Composable RowScope.() -> Unit> {
+                when (mode) {
+                    ToolMode.None -> {
+                        add { ToolButton(Icons.Filled.Edit, "Markup") { onMode(ToolMode.Markup) } }
+                        add { ToolButton(Icons.Filled.HistoryEdu, "Fill & Sign") { onMode(ToolMode.FillSign) } }
+                        add { ToolButton(Icons.Filled.GridView, "Pages", onClick = onPages) }
                     }
-                    ToolButton(Icons.Filled.TextFields, "Text", onClick = onText)
-                    ToolButton(Icons.Filled.Draw, "Draw", onClick = onDraw)
-                    ShapesButton(onShape)
-                    if (!foldMarkup) {
-                        ToolButton(Icons.Outlined.ChatBubbleOutline, "Comment", onClick = onComment)
-                        if (onRedact != null) ToolButton(Icons.Filled.FormatColorFill, "Redact", onClick = onRedact)
-                    } else {
-                        MoreMarkupButton(
-                            onUnderline = { onTextMark(TextMark.Underline, MarkRed) },
-                            onStrikethrough = { onTextMark(TextMark.Strikethrough, MarkRed) },
-                            onComment = onComment,
-                            onRedact = onRedact
-                        )
+                    ToolMode.Markup -> {
+                        if (!markupRows) add { CloseButton("Close Markup", false) { onMode(ToolMode.None) } }
+                        // Its colours are in the tool, which starts with the one used last.
+                        add { ToolButton(Icons.Outlined.BorderColor, "Highlight") { onTextMark(TextMark.Highlight, highlight.argb) } }
+                        add { ToolButton(Icons.Filled.FormatUnderlined, "Underline") { onTextMark(TextMark.Underline, MarkRed) } }
+                        add { ToolButton(Icons.Filled.FormatStrikethrough, "Strikethrough") { onTextMark(TextMark.Strikethrough, MarkRed) } }
+                        add { ToolButton(Icons.Filled.TextFields, "Text", onClick = onText) }
+                        // Undo ends the first row, Redo the second.
+                        if (markupRows) add(undo)
+                        add { ToolButton(Icons.Filled.Draw, "Draw", onClick = onDraw) }
+                        add { ShapesButton(onShape) }
+                        add { ToolButton(Icons.Outlined.ChatBubbleOutline, "Comment", onClick = onComment) }
+                        add { ToolButton(Icons.Filled.FormatColorFill, "Redact", onClick = onRedact) }
                     }
-                }
-                ToolMode.FillSign -> {
-                    CloseButton("Close Fill & Sign") { onMode(ToolMode.None) }
-                    ToolButton(SignatureIcon, "Signature", onClick = onSignature)
-                    if (foldFillSign) {
-                        ToolButton(Icons.Filled.TextFields, "Text", onClick = onText)
-                        MoreFillSignButton(onInitials = onInitials, onDate = onDate, onMark = onMark)
-                    } else {
-                        ToolButton(Icons.Filled.Abc, "Initials", onClick = onInitials)
-                        ToolButton(Icons.Filled.TextFields, "Text", onClick = onText)
-                        ToolButton(Icons.Filled.CalendarToday, "Date", onClick = onDate)
-                        if (foldMarks) {
-                            MarkButton(onMark)
+                    ToolMode.FillSign -> {
+                        add { CloseButton("Close Fill & Sign", twoRows) { onMode(ToolMode.None) } }
+                        add { ToolButton(SignatureIcon, "Signature", onClick = onSignature) }
+                        if (foldFillSign) {
+                            add { ToolButton(Icons.Filled.TextFields, "Text", onClick = onText) }
+                            add { MoreFillSignButton(onInitials = onInitials, onDate = onDate, onMark = onMark) }
                         } else {
-                            ToolButton(Icons.Filled.Check, Mark.Check.label) { onMark(Mark.Check) }
-                            ToolButton(Icons.Filled.Close, Mark.Cross.label) { onMark(Mark.Cross) }
+                            add { ToolButton(Icons.Filled.Abc, "Initials", onClick = onInitials) }
+                            add { ToolButton(Icons.Filled.TextFields, "Text", onClick = onText) }
+                            add { ToolButton(Icons.Filled.CalendarToday, "Date", onClick = onDate) }
+                            if (foldMarks) {
+                                add { MarkButton(onMark) }
+                            } else {
+                                add { ToolButton(Icons.Filled.Check, Mark.Check.label) { onMark(Mark.Check) } }
+                                add { ToolButton(Icons.Filled.Close, Mark.Cross.label) { onMark(Mark.Cross) } }
+                            }
                         }
                     }
                 }
+                if (!markupRows) add(undo)
+                add { ToolButton(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo) }
             }
-            ToolButton(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, iconOnlyWhenLarge = mode != ToolMode.None, onClick = onUndo)
-            ToolButton(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, iconOnlyWhenLarge = mode != ToolMode.None, onClick = onRedo)
+            // Reading has five buttons: enough room in one row at any text size, on two lines each if needed.
+            if (markupRows) ToolRows(tools, true) { CloseButton("Close Markup", false) { onMode(ToolMode.None) } }
+            else ToolRows(tools, twoRows && mode == ToolMode.FillSign)
         }
-      }
+    }
+}
+
+/** What can be done with the text selected in the reader. [onMark] is null when the document can't be changed. */
+@Composable
+internal fun SelectionBar(onClose: () -> Unit, onCopy: () -> Unit, onShare: () -> Unit, onMark: ((TextMark) -> Unit)?) {
+    Surface(tonalElevation = 3.dp) {
+        BoxWithConstraints {
+            val twoRows = largeText() && maxWidth < 600.dp && onMark != null
+            ToolRows(buildList {
+                add { CloseButton("End the selection", twoRows, onClose) }
+                add { ToolButton(Icons.Filled.ContentCopy, "Copy", onClick = onCopy) }
+                if (onMark != null) {
+                    add { ToolButton(Icons.Outlined.BorderColor, "Highlight") { onMark(TextMark.Highlight) } }
+                    add { ToolButton(Icons.Filled.FormatUnderlined, "Underline") { onMark(TextMark.Underline) } }
+                    add { ToolButton(Icons.Filled.FormatStrikethrough, "Strikethrough") { onMark(TextMark.Strikethrough) } }
+                }
+                add { ToolButton(Icons.Filled.Share, "Share", onClick = onShare) }
+            }, twoRows)
+        }
+    }
+}
+
+/** The [tools] of a bottom bar on one or [two] rows, beside [close] if there is one. A shorter second row lies in the middle. */
+@Composable
+internal fun ToolRows(tools: List<@Composable RowScope.() -> Unit>, two: Boolean, close: (@Composable RowScope.() -> Unit)? = null) {
+    // On a phone held sideways the camera's cutout is at one end of the bar.
+    val insets = WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+    Row(Modifier.fillMaxWidth().windowInsetsPadding(insets).heightIn(min = 72.dp).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        close?.invoke(this)
+        Column(Modifier.weight(1f)) {
+            val columns = if (two) (tools.size + 1) / 2 else tools.size
+            for (row in tools.chunked(columns)) {
+                val side = (columns - row.size) / 2f
+                // From the top, so the icons stay in line when a label takes two lines.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    if (side > 0) Spacer(Modifier.weight(side))
+                    row.forEach { it() }
+                    if (side > 0) Spacer(Modifier.weight(side))
+                }
+            }
+        }
     }
 }
 
@@ -220,21 +264,6 @@ private fun ShapeKind.icon(): ImageVector = when (this) {
     ShapeKind.Arrow -> Icons.AutoMirrored.Filled.ArrowRightAlt
 }
 
-/** Markup's folded tools on a narrow bar. */
-@Composable
-private fun RowScope.MoreMarkupButton(onUnderline: () -> Unit, onStrikethrough: () -> Unit, onComment: () -> Unit, onRedact: (() -> Unit)?) {
-    var open by remember { mutableStateOf(false) }
-    Box(Modifier.weight(1f)) {
-        Row { ToolButton(Icons.Filled.MoreHoriz, "More", trailing = Icons.Filled.ArrowDropDown) { open = true } }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Underline") }, leadingIcon = { Icon(Icons.Filled.FormatUnderlined, null) }, onClick = { open = false; onUnderline() })
-            DropdownMenuItem(text = { Text("Strikethrough") }, leadingIcon = { Icon(Icons.Filled.FormatStrikethrough, null) }, onClick = { open = false; onStrikethrough() })
-            DropdownMenuItem(text = { Text("Comment") }, leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) }, onClick = { open = false; onComment() })
-            if (onRedact != null) DropdownMenuItem(text = { Text("Redact") }, leadingIcon = { Icon(Icons.Filled.FormatColorFill, null) }, onClick = { open = false; onRedact() })
-        }
-    }
-}
-
 /** Below this width Fill & Sign keeps Signature and Text and puts Initials, Date, ✓ and ✗ under More. */
 val FillSignFoldWidth = 400.dp
 
@@ -272,20 +301,18 @@ private fun largeText(): Boolean = LocalDensity.current.fontScale >= 1.3f
 
 /**
  * A labelled tool: icon above a one-line label that shrinks to fit its share of the bar. At accessibility
- * text sizes a crowded bar's labels would not fit, so with [iconOnlyWhenLarge] the button shows its icon
- * only and the label is read aloud; otherwise the label may wrap onto two lines.
+ * text sizes a label of several words may wrap onto two lines.
  */
 @Composable
-fun RowScope.ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, trailing: ImageVector? = null, iconOnlyWhenLarge: Boolean = true, onClick: () -> Unit) {
+fun RowScope.ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, trailing: ImageVector? = null, onClick: () -> Unit) {
     val tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-    val large = largeText()
-    val compact = large && iconOnlyWhenLarge
+    // One word shrinks instead: wrapped, it broke in the middle ("Commen-t").
+    val wraps = largeText() && ' ' in label
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { if (compact) contentDescription = label }
             .padding(horizontal = 2.dp, vertical = 6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -293,15 +320,16 @@ fun RowScope.ToolButton(icon: ImageVector, label: String, enabled: Boolean = tru
             if (trailing != null) Icon(trailing, null, tint = tint, modifier = Modifier.size(16.dp))
         }
         // The label's text size stops at 1.3×: at 200% "Fill & Sign" wrapped and pushed its icon out of line.
-        if (!compact) CappedTextSize {
+        CappedTextSize {
             val density = LocalDensity.current
-            val base = MaterialTheme.typography.labelSmall
+            // No extra space between the letters: it does not shrink with them, and cut "Strikethrough" off at 320 dp.
+            val base = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp)
             Text(
                 label,
                 style = base,
                 color = tint,
-                maxLines = if (large) 2 else 1,
-                softWrap = large,
+                maxLines = if (wraps) 2 else 1,
+                softWrap = wraps,
                 textAlign = TextAlign.Center,
                 // Shrinks a long label ("Strikethrough") on a narrow phone instead of cutting it off.
                 autoSize = TextAutoSize.StepBased(minFontSize = (8f / density.fontScale).sp, maxFontSize = base.fontSize, stepSize = 0.5.sp),
@@ -312,29 +340,11 @@ fun RowScope.ToolButton(icon: ImageVector, label: String, enabled: Boolean = tru
 }
 
 @Composable
-private fun CloseButton(label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.widthIn(min = 44.dp)) {
+private fun RowScope.CloseButton(label: String, wide: Boolean, onClick: () -> Unit) {
+    // [wide]: as wide as the tools beside it, so two rows line up.
+    IconButton(onClick = onClick, modifier = Modifier.align(Alignment.CenterVertically).then(if (wide) Modifier.weight(1f) else Modifier.widthIn(min = 44.dp))) {
         Box(Modifier.size(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.Close, label, Modifier.size(20.dp))
-        }
-    }
-}
-
-@Composable
-private fun RowScope.HighlightButton(onPick: (Int) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box(Modifier.weight(1f)) {
-        Row { ToolButton(Icons.Outlined.BorderColor, "Highlight", trailing = Icons.Filled.ArrowDropDown) { open = true } }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            HighlightColors.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(option.name) },
-                    leadingIcon = {
-                        Box(Modifier.size(22.dp).clip(CircleShape).background(Color(option.argb).copy(alpha = 1f)).semantics { role = Role.Image })
-                    },
-                    onClick = { open = false; onPick(option.argb) }
-                )
-            }
         }
     }
 }

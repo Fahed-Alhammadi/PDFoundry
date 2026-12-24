@@ -92,7 +92,7 @@ object ExportImages {
             return made
         } catch (e: Throwable) {
             made.forEach { it.delete() }
-            throw e
+            throw if (e is OutOfMemoryError) PdfException("There isn't enough memory for these pictures. Try Screen quality.") else e
         } finally {
             unlocked?.delete()
         }

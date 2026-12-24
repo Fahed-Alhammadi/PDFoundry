@@ -23,7 +23,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,6 +69,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -74,12 +81,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,6 +114,7 @@ import io.pdfoundry.app.data.LibrarySort
 import io.pdfoundry.app.data.PdfItem
 import io.pdfoundry.app.data.Skipped
 import io.pdfoundry.app.data.Thumbnails
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
 import androidx.compose.runtime.LaunchedEffect
@@ -119,8 +132,12 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
+    // Still there after a document was open, or another tab.
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val searchField = remember { FocusRequester() }
+    /** The search was just opened: the keyboard comes up, which it should not on coming back to it. */
+    var typing by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf(setOf<String>()) }
     var selecting by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
@@ -128,6 +145,8 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
     var renameTarget by remember { mutableStateOf<PdfItem?>(null) }
     var deleteTargets by remember { mutableStateOf<List<PdfItem>>(emptyList()) }
     var mergeTargets by remember { mutableStateOf<List<PdfItem>?>(null) }
+    /** How many documents are being merged right now; 0 for none. */
+    var merging by remember { mutableIntStateOf(0) }
 
     val sorted = store.sorted(settings.sort, query)
     // Pinned documents first, in the order they were pinned; the rest keep the chosen sort.
@@ -143,6 +162,11 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
         selection = emptySet()
     }
 
+    fun endSearch() {
+        searching = false
+        query = ""
+    }
+
     /** Runs a library action and reports a failure in plain words. */
     fun perform(work: suspend () -> Unit) {
         scope.launch {
@@ -151,6 +175,19 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
             } catch (e: Exception) {
                 snackbar.showSnackbar(e.message ?: "Something went wrong.")
             }
+        }
+    }
+
+    /** Set while Share waits for a change that is still being saved. */
+    var sharing by remember { mutableStateOf<Job?>(null) }
+
+    /** Shares [items] once their last changes are saved, so none goes out without them. */
+    fun share(items: List<PdfItem>) {
+        sharing?.cancel()
+        sharing = scope.launch {
+            items.forEach { store.saved(it.file) }
+            context.sharePdfs(items.map { it.file })
+            sharing = null
         }
     }
 
@@ -175,6 +212,7 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
     var pinsAdded by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     LaunchedEffect(pinsAdded) { if (pinsAdded > 0) grid.scrollToItem(0) }
 
+    BackHandler(enabled = searching) { endSearch() }
     BackHandler(enabled = selecting) { endSelection() }
 
     Scaffold(
@@ -186,7 +224,7 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                     navigationIcon = { IconButton(onClick = { endSelection() }) { Icon(Icons.Filled.Close, "Cancel selection") } },
                     actions = {
                         IconButton(onClick = { mergeTargets = selected }, enabled = selected.size >= 2) { Icon(Icons.AutoMirrored.Filled.MergeType, "Merge") }
-                        IconButton(onClick = { context.sharePdfs(selected.map { it.file }) }, enabled = selected.isNotEmpty()) { Icon(Icons.Filled.Share, "Share") }
+                        IconButton(onClick = { share(selected) }, enabled = selected.isNotEmpty()) { Icon(Icons.Filled.Share, "Share") }
                         IconButton(onClick = { deleteTargets = selected }, enabled = selected.isNotEmpty()) { Icon(Icons.Filled.Delete, "Delete") }
                     }
                 )
@@ -194,7 +232,12 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                 TopAppBar(
                     title = { Text("Documents", fontWeight = FontWeight.Bold) },
                     actions = {
-                        IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Filled.Search, "Search documents") }
+                        IconButton(onClick = {
+                            if (searching) endSearch() else {
+                                searching = true
+                                typing = true
+                            }
+                        }) { Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search, if (searching) "Close search" else "Search documents") }
                         Box {
                             IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort") }
                             DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
@@ -233,8 +276,12 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                     placeholder = { Text("Search documents") },
                     singleLine = true,
                     shape = RoundedCornerShape(28.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(searchField)
                 )
+                LaunchedEffect(Unit) {
+                    if (typing) searchField.requestFocus()
+                    typing = false
+                }
             }
             when {
                 !store.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -263,6 +310,7 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                                     if (selecting) selection = if (isSelected) selection - item.file.path else selection + item.file.path
                                     else onOpen(item)
                                 },
+                                onLongClickLabel = "Select",
                                 onLongClick = {
                                     selecting = true
                                     selection = selection + item.file.path
@@ -270,8 +318,8 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                             ),
                             onRename = { renameTarget = item },
                             onDuplicate = { perform { store.duplicate(item) } },
-                            onSaveCopy = { perform { store.saveCopy(item.file) } },
-                            onShare = { context.sharePdfs(listOf(item.file)) },
+                            onSaveCopy = { perform { store.saved(item.file); store.saveCopy(item.file) } },
+                            onShare = { share(listOf(item)) },
                             onDelete = { deleteTargets = listOf(item) },
                             pinned = item in pinnedItems,
                             onPin = {
@@ -297,7 +345,7 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
 
     renameTarget?.let { target ->
         var name by remember(target) { mutableStateOf(target.name) }
-        AlertDialog(
+        KeyboardSafeAlertDialog(
             onDismissRequest = { renameTarget = null },
             title = { Text("Rename document") },
             text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Name") }) },
@@ -348,12 +396,27 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
     mergeTargets?.let { targets ->
         MergeDialog(targets, onDismiss = { mergeTargets = null }) { ordered, name, deleteOriginals ->
             mergeTargets = null
-            perform {
-                val merged = store.merge(ordered, name, deleteOriginals)
-                endSelection()
-                store.items.firstOrNull { it.file == merged }?.let(onOpen)
+            merging = ordered.size
+            // In the app's scope: the merge finishes even if this screen goes.
+            context.app.scope.launch {
+                val merged = runCatching { store.merge(ordered, name, deleteOriginals) }
+                perform {
+                    merging = 0
+                    val file = merged.getOrThrow()
+                    endSelection()
+                    store.items.firstOrNull { it.file == file }?.let(onOpen)
+                }
             }
         }
+    }
+    if (merging > 0) MergeProgress(merging)
+    sharing?.let { waiting ->
+        AlertDialog(
+            onDismissRequest = { waiting.cancel(); sharing = null },
+            title = { Text("Saving your last change") },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(onClick = { waiting.cancel(); sharing = null }) { Text("Cancel") } }
+        )
     }
 }
 
@@ -398,6 +461,9 @@ fun rememberDocumentActions(snackbar: SnackbarHostState, onCreated: suspend (Fil
         }
     }
 
+    // Create from photos while it runs: photos done, and how many there are.
+    var photosDone by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
     // Picked files are opened where they live: nothing is copied, and changes go to the same file.
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) perform {
@@ -416,8 +482,18 @@ fun rememberDocumentActions(snackbar: SnackbarHostState, onCreated: suspend (Fil
         }
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
-        if (uris.isNotEmpty()) perform { store.createFromImages(uris, "Photos ${stamp()}")?.let { onAdded(listOf(it)); onCreated(it) } }
+        if (uris.isNotEmpty()) perform {
+            val made = try {
+                store.createFromImages(uris, "Photos ${stamp()}") { photosDone = it to uris.size }
+            } finally {
+                photosDone = null
+            }
+            made.file?.let { onAdded(listOf(it)) }
+            made.problem?.let { snackbar.showSnackbar(it) }
+            made.file?.let { onCreated(it) }
+        }
     }
+    photosDone?.let { (done, count) -> PhotosProgress(done, count) }
     val scanner = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         val pdf: Uri? = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf?.uri
         if (result.resultCode == Activity.RESULT_OK && pdf != null) perform { store.import(listOf(pdf), "Scan ${stamp()}").firstOrNull()?.let { onAdded(listOf(it)); onCreated(it) } }
@@ -439,6 +515,34 @@ fun rememberDocumentActions(snackbar: SnackbarHostState, onCreated: suspend (Fil
         openPdf = { importer.launch(arrayOf("application/pdf")) },
         scan = ::scan,
         createFromPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    )
+}
+
+/** Shown while photos are turned into a PDF, which takes a while for many of them. */
+@Composable
+internal fun PhotosProgress(done: Int, count: Int) {
+    AlertDialog(
+        onDismissRequest = { },
+        title = { Text("Creating the PDF") },
+        text = {
+            Column {
+                Text(if (count == 1) "Reading the photo" else "Photo ${done + 1} of $count")
+                Spacer(Modifier.height(12.dp))
+                LinearProgressIndicator(progress = { (done + 1f) / (count + 1) }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { }
+    )
+}
+
+/** Shown while documents are merged. */
+@Composable
+internal fun MergeProgress(count: Int) {
+    AlertDialog(
+        onDismissRequest = { },
+        title = { Text("Merging $count documents") },
+        text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+        confirmButton = { }
     )
 }
 
@@ -473,7 +577,7 @@ private fun DocumentCard(
 ) {
     var menu by remember { mutableStateOf(false) }
     // Only the picture has rounded corners: rounding the whole card cut into the text at its bottom left.
-    Column(modifier.semantics { contentDescription = listOfNotNull(item.name, item.detail, item.location, if (item.unsaved) "Not saved" else null).joinToString(", ") }) {
+    Column(modifier.semantics { if (selecting) this.selected = selected; contentDescription = listOfNotNull(item.name, item.detail, item.location, if (item.unsaved) "Not saved" else null).joinToString(", ") }) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.76f).clip(RoundedCornerShape(12.dp)).background(Color.White)
                 .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
@@ -536,30 +640,43 @@ internal fun MergeDialog(items: List<PdfItem>, onDismiss: () -> Unit, canDeleteO
     var deleteOriginals by remember { mutableStateOf(false) }
     val totalPages = order.sumOf { it.pages }
 
-    AlertDialog(
+    KeyboardSafeAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Merge ${order.size} documents") },
         text = {
-            Column {
-                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(12.dp))
-                Text("Order", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                order.forEachIndexed { index, item ->
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
-                        DocumentThumbnail(item, Modifier.width(30.dp).height(40.dp).clip(RoundedCornerShape(3.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(3.dp)))
-                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        IconButton(onClick = { order.add(index - 1, order.removeAt(index)) }, enabled = index > 0) { Icon(Icons.Filled.ArrowUpward, "Move ${item.name} earlier") }
-                        IconButton(onClick = { order.add(index + 1, order.removeAt(index)) }, enabled = index < order.lastIndex) { Icon(Icons.Filled.ArrowDownward, "Move ${item.name} later") }
-                    }
+            // The whole row is the switch, so it is never there without its words.
+            val deleteRow: @Composable () -> Unit = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = deleteOriginals, role = Role.Switch, onValueChange = { deleteOriginals = it })
+                ) {
+                    Text("Delete originals after merging", Modifier.weight(1f).padding(end = 12.dp))
+                    Switch(checked = deleteOriginals, onCheckedChange = null)
                 }
-                Text("The merged document will have $totalPages pages.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                // Files picked from Files for this merge only have no originals here to delete.
-                if (canDeleteOriginals) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    Text("Delete originals after merging", Modifier.weight(1f))
-                    Switch(checked = deleteOriginals, onCheckedChange = { deleteOriginals = it })
+            }
+            BoxWithConstraints {
+                // Below the list, always in sight; with next to no room (the keyboard on a phone held sideways), at the list's end.
+                val pinned = canDeleteOriginals && maxHeight >= 120.dp
+                Column {
+                    LazyColumn(Modifier.weight(1f, fill = false)) {
+                        item { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth()) }
+                        item { Text("Order", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp)) }
+                        itemsIndexed(order, key = { _, item -> item.file.path }) { index, item ->
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                                DocumentThumbnail(item, Modifier.width(30.dp).height(40.dp).clip(RoundedCornerShape(3.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(3.dp)))
+                                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                    Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { order.add(index - 1, order.removeAt(index)) }, enabled = index > 0) { Icon(Icons.Filled.ArrowUpward, "Move ${item.name} earlier") }
+                                IconButton(onClick = { order.add(index + 1, order.removeAt(index)) }, enabled = index < order.lastIndex) { Icon(Icons.Filled.ArrowDownward, "Move ${item.name} later") }
+                            }
+                        }
+                        item { Text("The merged document will have $totalPages pages.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+                        // Files picked from Files for this merge only have no originals here to delete.
+                        if (canDeleteOriginals && !pinned) item { deleteRow() }
+                    }
+                    if (pinned) deleteRow()
                 }
             }
         },

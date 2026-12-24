@@ -2,7 +2,7 @@ import PDFKit
 import SwiftUI
 
 /// The reader's bottom bar. While reading it offers the modes (Markup, Fill & Sign, Pages) and Undo; in a mode it
-/// shows that mode's tools, with a close button on the left. Undo and Redo stay at the right end in every state
+/// shows that mode's tools, with Done on the left. Undo and Redo stay at the right end in every state
 /// (Command-Z and Shift-Command-Z on a hardware keyboard).
 ///
 /// Every tool is always on screen with its title under its icon: nothing folds into a menu and no tool is shown as
@@ -84,8 +84,19 @@ struct ModeBar: View {
     @ViewBuilder
     private var closeButton: some View {
         if model.toolMode != .none {
-            RoundBarButton(title: closeTitle, symbol: "xmark") { model.closeToolMode() }
-                .glassEffectID("close", in: glass)
+            Button { model.closeToolMode() } label: {
+                Text("Done")
+                    .font(.body.weight(.semibold))
+                    .fixedSize()
+                    .padding(.horizontal, 16)
+                    .frame(height: 46)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .glassEffect(.regular, in: .capsule)
+            .accessibilityHint(closeTitle)
+            .glassEffectID("close", in: glass)
         }
     }
 
@@ -106,15 +117,17 @@ struct ModeBar: View {
     private func tools(titleSize: CGFloat, rows: Int) -> some View {
         BarItemGrid(items: items, titleSize: titleSize, rows: rows)
             .padding(.horizontal, 6)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
+            // No interactive glass in the reader: on iOS 27 that keeps the taps of an open menu (Highlight, Shapes) over it,
+            // so nothing in the menu can be chosen. PDFoundryUITests checks this.
+            .glassEffect(.regular, in: .rect(cornerRadius: 28))
             .glassEffectID("tools", in: glass)
     }
 
     private var closeTitle: String {
         switch model.toolMode {
-        case .markup: "Close Markup"
-        case .redact: "Close Redact"
-        default: "Close Fill & Sign"
+        case .markup: "Closes Markup"
+        case .redact: "Closes Redact"
+        default: "Closes Fill & Sign"
         }
     }
 
@@ -151,7 +164,7 @@ struct ModeBar: View {
     private var markupItems: [BarItem] {
         [
             BarItem("Highlight", symbol: "highlighter", hint: "Shows the colors", menu: Self.highlights.map { highlight in
-                BarChoice(title: highlight.name) { model.markup(.highlight, color: highlight.color) }
+                BarChoice(title: highlight.name, swatch: highlight.color) { model.markup(.highlight, color: highlight.color) }
             }),
             BarItem("Underline", symbol: "underline") { model.markup(.underline, color: .systemRed) },
             BarItem("Strikethrough", symbol: "strikethrough") { model.markup(.strikeOut, color: .systemRed) },
@@ -169,7 +182,7 @@ struct ModeBar: View {
             BarChoice(title: kind.title, symbol: kind.symbol) { model.beginShape(kind, color: model.shapeColor) }
         }
         let colors = ShapeKind.colors.map { entry in
-            BarChoice(title: entry.name, section: 1, checked: entry.color == model.shapeColor) { model.shapeColor = entry.color }
+            BarChoice(title: entry.name, swatch: entry.color, section: 1, checked: entry.color == model.shapeColor) { model.shapeColor = entry.color }
         }
         return BarItem("Shapes", symbol: "square.on.circle", hint: "Shows the shapes and colors", menu: kinds + colors)
     }
@@ -237,6 +250,8 @@ private struct EqualGrid: Layout {
 struct BarChoice {
     let title: String
     var symbol: String?
+    /// A sample of the colour, for a choice of colour.
+    var swatch: UIColor?
     /// Choices are grouped by section, with a divider between groups.
     var section = 0
     var checked = false
@@ -279,8 +294,11 @@ struct BarItem {
                 Menu {
                     ForEach(Array(menu.enumerated()), id: \.element.title) { index, choice in
                         if index > 0, menu[index - 1].section != choice.section { Divider() }
-                        if choice.checked {
-                            Button(choice.title, systemImage: "checkmark", action: choice.action)
+                        if let swatch = choice.swatch {
+                            // A toggle shows the tick beside the sample.
+                            Toggle(isOn: Binding(get: { choice.checked }, set: { _ in choice.action() })) {
+                                Label { Text(choice.title) } icon: { Image(uiImage: .swatch(swatch)) }
+                            }
                         } else if let symbol = choice.symbol {
                             Button(choice.title, systemImage: symbol, action: choice.action)
                         } else {
@@ -359,7 +377,7 @@ private struct RoundBarButton: View {
                 .opacity(isEnabled ? 1 : 0.35)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.regular, in: .circle)
         .accessibilityLabel(title)
         .accessibilityShowsLargeContentViewer {
             Label(title, systemImage: symbol)

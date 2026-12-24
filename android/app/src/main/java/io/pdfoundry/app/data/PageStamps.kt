@@ -18,7 +18,7 @@ enum class NumberPosition(val label: String, val top: Boolean, val align: Int) {
     TopLeft("Top left", true, -1)
 }
 
-enum class NumberFormat(val label: String) { Plain("1"), Page("Page 1"), Of("1 of 12"), PageOf("Page 1 of 12") }
+enum class NumberFormat { Plain, Page, Of, PageOf }
 
 /** Page Numbers: where, how, the first number, and whether the first page goes without one. */
 data class PageNumberStyle(
@@ -42,6 +42,9 @@ data class PageNumberStyle(
             NumberFormat.PageOf -> "Page $number of $last"
         }
     }
+
+    /** The first number a document of [count] pages gets, as an example of the format. */
+    fun example(count: Int): String = text(0, count) ?: text(1, count.coerceAtLeast(2)).orEmpty()
 }
 
 /** Watermark: the words, how strong, which way, and the colour (graphite or ember). */
@@ -90,9 +93,6 @@ object PageStamps {
     }
 
     fun addWatermark(file: File, style: WatermarkStyle) = PdfEngine.edit(file) { document -> addWatermark(document, style) }
-
-    /** True when Helvetica (WinAnsi) can write [text]; otherwise it is drawn by Android as an image. */
-    fun encodable(text: String): Boolean = runCatching { PDType1Font.HELVETICA.encode(text); true }.getOrDefault(false)
 
     fun addWatermark(document: PDDocument, style: WatermarkStyle) {
         val text = style.text.trim()

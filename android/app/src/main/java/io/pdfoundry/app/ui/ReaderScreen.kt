@@ -11,10 +11,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,7 +25,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -75,10 +78,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -86,23 +89,35 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import io.pdfoundry.app.app
 import io.pdfoundry.app.data.DocumentStore
@@ -111,6 +126,8 @@ import io.pdfoundry.app.data.SaveHeldException
 import io.pdfoundry.app.data.FieldKind
 import io.pdfoundry.app.data.FormField
 import io.pdfoundry.app.data.InkStroke
+import io.pdfoundry.app.data.LinkTarget
+import io.pdfoundry.app.data.PageLink
 import io.pdfoundry.app.data.MarkInfo
 import io.pdfoundry.app.data.MarkKind
 import io.pdfoundry.app.data.PagePoint
@@ -118,6 +135,8 @@ import io.pdfoundry.app.data.Redaction
 import io.pdfoundry.app.data.PageNumberStyle
 import io.pdfoundry.app.data.WatermarkStyle
 import io.pdfoundry.app.data.ShapeKind
+import io.pdfoundry.app.data.TextMark
+import io.pdfoundry.app.data.TypedText
 import io.pdfoundry.app.data.bitmap
 import io.pdfoundry.app.data.todayText
 import io.pdfoundry.app.data.PdfEngine
@@ -126,24 +145,28 @@ import io.pdfoundry.app.data.UnlockResult
 import io.pdfoundry.app.data.PdfSource
 import io.pdfoundry.app.data.SearchHit
 import io.pdfoundry.app.data.sameContents
+import io.pdfoundry.app.data.temporary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 /** What the page editor is doing. */
 sealed interface EditMode {
     data class Ink(val highlighter: Boolean) : EditMode
     /**
      * An image (signature, initials, typed text, a date or a mark) being positioned before it is placed.
-     * [width] is how wide it starts, as a fraction of the page.
+     * [width] is how wide it starts, as a fraction of the page. [typed] is what a text or date says.
      */
-    data class Place(val image: Bitmap, val label: String, val width: Float = 0.45f) : EditMode
+    data class Place(val image: Bitmap, val label: String, val width: Float = 0.45f, val typed: TypedText? = null) : EditMode
     /** Words are being selected for a highlight, underline or strikethrough. */
     data class TextMark(val mark: io.pdfoundry.app.data.TextMark, val argb: Int) : EditMode
     /** Shapes are dragged out one after another until Done. */
@@ -226,6 +249,16 @@ class ReaderState(
     var fields by mutableStateOf<List<FormField>>(emptyList())
         private set
 
+    /** The document's links, by page index. */
+    var links by mutableStateOf<Map<Int, List<PageLink>>>(emptyMap())
+        private set
+    /** Bumped when pages changed or moved: places on them that were noted before no longer hold. */
+    var pagesVersion by mutableIntStateOf(0)
+        private set
+    /** False when the document's author does not let others copy its text. */
+    var copyable by mutableStateOf(true)
+        private set
+
     /** The document's outline (table of contents); empty when it has none. */
     var outline by mutableStateOf<List<io.pdfoundry.app.data.OutlineEntry>>(emptyList())
         private set
@@ -258,6 +291,9 @@ class ReaderState(
         private set
     var editPage by mutableIntStateOf(0)
         private set
+    /** What the reader showed when the tool was opened: the editor starts there. */
+    var editFrom: ViewStart? = null
+        private set
 
     // In memory only: never written to disk, preferences, logs or file names.
     private var password: String? = null
@@ -277,7 +313,8 @@ class ReaderState(
     /** The file changes are made to: [file] itself, or its unlocked copy while it has a password. */
     private val content: File get() = if (password != null) unlockedCopy else file
 
-    private val undoFolder = File(context.cacheDir, "undo/${file.path.hashCode()}").apply { deleteRecursively(); mkdirs() }
+    // A folder of its own each time: the same document may be opened again before this one has finished closing.
+    private val undoFolder = File(context.cacheDir, "undo/${java.util.UUID.randomUUID()}").apply { mkdirs() }
     private val undoStack = ArrayDeque<File>()
     /** Filled by Undo, emptied by any new change. */
     private val redoStack = ArrayDeque<File>()
@@ -288,50 +325,44 @@ class ReaderState(
     val sizes: List<Size> get() = source?.sizes ?: emptyList()
 
     fun open() {
-        scope.launch {
-            // Changes kept in the app from an earlier time: save them now if the real file is as it was, or ask.
-            if (store.isHeld(file)) {
-                when (val reason = store.check(file)) {
-                    null -> try {
-                        store.push(file)
-                    } catch (e: SaveHeldException) {
-                        holdBack(e.reason)
-                    } catch (e: Exception) {
-                        message = e.message
-                        holdBack(Held.Unreachable)
-                    }
-                    else -> holdBack(reason)
+        // After the saves of an earlier time it was open: until then the file is not as the user left it.
+        scope.launch { saving.withLock { openNow() } }
+    }
+
+    private suspend fun openNow() {
+        // Changes kept in the app from an earlier time: save them now if the real file is as it was, or ask.
+        if (store.isHeld(file)) {
+            when (val reason = store.check(file)) {
+                null -> try {
+                    store.push(file)
+                } catch (e: SaveHeldException) {
+                    holdBack(e.reason)
+                } catch (e: Exception) {
+                    message = e.message
+                    holdBack(Held.Unreachable)
                 }
-            } else if (!store.sync(file)) {
-                // A file opened where it lives may have been changed by another app: show it as it is now.
-                readOnly = true
-                notice = "This file can't be reached right now. It may have been moved or deleted. It is shown as last seen."
+                else -> holdBack(reason)
             }
-            withContext(Dispatchers.IO) { runCatching { file.copyTo(original, overwrite = true) } }
-            // Restrictions set by its author (it opens without a password): read-only before the pages show,
-            // so the editing bar never appears for it.
-            if (withContext(Dispatchers.IO) { runCatching { PdfEngine.isRestrictedOnly(file) }.getOrDefault(false) }) {
-                if (!readOnly) notice = "Password-protected documents are read-only."
-                readOnly = true
-            }
-            reopen()
-            // Opens without a password but carries restrictions set by its author: changes would remove them.
-            if (!locked && source != null && withContext(Dispatchers.IO) { runCatching { PdfEngine.isProtected(file) }.getOrDefault(false) }) {
-                if (!readOnly) notice = "Password-protected documents are read-only."
-                readOnly = true
-            }
+        } else if (!store.sync(file)) {
+            // A file opened where it lives may have been changed by another app: show it as it is now.
+            readOnly = true
+            notice = "This file can't be reached right now. It may have been moved or deleted. It is shown as last seen."
         }
+        withContext(Dispatchers.IO) { runCatching { file.copyTo(original, overwrite = true) } }
+        reopen()
+        store.takeNotice(file)?.let { if (!readOnly) message = it }
     }
 
     /** Set by [close]: nothing is opened for display after that. */
     @Volatile private var closed = false
 
-    private suspend fun reopen() {
+    /** [keepsPages]: the change left every page's place and size alone, so they need not be measured again. */
+    private suspend fun reopen(keepsPages: Boolean = false) {
         if (closed) return
         val old = source
         val opened = withContext(Dispatchers.IO) {
             try {
-                PdfSource(viewFile)
+                PdfSource(viewFile, known = old?.sizes?.takeIf { keepsPages && it.isNotEmpty() })
             } catch (e: SecurityException) {
                 locked = true
                 null
@@ -340,24 +371,38 @@ class ReaderState(
                 null
             }
         }
-        fields = if (opened == null) emptyList() else withContext(Dispatchers.IO) { runCatching { PdfEngine.fields(viewFile) }.getOrDefault(emptyList()) }
-        marks = if (opened == null) emptyMap() else withContext(Dispatchers.IO) { runCatching { PdfEngine.allMarks(viewFile) }.getOrDefault(emptyMap()) }
+        // Opens without a password but carries restrictions set by its author: changes would remove them. Set
+        // before the pages show, so the editing bar never appears for it.
+        if (opened?.restricted == true) {
+            if (!readOnly) notice = "Password-protected documents are read-only."
+            readOnly = true
+        }
+        fields = opened?.fields().orEmpty()
+        marks = opened?.marks().orEmpty()
         // A selected mark follows its new place (after Undo, say); one that is gone is no longer selected.
         selected = selected?.let { old -> marks[old.page]?.firstOrNull { it.id == old.mark.id }?.let { Selection(old.page, it) } }
+        if (!keepsPages) links = emptyMap()
+        // What an unlocked copy allows says nothing about the document itself (see [unlock]).
+        if (!showsUnlocked) copyable = opened?.copyable ?: true
         source = opened
         version++
+        if (!keepsPages) {
+            pagesVersion++
+            links = opened?.links().orEmpty()
+        }
         // The outline is read when the document is opened (or reloaded, or unlocked), not after every change;
         // Contents reads it again if the document changed since (see [freshOutline]).
         if (opened != null && outlineVersion < 0) readOutline()
         withContext(Dispatchers.IO) { old?.close() }
     }
 
-    fun unlock(password: String, onWrong: () -> Unit) {
+    /** [onProblem] hears why it did not open: [WrongPassword], or [OpenProblem]. */
+    fun unlock(password: String, onProblem: (String) -> Unit) {
         scope.launch {
             busy = true
             val result = withContext(Dispatchers.IO) {
                 unlockedCopy.parentFile?.mkdirs()
-                runCatching { PdfEngine.unlock(file, password, unlockedCopy) }.getOrDefault(UnlockResult.Wrong)
+                runCatching { PdfEngine.unlock(file, password, unlockedCopy) }.getOrNull()
             }
             busy = false
             when (result) {
@@ -378,9 +423,11 @@ class ReaderState(
                     locked = false
                     if (!readOnly) notice = "Password-protected documents are read-only."
                     readOnly = true
+                    copyable = withContext(Dispatchers.IO) { runCatching { PdfEngine.allowsCopying(file, password) }.getOrDefault(true) }
                     reopen()
                 }
-                UnlockResult.Wrong -> onWrong()
+                UnlockResult.Wrong -> onProblem(WrongPassword)
+                null -> onProblem(OpenProblem)
             }
         }
     }
@@ -517,9 +564,10 @@ class ReaderState(
 
     /**
      * Runs one change to the document and saves it at once; a file opened where it lives is written back
-     * there. A copy is kept first so the change can be undone.
+     * there. A copy is kept first so the change can be undone. [keepsPages] says that the change leaves the
+     * place and size of every page alone.
      */
-    fun edit(onFailure: () -> Unit = {}, change: (File) -> Unit) {
+    fun edit(onFailure: () -> Unit = {}, keepsPages: Boolean = false, change: (File) -> Unit) {
         if (readOnly) return
         forgetRedactions()
         queue {
@@ -543,7 +591,7 @@ class ReaderState(
                 }
                 canUndo = true
                 canRedo = false
-                settle()
+                settle(keepsPages)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -556,7 +604,7 @@ class ReaderState(
 
     // Changes are saved one after another, in the order they were asked for: one asked for while
     // another is still saving (a slow cloud file) waits its turn instead of being dropped.
-    private val saving = Mutex()
+    private val saving = store.saveLock(file)
     private val queued = AtomicInteger(0)
 
     private fun queue(job: suspend () -> Unit) {
@@ -569,6 +617,13 @@ class ReaderState(
                 if (queued.decrementAndGet() == 0) busy = false
             }
         }
+    }
+
+    /** Waits until every change asked for so far is saved, so what leaves the app next has them all. */
+    suspend fun saved() {
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        queue { done.complete(Unit) }
+        done.await()
     }
 
     fun undo() {
@@ -685,11 +740,12 @@ class ReaderState(
 
     // Tools ---------------------------------------------------------------------------------
 
-    fun begin(mode: EditMode, page: Int) {
+    fun begin(mode: EditMode, page: Int, from: ViewStart? = null) {
         if (readOnly) return
         if (mode != EditMode.Redact) forgetRedactions()
         selected = null
         editPage = page.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        editFrom = from
         editMode = mode
     }
 
@@ -701,20 +757,23 @@ class ReaderState(
     fun finishInk(strokes: List<InkStroke>) {
         val page = editPage
         editMode = null
-        if (strokes.isNotEmpty()) edit { PdfEngine.ink(it, page, strokes) }
+        if (strokes.isNotEmpty()) edit(keepsPages = true) { PdfEngine.ink(it, page, strokes) }
     }
 
     fun place(image: Bitmap, rect: RectF) {
         val page = editPage
+        // Text made larger or smaller while it was placed has another size than it was typed with.
+        val typed = (editMode as? EditMode.Place)?.let { it.typed?.scaled(rect.width() / it.width) }
         editMode = null
-        edit { PdfEngine.stamp(it, page, image, rect) }
+        edit(keepsPages = true) { PdfEngine.stamp(it, page, image, rect, typed) }
     }
 
-    /** `lower` is, per rect, the side below its text (see [io.pdfoundry.app.data.TextWord.lower]). */
-    fun markText(rects: List<RectF>, mark: io.pdfoundry.app.data.TextMark, argb: Int, lower: List<io.pdfoundry.app.data.Edge>? = null) {
-        val page = editPage
-        editMode = null
-        if (rects.isNotEmpty()) edit { PdfEngine.markText(it, page, rects, mark, argb, lower) }
+    /** Edit on placed text: the same mark says [typed] from now on (one Undo step). */
+    fun updateText(page: Int, id: String, typed: TypedText) = edit(keepsPages = true) { PdfEngine.updateText(it, page, id, typed) }
+
+    /** Marks the selected words; the tool stays in use (one Undo step per mark). `lower` is, per rect, the side below its text (see [io.pdfoundry.app.data.TextWord.lower]). */
+    fun markText(rects: List<RectF>, mark: io.pdfoundry.app.data.TextMark, argb: Int, lower: List<io.pdfoundry.app.data.Edge>? = null, page: Int = editPage) {
+        if (rects.isNotEmpty()) edit(keepsPages = true) { PdfEngine.markText(it, page, rects, mark, argb, lower) }
     }
 
     // Selecting marks --------------------------------------------------------------------------
@@ -739,13 +798,13 @@ class ReaderState(
         val current = selected ?: return
         if (!current.mark.movable || rect == current.mark.rect) return
         selected = current.copy(mark = current.mark.copy(rect = RectF(rect)))
-        edit { PdfEngine.moveMark(it, current.page, current.mark.id, rect) }
+        edit(keepsPages = true) { PdfEngine.moveMark(it, current.page, current.mark.id, rect) }
     }
 
     fun deleteSelected() {
         val current = selected ?: return
         selected = null
-        edit { PdfEngine.deleteMark(it, current.page, current.mark.id) }
+        edit(keepsPages = true) { PdfEngine.deleteMark(it, current.page, current.mark.id) }
     }
 
     // Page tools ---------------------------------------------------------------------------------
@@ -766,7 +825,7 @@ class ReaderState(
     suspend fun info(): io.pdfoundry.app.data.DocumentInfo? = withContext(Dispatchers.IO) { runCatching { PdfEngine.info(viewFile) }.getOrNull() }
 
     /** Saves Document Info's fields: an ordinary change (saved at once, undoable). */
-    fun setMetadata(edit: io.pdfoundry.app.data.MetadataEdit) = edit { PdfEngine.setMetadata(it, edit) }
+    fun setMetadata(edit: io.pdfoundry.app.data.MetadataEdit) = edit(keepsPages = true) { PdfEngine.setMetadata(it, edit) }
 
     /** Make Searchable's progress: pages done and to do, while it runs. */
     var ocrProgress by mutableStateOf<Pair<Int, Int>?>(null)
@@ -793,7 +852,7 @@ class ReaderState(
                 withContext(Dispatchers.IO) {
                     // Waits for changes still saving, then works on a copy of the document as it is.
                     saving.withLock { content.copyTo(copy, overwrite = true) }
-                    io.pdfoundry.app.data.Ocr.run(copy, pages, null, progress = { done, total -> ocrProgress = done to total }, isCancelled = { ocrCancelled || closed })
+                    io.pdfoundry.app.data.Ocr.run(copy, pages, progress = { done, total -> ocrProgress = done to total }, isCancelled = { ocrCancelled || closed })
                 }
             } catch (e: java.util.concurrent.CancellationException) {
                 null
@@ -830,6 +889,8 @@ class ReaderState(
     var pending by mutableStateOf<Map<Int, List<RectF>>>(emptyMap())
         private set
     val pendingCount: Int get() = pending.values.sumOf { it.size }
+    /** The page editor holds strokes that are not on the page yet. */
+    var drawing by mutableStateOf(false)
 
     fun addRedaction(page: Int, rect: RectF) {
         val clipped = RectF(rect.left.coerceIn(0f, 1f), rect.top.coerceIn(0f, 1f), rect.right.coerceIn(0f, 1f), rect.bottom.coerceIn(0f, 1f))
@@ -884,20 +945,20 @@ class ReaderState(
     /** Adds a shape on the page being edited; the shape tool stays in use (one Undo step per shape). */
     fun addShape(kind: ShapeKind, from: PagePoint, to: PagePoint, argb: Int) {
         val page = editPage
-        edit { PdfEngine.shape(it, page, kind, from, to, argb) }
+        edit(keepsPages = true) { PdfEngine.shape(it, page, kind, from, to, argb) }
     }
 
     /** Places a comment with [text] at [at] on the page being edited; an empty comment is not created. */
     fun addComment(at: PagePoint, text: String) {
         val page = editPage
         editMode = null
-        if (text.isNotBlank()) edit { PdfEngine.comment(it, page, at, text) }
+        if (text.isNotBlank()) edit(keepsPages = true) { PdfEngine.comment(it, page, at, text) }
     }
 
     /** Changes a comment's text; empty text deletes it. */
     fun updateComment(page: Int, id: String, text: String) {
         if (text.isBlank()) selected = null
-        edit { PdfEngine.updateComment(it, page, id, text) }
+        edit(keepsPages = true) { PdfEngine.updateComment(it, page, id, text) }
     }
 
     suspend fun commentText(page: Int, id: String): String = withContext(Dispatchers.IO) {
@@ -912,7 +973,7 @@ class ReaderState(
         if (field.readOnly || field.kind == FieldKind.Signature) return
         val unchanged = if (field.kind == FieldKind.Checkbox || field.kind == FieldKind.Radio) (value.isNotEmpty() && value != "Off") == field.checked else value == field.value
         if (unchanged) return
-        edit { PdfEngine.setField(it, field.name, value, field.widget) }
+        edit(keepsPages = true) { PdfEngine.setField(it, field.name, value, field.widget) }
     }
 
     /** Signs a signature field: the image is stamped into the field's box, centred, keeping its shape. */
@@ -920,7 +981,7 @@ class ReaderState(
         val size = sizes.getOrNull(field.page) ?: return
         val rect = fitted(field.rect, image.width.toFloat() / image.height, size.width.toFloat() / size.height)
         val page = field.page
-        edit { PdfEngine.stamp(it, page, image, rect) }
+        edit(keepsPages = true) { PdfEngine.stamp(it, page, image, rect) }
     }
 
     /**
@@ -978,13 +1039,14 @@ class ReaderState(
 
     /** Extract from the page organizer: a protected document's pages keep its password. */
     suspend fun extract(pages: List<Int>): File {
+        saved()
         if (showsUnlocked && password == null) throw PdfException("Pages can't be extracted from a read-only protected document.")
-        return store.extract(viewFile, pages, password)
+        return store.extract(viewFile, pages, password, file.nameWithoutExtension)
     }
 
-    private suspend fun settle() {
+    private suspend fun settle(keepsPages: Boolean = false) {
         canRevert = withContext(Dispatchers.IO) { original.exists() && !sameContents(file, original) }
-        reopen()
+        reopen(keepsPages)
     }
 
     /** The words on a page, for selecting text to mark up. Empty for a page without text (a scan). */
@@ -993,7 +1055,7 @@ class ReaderState(
     }
 
     suspend fun search(query: String): List<SearchHit> = withContext(Dispatchers.IO) {
-        runCatching { PdfEngine.search(viewFile, query) }.getOrDefault(emptyList())
+        runCatching { PdfEngine.search(viewFile, query) { !isActive } }.getOrDefault(emptyList())
     }
 
     /**
@@ -1021,25 +1083,42 @@ class ReaderState(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStart.None, onOpenFile: (File) -> Unit = {}) {
+fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStart.None, onOpenFile: (File) -> Unit = {}, onUnfinished: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember(file) { ReaderState(context.applicationContext, file, scope) }
     val snackbar = remember { SnackbarHostState() }
-    val listState = rememberLazyListState()
+    val store = context.app.store
+    // Where it was left the last time.
+    val lastPage = remember(file) { store.lastPage(file) }
+    val listState = rememberLazyListState(lastPage)
+    val zoom = remember(state) { ReaderZoom(listState, start = lastPage) { index, width -> (state.sizes.getOrNull(index) ?: Size(612, 792)).let { width * it.height / it.width } } }
+    val settings = context.app.settings
 
     var showPages by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<SignatureKind?>(null) }
     // A form field being typed into, or a signature field waiting for its signature.
     var typingField by remember { mutableStateOf<FormField?>(null) }
     var signingField by remember { mutableStateOf<FormField?>(null) }
-    // The text dialog: null when closed, otherwise what it starts with ("" for Text, today's date for Date).
+    // The text dialog for a new text or date; null when closed.
     var textDraft by remember { mutableStateOf<TextDraft?>(null) }
     var showSearch by remember { mutableStateOf(false) }
+    // The matches being gone through, and what was typed to find them.
+    var matches by remember { mutableStateOf<Matches?>(null) }
+    var showGoTo by remember { mutableStateOf(false) }
+    // A web or mail address from a link, until the user says whether to open it.
+    var address by remember { mutableStateOf<String?>(null) }
+    val pick = remember(state) { TextPick(scope) { state.words(it) } }
+    LaunchedEffect(state.pagesVersion) {
+        matches = null
+        pick.forget()
+    }
     var showContents by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
     // The comment open for reading or editing: its page and mark.
     var openComment by remember { mutableStateOf<Pair<Int, MarkInfo>?>(null) }
+    // Placed text being edited: its page and mark.
+    var editText by remember { mutableStateOf<Pair<Int, MarkInfo>?>(null) }
     // The page tool sheet on top, if any.
     var tool by remember { mutableStateOf(ReaderStart.None) }
     // A tool asked for from the Tools tab comes up once the document is open (and unlocked).
@@ -1062,7 +1141,6 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     var confirmRemovePassword by remember { mutableStateOf(false) }
     // Back was pressed while changes are held: the question is asked, and a choice that settles it leaves.
     var leaving by remember { mutableStateOf(false) }
-    val store = context.app.store
     val leave = {
         if (state.held != null) {
             leaving = true
@@ -1071,9 +1149,25 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     }
     val location = store.location(file)
 
+    // A drawing or redaction boxes would be lost by leaving now.
+    val unfinished = state.drawing || state.pendingCount > 0
+    DisposableEffect(unfinished) {
+        onUnfinished(unfinished)
+        onDispose { onUnfinished(false) }
+    }
     DisposableEffect(state) {
         state.open()
         onDispose { state.close() }
+    }
+    // The page is noted a moment after the user stops on it, and on leaving.
+    DisposableEffect(state) {
+        onDispose { if (state.source != null && listState.layoutInfo.totalItemsCount > 0) context.app.scope.launch { store.rememberPage(file, zoom.currentPage) } }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { if (state.source != null && listState.layoutInfo.totalItemsCount > 0) zoom.currentPage else null }.filterNotNull().collectLatest {
+            delay(500)
+            store.rememberPage(file, it)
+        }
     }
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -1082,16 +1176,39 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
         }
     }
 
-    // The page most of the screen is showing: edits go to this one.
-    val currentPage by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
-            info.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset + it.size / 2 - middle) }?.index ?: 0
-        }
+    val currentPage = zoom.currentPage
+
+    fun begin(newMode: EditMode) = state.begin(newMode, currentPage, zoom.start(currentPage))
+
+    /** Text or a date that was typed, ready to place; says why when it doesn't fit on the page. */
+    fun beginText(typed: TypedText, label: String): String? {
+        val size = state.sizes.getOrNull(currentPage) ?: Size(612, 792)
+        val picture = typed.picture(size.width * PdfEngine.TEXT_WIDTH)
+        if (picture.height > size.height) return TextTooLong
+        begin(EditMode.Place(picture.image, label, width = picture.width / size.width, typed = typed))
+        return null
     }
 
-    fun begin(newMode: EditMode) = state.begin(newMode, currentPage)
+    fun follow(target: LinkTarget) = when (target) {
+        is LinkTarget.Page -> zoom.goTo(target.page, target.y)
+        is LinkTarget.Address -> address = target.url
+        is LinkTarget.Nowhere -> state.message = target.reason
+    }
+
+    fun show(found: Matches) {
+        matches = found
+        val areas = found.current.words.map { it.rect }
+        if (areas.isEmpty()) zoom.goTo(found.current.page) else zoom.show(found.current.page, RectF(areas.first()).apply { areas.forEach { union(it) } })
+    }
+
+    /** Copies the page's text for someone who can't select it by hand (TalkBack). */
+    fun copyPage(page: Int) {
+        if (!state.copyable) state.message = CopyingRefused else scope.launch {
+            val words = state.words(page)
+            val size = state.sizes.getOrNull(page) ?: Size(612, 792)
+            if (words.isEmpty()) state.message = NoTextToSelect else context.copyText(readingText(words, size.width.toFloat() / size.height))
+        }
+    }
 
     // The question about held changes comes up over the reader, the page organizer and the page editor.
     @Composable
@@ -1129,7 +1246,7 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
 
     val editing = state.editMode
     if (editing != null && state.source != null) {
-        BackHandler { state.cancelEdit() }
+        Box {
         PageEditor(
             state = state,
             pageIndex = state.editPage,
@@ -1139,14 +1256,24 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
             onPlace = { image: Bitmap, rect: RectF -> state.place(image, rect) },
             onMarkText = { areas -> if (editing is EditMode.TextMark) state.markText(areas.map { it.rect }, editing.mark, editing.argb, areas.map { it.lower }) },
             onShape = { kind, from, to, argb -> state.addShape(kind, from, to, argb) },
-            onComment = { at, text -> state.addComment(at, text) }
+            onComment = { at, text -> state.addComment(at, text) },
+            onColor = { color ->
+                settings.updateHighlight(HighlightColors.indexOf(color))
+                state.begin(EditMode.TextMark(TextMark.Highlight, color.argb), state.editPage)
+            }
         )
+        // A change that failed says so while the tool stays open.
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        }
         HeldQuestion()
         return
     }
     if (showPages && state.source != null) {
         BackHandler { showPages = false }
-        PagesScreen(state = state, onDone = { showPages = false })
+        PagesScreen(state, currentPage, snackbar, onDone = { showPages = false }, onOpenPage = {
+            showPages = false
+            zoom.goTo(it)
+        })
         HeldQuestion()
         return
     }
@@ -1156,6 +1283,8 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     BackHandler(enabled = state.toolMode != ToolMode.None) { state.toolMode = ToolMode.None }
     // And a selection before that.
     BackHandler(enabled = state.selected != null) { state.deselect() }
+    BackHandler(enabled = matches != null) { matches = null }
+    BackHandler(enabled = pick.active) { pick.clear() }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -1182,12 +1311,13 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                                     })
                                 }
                                 DropdownMenuItem(text = { Text("Document Info") }, leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { menu = false; showInfo = true })
-                                DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Filled.Share, null) }, onClick = { menu = false; context.sharePdfs(listOf(file)) })
-                                DropdownMenuItem(text = { Text("Print") }, leadingIcon = { Icon(Icons.Filled.Print, null) }, onClick = { menu = false; context.printPdf(state.viewFile, file.name) })
+                                DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Filled.Share, null) }, onClick = { menu = false; scope.launch { state.saved(); context.sharePdfs(listOf(file)) } })
+                                DropdownMenuItem(text = { Text("Print") }, leadingIcon = { Icon(Icons.Filled.Print, null) }, onClick = { menu = false; scope.launch { state.saved(); context.printPdf(state.viewFile, file.name) } })
                                 if (location != null) {
                                     DropdownMenuItem(text = { Text("Save a copy in PDFoundry") }, leadingIcon = { Icon(Icons.Filled.FileCopy, null) }, onClick = {
                                         menu = false
                                         scope.launch {
+                                            state.saved()
                                             val saved = runCatching { store.saveCopy(file) }.isSuccess
                                             snackbar.showSnackbar(if (saved) "A copy is now in your documents." else "The copy could not be saved.")
                                         }
@@ -1215,7 +1345,26 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
         },
         bottomBar = {
             if (state.source != null) {
-                if (state.readOnly) {
+                if (pick.active) {
+                    fun mark(mark: TextMark, argb: Int) {
+                        val areas = pick.areas
+                        val page = pick.page
+                        pick.clear()
+                        state.markText(areas.map { it.rect }, mark, argb, areas.map { it.lower }, page)
+                    }
+                    SelectionBar(
+                        onClose = { pick.clear() },
+                        onCopy = {
+                            if (state.copyable) context.copyText(pick.text) else state.message = CopyingRefused
+                            pick.clear()
+                        },
+                        onShare = {
+                            if (state.copyable) context.shareText(pick.text) else state.message = CopyingRefused
+                            pick.clear()
+                        },
+                        onMark = if (state.readOnly) null else ({ mark(it, if (it == TextMark.Highlight) HighlightColors.getOrElse(settings.highlight) { HighlightColors.first() }.argb else MarkRed) })
+                    )
+                } else if (state.readOnly) {
                     Surface(tonalElevation = 3.dp) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                             Icon(Icons.Filled.Lock, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1233,26 +1382,31 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                         onPages = { showPages = true },
                         onUndo = { state.undo() },
                         onTextMark = { mark, argb -> begin(EditMode.TextMark(mark, argb)) },
-                        onText = { textDraft = TextDraft("Add text", "") },
+                        onText = { textDraft = TextDraft.Text },
                         onDraw = { begin(EditMode.Ink(highlighter = false)) },
                         onShape = { kind, argb -> begin(EditMode.Shape(kind, argb)) },
                         onComment = { begin(EditMode.Comment) },
                         onRedact = { begin(EditMode.Redact) },
                         onSignature = { picking = SignatureKind.Signature },
                         onInitials = { picking = SignatureKind.Initials },
-                        onDate = { textDraft = TextDraft("Add date", todayText()) },
-                        onMark = { mark -> begin(EditMode.Place(mark.bitmap(), mark.label.lowercase(), width = 0.06f)) }
+                        onDate = { textDraft = TextDraft.Date },
+                        onMark = { mark -> begin(EditMode.Place(mark.bitmap(), mark.label.lowercase(), width = MarkSize / (state.sizes.getOrNull(currentPage)?.width ?: 612))) },
+                        highlight = HighlightColors.getOrElse(settings.highlight) { HighlightColors.first() }
                     )
                 }
             }
         }
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
         state.held?.let { reason -> HeldNotice(reason, enabled = !state.busy) { state.recheckHeld() } }
+        matches?.let { found -> MatchBar(found, onStep = { step ->
+            // From the match shown now: a second quick tap may come before the first one is drawn.
+            matches?.let { show(it.moved(step)) }
+        }, onSearch = { showSearch = true }, onClose = { matches = null }) }
         Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             val source = state.source
             when {
-                state.locked -> LockedView(busy = state.busy) { password, onWrong -> state.unlock(password, onWrong) }
+                state.locked -> LockedView(busy = state.busy) { password, onProblem -> state.unlock(password, onProblem) }
                 state.unreadable -> Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Description, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(12.dp))
@@ -1261,8 +1415,11 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                 }
                 source == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> {
-                    PageList(state, source, listState, onFieldText = { typingField = it }, onFieldSign = { signingField = it }, onOpenComment = { page, mark -> openComment = page to mark })
-                    Surface(shape = RoundedCornerShape(50), tonalElevation = 6.dp, shadowElevation = 2.dp, modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)) {
+                    PageList(state, source, listState, zoom, onFieldText = { typingField = it }, onFieldSign = { signingField = it }, onOpenComment = { page, mark -> openComment = page to mark }, onEditText = { page, mark -> editText = page to mark }, onLink = ::follow, pick = pick, matches = matches, onNoText = { state.message = NoTextToSelect }, onCopyPage = ::copyPage)
+                    Surface(
+                        shape = RoundedCornerShape(50), tonalElevation = 6.dp, shadowElevation = 2.dp,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = "Go to page") { showGoTo = true }
+                    ) {
                         CappedTextSize { Text("${currentPage + 1} of ${state.pageCount}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
                     }
                     if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -1290,25 +1447,25 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     }
 
     textDraft?.let { draft ->
-        var text by remember(draft) { mutableStateOf(draft.text) }
-        AlertDialog(
-            onDismissRequest = { textDraft = null },
-            title = { Text(draft.title) },
-            text = {
-                Column {
-                    Text(if (draft.text.isEmpty()) "Type the text, then drag it into place." else "Change the date if you need to, then drag it into place.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, label = { Text("Text") })
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = text.isNotBlank(), onClick = {
-                    textDraft = null
-                    begin(EditMode.Place(PdfEngine.textBitmap(text.trim()), if (draft.text.isEmpty()) "text" else "date", width = if (draft.text.isEmpty()) 0.45f else 0.3f))
-                }) { Text("Add") }
-            },
-            dismissButton = { TextButton(onClick = { textDraft = null }) { Text("Cancel") } }
-        )
+        val date = draft == TextDraft.Date
+        TypedTextDialog(
+            title = if (date) "Add date" else "Add text",
+            hint = if (date) "Change the date if you need to, then drag it into place." else "Type the text, then drag it into place.",
+            start = remember(draft) { TypedText(if (date) todayText() else "") },
+            action = "Add",
+            onDismiss = { textDraft = null }
+        ) { typed -> beginText(typed, if (date) "date" else "text").also { if (it == null) textDraft = null } }
+    }
+
+    editText?.let { (page, mark) ->
+        TypedTextDialog(title = "Edit text", hint = null, start = mark.typed ?: TypedText(""), action = "Done", onDismiss = { editText = null }) { typed ->
+            val size = state.sizes.getOrNull(page) ?: Size(612, 792)
+            if (typed.picture(size.width * PdfEngine.TEXT_WIDTH).height > size.height) TextTooLong else {
+                editText = null
+                if (typed != mark.typed) state.updateText(page, mark.id, typed)
+                null
+            }
+        }
     }
 
     if (askPassword) {
@@ -1341,7 +1498,7 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     }
 
     signingField?.let { field ->
-        ModalBottomSheet(onDismissRequest = { signingField = null }) {
+        ModalBottomSheet(onDismissRequest = { signingField = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             SignaturePicker(SignatureKind.Signature, onPick = { image ->
                 signingField = null
                 state.signField(field, image)
@@ -1350,7 +1507,7 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     }
 
     picking?.let { kind ->
-        ModalBottomSheet(onDismissRequest = { picking = null }) {
+        ModalBottomSheet(onDismissRequest = { picking = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             SignaturePicker(kind, onPick = { image ->
                 picking = null
                 if (kind == SignatureKind.Initials) begin(EditMode.Place(image, "initials", width = 0.18f)) else begin(EditMode.Place(image, "signature"))
@@ -1388,7 +1545,7 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     if (showContents) {
         ContentsSheet(state.outline, onDismiss = { showContents = false }) { page ->
             showContents = false
-            scope.launch { listState.scrollToItem(page) }
+            zoom.goTo(page)
         }
     }
 
@@ -1397,9 +1554,24 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     }
 
     if (showSearch) {
-        SearchDialog(state, onDismiss = { showSearch = false }) { page ->
+        SearchDialog(matches?.query.orEmpty(), state::search, onDismiss = { showSearch = false }) { found ->
             showSearch = false
-            scope.launch { listState.scrollToItem(page) }
+            pick.clear()
+            show(found)
+        }
+    }
+
+    if (showGoTo) {
+        PageNumberDialog("Go to Page", last = state.pageCount, action = "Go", onDismiss = { showGoTo = false }) { page ->
+            showGoTo = false
+            zoom.goTo(page)
+        }
+    }
+
+    address?.let { url ->
+        OpenLinkDialog(url, onDismiss = { address = null }) {
+            address = null
+            if (!context.openUrl(url)) state.message = "No app on this device can open this link."
         }
     }
 }
@@ -1425,59 +1597,105 @@ fun fitted(box: RectF, imageAspect: Float, pageAspect: Float): RectF {
     return RectF(box.centerX() - w / 2, box.centerY() - height / 2, box.centerX() + w / 2, box.centerY() + height / 2)
 }
 
-/** The text dialog's title and starting text. */
-private data class TextDraft(val title: String, val text: String)
+private const val NoTextToSelect = "This page has no text to select. If it is a scan, use More › Make Searchable."
+private const val CopyingRefused = "The author of this document doesn't allow copying its text."
 
-/** All pages in a column. Pinch to zoom; when zoomed, the page scrolls sideways too. */
+/** What the text dialog adds: any text, or a date that starts as today's. */
+private enum class TextDraft { Text, Date }
+
+/** How high a check or cross starts, in points: about as high as a printed box. */
+private const val MarkSize = 14f
+
+/**
+ * All pages in a column. Pinch or double-tap to zoom; when zoomed, the page scrolls sideways too, and where a
+ * whole page is higher than the window, pinching makes it smaller until it fits. Holding a word selects it.
+ */
 @Composable
-private fun PageList(
+internal fun PageList(
     state: ReaderState,
     source: PdfSource,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    view: ReaderZoom,
     onFieldText: (FormField) -> Unit,
     onFieldSign: (FormField) -> Unit,
-    onOpenComment: (Int, MarkInfo) -> Unit = { _, _ -> }
+    onOpenComment: (Int, MarkInfo) -> Unit = { _, _ -> },
+    onEditText: (Int, MarkInfo) -> Unit = { _, _ -> },
+    onLink: (LinkTarget) -> Unit = { },
+    pick: TextPick? = null,
+    matches: Matches? = null,
+    onNoText: () -> Unit = { },
+    onCopyPage: (Int) -> Unit = { }
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val baseWidthPx = constraints.maxWidth
-        val baseWidth = maxWidth
-        var zoom by remember { mutableFloatStateOf(1f) }
+        val height = constraints.maxHeight - with(LocalDensity.current) { PageGap.toPx() } * 2
+        SideEffect { view.resize(baseWidthPx.toFloat(), height) }
+        val haptics = LocalHapticFeedback.current
+        LaunchedEffect(view) { snapshotFlow { listState.isScrollInProgress }.collect { if (it) view.scrolled() } }
+        val zoom = view.zoom
+        val scope = rememberCoroutineScope()
         // Pages are re-rendered at the new size a moment after the pinch settles, so text stays sharp.
-        var renderZoom by remember { mutableFloatStateOf(1f) }
+        var renderZoom by remember { mutableFloatStateOf(zoom) }
         LaunchedEffect(zoom) {
             delay(250)
             renderZoom = zoom
         }
         val sizes = state.sizes
         Box(
-            Modifier.fillMaxSize()
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.changes.count { it.pressed } >= 2) {
-                                val change = event.calculateZoom()
-                                if (change != 1f) zoom = (zoom * change).coerceIn(1f, 4f)
-                                event.changes.forEach { it.consume() }
-                            }
-                        } while (event.changes.any { it.pressed })
-                    }
+            Modifier.fillMaxSize().clipToBounds()
+                .pointerInput(view) { detectReaderPinch(view) }
+                .pointerInput(view) {
+                    detectTapGestures(onDoubleTap = { at ->
+                        scope.launch {
+                            view.grab(at)
+                            animate(view.zoom, if (view.zoom > 1.05f) 1f else ReaderZoom.DOUBLE_TAP) { value, _ -> view.zoomTo(value, at) }
+                        }
+                    })
                 }
-                .horizontalScroll(rememberScrollState())
+                .scrollable(rememberScrollableState { view.pan(it) }, Orientation.Horizontal)
         ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.width(baseWidth * zoom).fillMaxHeight(),
-                contentPadding = PaddingValues(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.layout { measurable, constraints ->
+                    // Never narrower than the window, so it scrolls wherever the finger is.
+                    val pages = measurable.measure(Constraints.fixed((constraints.maxWidth * view.zoom.coerceAtLeast(1f)).roundToInt(), constraints.maxHeight))
+                    layout(constraints.maxWidth, constraints.maxHeight) { pages.place(-view.x.coerceAtLeast(0f).roundToInt(), 0) }
+                },
+                contentPadding = PaddingValues(vertical = PageGap),
+                verticalArrangement = Arrangement.spacedBy(PageGap),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 items(source.pageCount, key = { it }) { index ->
                     val size = sizes.getOrNull(index) ?: Size(612, 792)
                     val widthPx = (baseWidthPx * renderZoom).toInt().coerceIn(1, 3000)
                     val bitmap by produceState<Bitmap?>(null, index, widthPx, state.version) { value = source.render(index, widthPx) }
-                    Box(Modifier.fillMaxWidth().aspectRatio(size.width.toFloat() / size.height).background(Color.White)) {
-                        bitmap?.let { Image(it.asImageBitmap(), "Page ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+                    val aspect = size.width.toFloat() / size.height
+                    // Read when a word is held, not when the gesture was set up.
+                    val takesHold by rememberUpdatedState(state.selected == null)
+                    Box(
+                        Modifier.fillMaxWidth(view.zoom.coerceAtMost(1f)).aspectRatio(aspect).background(Color.White)
+                            .then(
+                                if (pick == null) Modifier else Modifier.pointerInput(pick, index, aspect) {
+                                    fun at(point: Offset) = Offset(point.x / this.size.width, point.y / this.size.height)
+                                    detectHold(onHold = { point ->
+                                        val takes = takesHold && !pick.onHandle
+                                        if (takes) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            at(point).let { pick.start(index, it.x, it.y, aspect, onNoText) }
+                                        }
+                                        takes
+                                    }, onDrag = { point -> at(point).let { pick.drag(it.x, it.y) } })
+                                }
+                            )
+                    ) {
+                        bitmap?.let {
+                            Image(
+                                it.asImageBitmap(), "Page ${index + 1}", contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize().semantics { if (pick != null) customActions = listOf(CustomAccessibilityAction("Copy the text of this page") { onCopyPage(index); true }) }
+                            )
+                        }
+                        if (matches != null) MatchLayer(matches, index, aspect)
+                        LinkLayer(state.links[index].orEmpty(), onLink)
                         FieldLayer(
                             fields = state.fields.filter { it.page == index },
                             enabled = !state.readOnly,
@@ -1493,8 +1711,10 @@ private fun PageList(
                             onDeselect = { state.deselect() },
                             onMove = { state.moveSelected(it) },
                             onDelete = { state.deleteSelected() },
-                            onOpen = { onOpenComment(index, it) }
+                            onOpen = { onOpenComment(index, it) },
+                            onEdit = { onEditText(index, it) }
                         )
+                        if (pick != null && pick.active && pick.page == index) TextPickLayer(pick)
                     }
                 }
             }
@@ -1502,73 +1722,32 @@ private fun PageList(
     }
 }
 
+private val PageGap = 8.dp
+
 @Composable
-private fun LockedView(busy: Boolean, onUnlock: (String, () -> Unit) -> Unit) {
+private fun LockedView(busy: Boolean, onUnlock: (String, (String) -> Unit) -> Unit) {
     var password by remember { mutableStateOf("") }
-    var wrong by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+    var problem by remember { mutableStateOf<String?>(null) }
+    val field = remember { FocusRequester() }
+    LaunchedEffect(Unit) { field.requestFocus() }
+    fun unlock() {
+        if (password.isEmpty() || busy) return
+        onUnlock(password) {
+            problem = it
+            if (it == WrongPassword) password = ""
+        }
+    }
+    // Centred in what the keyboard leaves free; scrolls when that is not enough.
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Filled.Lock, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(14.dp))
         Text("This document is locked", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text("Enter its password to read it.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(18.dp))
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it; wrong = false },
-            label = { Text("Password") },
-            singleLine = true,
-            isError = wrong,
-            supportingText = { if (wrong) Text("That password didn't work. Try again.") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password)
-        )
+        PasswordField(password, { password = it; problem = null }, Modifier.focusRequester(field), problem = problem, onDone = { unlock() })
         Spacer(Modifier.height(10.dp))
-        Button(enabled = password.isNotEmpty() && !busy, onClick = { onUnlock(password) { wrong = true; password = "" } }) { Text("Unlock") }
+        Button(enabled = password.isNotEmpty() && !busy, onClick = { unlock() }) { Text("Unlock") }
     }
-}
-
-@Composable
-private fun SearchDialog(state: ReaderState, onDismiss: () -> Unit, onOpenPage: (Int) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-    val hits by produceState<List<SearchHit>?>(null, query) {
-        value = null
-        if (query.trim().length < 2) return@produceState
-        delay(350)
-        searching = true
-        value = state.search(query)
-        searching = false
-    }
-    // The keyboard opens with the dialog, as before: the field is the reason it was opened.
-    val field = remember { FocusRequester() }
-    LaunchedEffect(Unit) { field.requestFocus() }
-    KeyboardSafeAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Search in document") },
-        text = {
-            Column {
-                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Word or phrase") }, modifier = Modifier.fillMaxWidth().focusRequester(field))
-                Spacer(Modifier.height(8.dp))
-                val results = hits
-                when {
-                    searching -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
-                    results == null -> Text("Type at least two letters.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    results.isEmpty() -> Text("No matches for “${query.trim()}”.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    // At most 320 dp, less when the keyboard or large text leaves less: Close stays on screen.
-                    else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        items(results.size) { index ->
-                            val hit = results[index]
-                            Column(Modifier.fillMaxWidth().clickable { onOpenPage(hit.page) }.padding(vertical = 8.dp)) {
-                                Text("Page ${hit.page + 1}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                                Text(hit.snippet, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
-    )
 }
 
 /**
@@ -1576,7 +1755,7 @@ private fun SearchDialog(state: ReaderState, onDismiss: () -> Unit, onOpenPage: 
  * file open (PdfRenderer and the mark layer) keeps the one version it opened instead of seeing it change.
  */
 internal fun File.replaceWith(source: File) {
-    val temp = File(parentFile, "$name.${System.nanoTime()}.swap")
+    val temp = temporary()
     try {
         source.copyTo(temp, overwrite = true)
         if (!temp.renameTo(this)) temp.copyTo(this, overwrite = true)

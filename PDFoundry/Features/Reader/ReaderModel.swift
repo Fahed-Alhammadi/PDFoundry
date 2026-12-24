@@ -1,18 +1,24 @@
 import Observation
 import PDFKit
 import PencilKit
+import SwiftUI
 import UIKit
 
-/// Something waiting to be positioned on a page: a signature, or a line of typed text.
+/// Something waiting to be positioned on a page: a signature, a check or cross, or typed text.
 struct Placement {
     enum Content {
         case image(PlatformImage)
-        case text(String)
+        /// Set in lines when it was typed. It keeps those lines, however large it is made.
+        case text(TypedTextLayout)
     }
 
     let content: Content
     /// Width divided by height.
     let aspect: CGFloat
+    /// The size it starts with on the page, in points; nil for a signature, which starts as large as suits the screen.
+    var pageSize: CGSize?
+    /// The page view's scale when `rect` was set, so it keeps its size on the page while the page is zoomed.
+    var scale: CGFloat?
     /// The frame in the reader's coordinate space. Zero until the overlay lays it out.
     var rect: CGRect = .zero
 }
@@ -20,6 +26,11 @@ struct Placement {
 struct AnnotationSelection {
     let annotation: PDFAnnotation
     let page: PDFPage
+    /// Marks that are deleted with it: the other lines of a highlight from an older version.
+    var others: [PDFAnnotation] = []
+
+    /// Around all of it, in page space.
+    var bounds: CGRect { others.reduce(annotation.bounds) { $0.union($1.bounds) } }
 
     var title: String {
         switch annotation.type ?? "" {
@@ -27,7 +38,7 @@ struct AnnotationSelection {
         case "Underline": "Underline"
         case "StrikeOut": "Strikethrough"
         case "FreeText": "Text"
-        case "Stamp": "Signature or Drawing"
+        case "Stamp": typed == nil ? "Signature or Drawing" : "Text"
         case "Ink": "Drawing"
         case "Square": "Rectangle"
         case "Circle": "Ellipse"
@@ -39,6 +50,8 @@ struct AnnotationSelection {
 
     var isMovable: Bool { Annotations.isMovable(annotation) }
     var isComment: Bool { annotation.type == "Text" }
+    /// What was typed, if the mark is typed text.
+    var typed: TypedText? { TypedText(annotation) }
 }
 
 /// State and editing actions for one open document.
@@ -50,12 +63,15 @@ struct AnnotationSelection {
 final class ReaderModel {
     /// What the reader is doing right now: reading, or drawing / placing something on the page.
     /// `shaping`: one finger drags shapes onto the page (two fingers scroll). `commenting`: the next tap places a comment.
-    enum Mode { case reading, drawing, placing, shaping, commenting }
+    /// `marking`: one finger marks the text it is dragged over.
+    enum Mode { case reading, drawing, placing, shaping, commenting, marking }
     /// The group of tools the bottom bar shows. It stays as it is while a tool draws or places something, so
     /// the bar comes back to the same tools afterwards (signing two places is one tap each). `redact`: boxes are
     /// dragged over the page and applied together.
     enum ToolMode { case none, markup, fillSign, redact }
 
+    /// The file the reader was opened for, which is what the Documents tab's navigation knows it by.
+    private(set) var openedURL: URL
     /// The file being edited. It changes only when the user saves a copy and carries on with it.
     private(set) var url: URL
     private(set) var document: PDFDocument?
@@ -86,7 +102,14 @@ final class ReaderModel {
         }
     }
     var hint: String?
+    /// Something that couldn't be done, told once. Edits that aren't in the file are a `saveProblem` instead.
     var errorMessage: String?
+    private(set) var errorTitle = ""
+
+    func fail(_ title: String, _ message: String) {
+        errorTitle = title
+        errorMessage = message
+    }
 
     @ObservationIgnored weak var pdfView: PDFView?
     /// One step Undo takes back: annotations that were added, or form fields that were changed (with their
@@ -98,10 +121,14 @@ final class ReaderModel {
         case changed([(PDFAnnotation, AnnotationGeometry)])
         /// Marks deleted, with the page they were on.
         case removed([(PDFPage, PDFAnnotation)])
+        /// A mark taken off a page and another put in its place (typed text that was edited).
+        case exchanged(page: PDFPage, out: PDFAnnotation, in: PDFAnnotation)
         /// Comment text edited, with the text from before.
         case edited(PDFAnnotation, String)
-        /// Pages replaced by new ones (redaction, Make Searchable).
-        case replaced([PageSwap])
+        /// Pages replaced by new ones (redaction, Make Searchable), with where links led before.
+        case replaced([PageSwap], PageArrangement)
+        /// Pages moved, turned, added or deleted, with the arrangement from before.
+        case pages(PageArrangement)
         /// Pages cropped, with their crop boxes from before.
         case cropped([(PDFPage, CGRect)])
         /// The document's information (title, author…) changed, with all of it from before.
@@ -119,7 +146,9 @@ final class ReaderModel {
     /// The selected mark as it was when the current drag began, so the finished drag is one Undo step.
     @ObservationIgnored private var dragStart: (annotation: PDFAnnotation, geometry: AnnotationGeometry)?
     /// Changes whenever the page view scrolls or zooms, so overlays drawn over the page follow it.
-    var viewportTick = 0
+    var viewportTick = 0 {
+        didSet { if mode == .placing { rescalePlacement() } }
+    }
 
     @ObservationIgnored private var undoStack: [UndoStep] = []
     /// Steps Undo took back, which Redo puts back. Any new change empties it.
@@ -161,6 +190,7 @@ final class ReaderModel {
     /// that read the file straight after an edit pass false, so each save is finished when the edit returns.
     init(url: URL, savesInBackground: Bool = true) {
         self.url = url
+        openedURL = url
         self.savesInBackground = savesInBackground
     }
 
@@ -255,7 +285,13 @@ final class ReaderModel {
         selectedAnnotation = nil
         syncFields()
         guard let document else { return false }
-        let plain = document.isEncrypted ? PDFOperations.unencrypted(document) : document
+        let plain: PDFDocument
+        do {
+            plain = document.isEncrypted ? try PDFOperations.unencrypted(document) : document
+        } catch {
+            fail("Couldn't Remove the Password", error.localizedDescription)
+            return false
+        }
         let index = pageIndex
         let previous = self.document
         self.document = plain
@@ -263,6 +299,7 @@ final class ReaderModel {
         guard saveNow() else {
             self.document = previous
             setPassword(old)
+            errorTitle = "Couldn't Remove the Password"
             return false
         }
         if plain !== previous {
@@ -277,33 +314,120 @@ final class ReaderModel {
         return true
     }
 
-    func syncPage() {
+    /// The page that was gone to. It stays the page shown until the user scrolls, also when it can't come to the top (the last
+    /// pages of a document).
+    @ObservationIgnored private var chosenIndex: Int?
+
+    /// Finds the page that is shown. `scrolled`: a finger is scrolling.
+    func syncPage(scrolled: Bool = false) {
         guard let document, let page = pdfView?.currentPage else { return }
-        pageIndex = document.index(for: page)
-        pageCount = document.pageCount
+        if scrolled || !isChosenPageSeen { chosenIndex = nil }
+        let index = chosenIndex ?? shownIndex ?? document.index(for: page)
+        if pageIndex != index { pageIndex = index }
+        if pageCount != document.pageCount { pageCount = document.pageCount }
+    }
+
+    /// False once a link, a search result or anything else has gone elsewhere.
+    private var isChosenPageSeen: Bool {
+        guard let chosenIndex, let view = pdfView as? ReaderPDFView, let page = document?.page(at: chosenIndex) else { return true }
+        return view.convert(page.bounds(for: .cropBox), from: page).intersects(view.clearArea)
+    }
+
+    func leaveChosenPage() {
+        chosenIndex = nil
+        syncPage()
+    }
+
+    /// The page most of which is seen between the bars; of pages seen equally the first, or the last page of all at the end
+    /// of the document. (PDFView takes the page in the middle of the screen, so a document of short pages opened on page 2.)
+    private var shownIndex: Int? {
+        guard let view = pdfView as? ReaderPDFView, let document, view.window != nil else { return nil }
+        let area = view.clearArea
+        let pages = view.visiblePages.compactMap { page -> (index: Int, seen: CGFloat, whole: CGFloat)? in
+            let frame = view.convert(page.bounds(for: .cropBox), from: page), seen = frame.intersection(area)
+            let index = document.index(for: page)
+            guard !seen.isNull, index < document.pageCount else { return nil }
+            return (index, seen.width * seen.height, frame.width * frame.height)
+        }.sorted { $0.index < $1.index }
+        guard let most = pages.map(\.seen).max(), most > 0, let first = pages.first, let last = pages.last else { return nil }
+        if last.index == document.pageCount - 1, last.seen >= last.whole * 0.98, first.index > 0 || first.seen < first.whole * 0.98 { return last.index }
+        return pages.first { $0.seen >= most * 0.98 }?.index
+    }
+
+    /// The document opens on the page last read. A page that no longer exists is the last one.
+    func open(atPage index: Int) {
+        startIndex = nil
+        go(toPage: min(index, pageCount - 1))
     }
 
     // MARK: Text markup
 
+    /// The markup tool that is on: what it adds, and in which colour.
+    private(set) var marker: (type: PDFAnnotationSubtype, color: PlatformColor)?
+
+    /// Marks the selected text. With nothing selected, the tool stays on and marks the text a finger is dragged over,
+    /// until Done.
     func markup(_ type: PDFAnnotationSubtype, color: PlatformColor) {
-        guard let selection = pdfView?.currentSelection, !(selection.string ?? "").isEmpty else {
-            show(hint: "Press and hold text to select it first.")
-            return
-        }
-        var added: [(PDFPage, PDFAnnotation)] = []
+        if markSelection(type, color: color) { return }
+        selectedAnnotation = nil
+        marker = (type, color)
+        mode = .marking
+    }
+
+    /// One mark for each page the selection is on, over all of its lines there, so it is deleted as one.
+    @discardableResult
+    private func markSelection(_ type: PDFAnnotationSubtype, color: PlatformColor) -> Bool {
+        guard let selection = pdfView?.currentSelection, !(selection.string ?? "").isEmpty else { return false }
+        var pages: [PDFPage] = []
+        var lines: [ObjectIdentifier: [CGRect]] = [:]
         for line in selection.selectionsByLine() {
             for page in line.pages {
                 let bounds = line.bounds(for: page)
                 guard !bounds.isEmpty else { continue }
-                let annotation = PDFAnnotation(bounds: bounds, forType: type, withProperties: nil)
-                annotation.color = color
-                page.addAnnotation(annotation)
-                added.append((page, annotation))
+                if lines[ObjectIdentifier(page)] == nil { pages.append(page) }
+                lines[ObjectIdentifier(page), default: []].append(bounds)
             }
+        }
+        let added = pages.map { page in
+            let annotation = Annotations.markup(type, over: lines[ObjectIdentifier(page)] ?? [], color: color)
+            page.addAnnotation(annotation)
+            return (page, annotation)
         }
         pdfView?.clearSelection()
         hasSelection = false
         commit(added)
+        return true
+    }
+
+    /// Selects the text between two points of the page view, while the markup tool is dragged over it.
+    func dragMarker(from: CGPoint, to: CGPoint) {
+        guard let pdfView, let document, let first = pdfView.page(for: from, nearest: true),
+              let last = pdfView.page(for: to, nearest: true) else { return }
+        let selection = document.selection(from: first, at: pdfView.convert(from, to: first), to: last, at: pdfView.convert(to, to: last))
+        // PDFKit takes the nearest text, however far away it is.
+        let dragged = CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y)).insetBy(dx: -8, dy: -8)
+        let isOverText = selection?.selectionsByLine().contains { line in
+            line.pages.contains { pdfView.convert(line.bounds(for: $0), from: $0).intersects(dragged) }
+        } ?? false
+        pdfView.currentSelection = isOverText ? selection : nil
+    }
+
+    /// The finger is lifted: the text it was dragged over is marked. The tool stays on for the next one.
+    func finishMarker(from: CGPoint, to: CGPoint) {
+        guard mode == .marking, let marker else { return }
+        dragMarker(from: from, to: to)
+        if !markSelection(marker.type, color: marker.color) {
+            show(hint: "There's no text there. For a scanned page, use More › Make Searchable first.", for: .seconds(4))
+        }
+    }
+
+    var markerHint: String {
+        let name = switch marker?.type {
+        case .underline: "underline"
+        case .strikeOut: "strike through"
+        default: "highlight"
+        }
+        return "Drag over text to \(name) it. Scroll with two fingers."
     }
 
     // MARK: Placement (signatures and text)
@@ -314,17 +438,92 @@ final class ReaderModel {
         mode = .placing
     }
 
-    func beginPlacing(text: String) {
+    /// Places typed text. It starts at its own size on the page, whatever its length.
+    func beginPlacing(text: String, size: CGFloat = 12, color: TypedText.Ink = .black) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let size = (trimmed as NSString).size(withAttributes: [.font: PlatformFont.systemFont(ofSize: 20)])
-        placement = Placement(content: .text(trimmed), aspect: max(1, (size.width + 16) / (size.height + 8)))
+        let typed = TypedText(text: trimmed, size: size, color: color)
+        let layout = layout(typed, on: startPage)
+        placement = Placement(content: .text(layout), aspect: layout.size.width / layout.size.height, pageSize: layout.size)
         mode = .placing
+    }
+
+    /// Lines wrap before they are wider than the page.
+    private func layout(_ typed: TypedText, on page: PDFPage?) -> TypedTextLayout {
+        TypedTextLayout(typed, width: page.map { max(100, PageImage.displayedSize(of: $0).width - 24) } ?? .greatestFiniteMagnitude)
+    }
+
+    /// How high a check or cross starts on the page, in points: as the boxes and letters of most forms.
+    static let markHeight: CGFloat = 14
+
+    /// The box initials start in, as parts of the page's width: well below a signature, which starts about half as wide as the page.
+    static let initialsBox = CGSize(width: 0.18, height: 0.09)
+
+    /// Places initials, like a signature.
+    func beginPlacing(initials image: PlatformImage) {
+        beginPlacing(signature: image)
+        guard let aspect = placement?.aspect, let page = startPage else { return }
+        let width = PageImage.displayedSize(of: page).width
+        let height = min(width * Self.initialsBox.height, width * Self.initialsBox.width / max(aspect, 0.01))
+        placement?.pageSize = CGSize(width: height * aspect, height: height)
     }
 
     /// Places a Check or Cross, like a signature.
     func beginPlacing(mark: Mark) {
         beginPlacing(signature: mark.image())
+        guard let aspect = placement?.aspect else { return }
+        placement?.pageSize = CGSize(width: Self.markHeight * aspect, height: Self.markHeight)
+    }
+
+    /// The page in the middle of the screen.
+    private var startPage: PDFPage? {
+        guard let pdfView else { return document?.page(at: pageIndex) }
+        return pdfView.page(for: CGPoint(x: pdfView.bounds.midX, y: pdfView.bounds.midY), nearest: true)
+    }
+
+    /// Points on the screen for one point of the page.
+    private func scale(of page: PDFPage) -> CGFloat {
+        (pdfView?.convert(CGRect(x: 0, y: 0, width: 100, height: 100), from: page).width ?? 100) / 100
+    }
+
+    /// Puts the item to place in the middle of what is seen of the page, beside the last one. `size` is the page view's.
+    func layPlacement(in size: CGSize, insets: UIEdgeInsets = .zero) {
+        guard let placement, placement.rect.isEmpty else { return }
+        let screen = CGRect(origin: .zero, size: size).inset(by: insets)
+        var area = screen
+        var scale: CGFloat?
+        if let pdfView, let page = startPage {
+            let shown = pdfView.convert(page.bounds(for: .cropBox), from: page).intersection(screen)
+            if !shown.isNull, shown.height >= 40, shown.width >= 40 { area = shown }
+            scale = self.scale(of: page)
+        }
+        let usual = PlacementOverlay.startSize(aspect: placement.aspect, in: area.size)
+        var start = placement.pageSize.map { CGSize(width: $0.width * (scale ?? 1), height: $0.height * (scale ?? 1)) } ?? usual
+        // On a page zoomed far in, initials would be wider than the screen, with the resize handle out of reach.
+        if case .image = placement.content, start.width > usual.width { start = usual }
+        self.placement?.rect = PlacementOverlay.startRect(start, in: area, avoiding: lastPlacedRect)
+        self.placement?.scale = scale
+    }
+
+    /// The page view was zoomed: the item to place keeps its size on the page.
+    private func rescalePlacement() {
+        guard let placement, let old = placement.scale, !placement.rect.isEmpty, let page = startPage else { return }
+        let now = scale(of: page)
+        guard old > 0, abs(now / old - 1) > 0.001 else { return }
+        let size = CGSize(width: placement.rect.width * now / old, height: placement.rect.height * now / old)
+        self.placement?.rect = CGRect(x: placement.rect.midX - size.width / 2, y: placement.rect.midY - size.height / 2, width: size.width, height: size.height)
+        self.placement?.scale = now
+    }
+
+    /// Moves the item to place by `delta` screen points, or makes it `factor` times as large around its middle, within `size`.
+    func nudgePlacement(_ delta: CGSize = .zero, factor: CGFloat = 1, in size: CGSize) {
+        guard let rect = placement?.rect, !rect.isEmpty else { return }
+        placement?.rect = Self.kept(Self.nudged(rect, delta, factor: factor), inside: CGRect(origin: .zero, size: size), keepsShape: true)
+    }
+
+    private static func nudged(_ rect: CGRect, _ delta: CGSize, factor: CGFloat) -> CGRect {
+        CGRect(x: rect.midX - rect.width * factor / 2 + delta.width, y: rect.midY - rect.height * factor / 2 + delta.height,
+               width: rect.width * factor, height: rect.height * factor)
     }
 
     /// Today's date in the device's medium date style for its language and region ("Nov 27, 2026"), no time.
@@ -340,7 +539,8 @@ final class ReaderModel {
         defer { cancelMode() }
         guard let placement, let pdfView, !placement.rect.isEmpty,
               let page = pdfView.page(for: CGPoint(x: placement.rect.midX, y: placement.rect.midY), nearest: true) else { return }
-        let bounds = pdfView.convert(placement.rect, to: page)
+        // Kept on the page: part of the screen beside a short page is empty.
+        let bounds = Self.kept(pdfView.convert(placement.rect, to: page).standardized, inside: page.bounds(for: .cropBox), keepsShape: true)
         lastPlacedRect = placement.rect
 
         switch placement.content {
@@ -348,43 +548,105 @@ final class ReaderModel {
             if let annotation = PDFOperations.stamp(image, on: page, bounds: bounds) {
                 commit([(page, annotation)])
             }
-        case .text(let text):
-            let annotation = PDFAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
-            annotation.contents = text
-            annotation.font = PlatformFont(name: "Helvetica", size: max(6, bounds.height * 0.62)) ?? .systemFont(ofSize: max(6, bounds.height * 0.62))
-            annotation.fontColor = .black
-            annotation.color = .clear
+        case .text(let layout):
+            // As large as it was made on the screen, in the lines seen there.
+            let shown = page.rotation % 180 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
+            let factor = min(shown.width / layout.size.width, shown.height / layout.size.height)
+            let size = abs(factor - 1) > 0.01 ? max(1, (layout.typed.size * factor * 10).rounded() / 10) : layout.typed.size
+            let annotation = TypedTextAnnotation(layout, size: size, bounds: bounds, turn: page.rotation)
             page.addAnnotation(annotation)
             commit([(page, annotation)])
         }
     }
 
-    // MARK: Drawing
+    /// The typed text being changed, shown in the text sheet.
+    var editedText: AnnotationSelection?
 
-    func beginDrawing() {
-        drawing = PKDrawing()
-        mode = .drawing
+    /// Changes placed text as one Undo step. It keeps its top left corner, as the page is shown, and stands upright.
+    func updateText(_ mark: AnnotationSelection, to typed: TypedText) {
+        let page = mark.page
+        guard canEdit, let old = mark.typed, old != typed, !typed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              page.annotations.contains(where: { $0 === mark.annotation }) else { return }
+        selectedAnnotation = nil
+        let shown = PageStamps.shownTransform(of: page)
+        let before = mark.annotation.bounds.applying(shown).standardized
+        let layout = layout(typed, on: page)
+        let after = Self.kept(CGRect(x: before.minX, y: before.maxY - layout.size.height, width: layout.size.width, height: layout.size.height),
+                              inside: CGRect(origin: .zero, size: PageImage.displayedSize(of: page)), keepsShape: true)
+        let annotation = TypedTextAnnotation(layout, bounds: after.applying(shown.inverted()).standardized, turn: page.rotation)
+        Annotations.tag(annotation)
+        page.removeAnnotation(mark.annotation)
+        page.addAnnotation(annotation)
+        record(.exchanged(page: page, out: mark.annotation, in: annotation))
+        selectedAnnotation = AnnotationSelection(annotation: annotation, page: page)
     }
 
+    // MARK: Drawing
+
+    /// From the drawing's own space to the page view: it changes while the page is scrolled or zoomed under the drawing.
+    @ObservationIgnored var drawingTransform = CGAffineTransform.identity
+    /// Undo and Redo of single strokes, while drawing.
+    @ObservationIgnored weak var strokeUndo: UndoManager?
+    private(set) var canUndoStroke = false
+    private(set) var canRedoStroke = false
+
+    func beginDrawing() {
+        selectedAnnotation = nil
+        drawing = PKDrawing()
+        drawingTransform = .identity
+        mode = .drawing
+        strokesChanged()
+    }
+
+    func strokesChanged() {
+        canUndoStroke = strokeUndo?.canUndo ?? false
+        canRedoStroke = strokeUndo?.canRedo ?? false
+    }
+
+    func undoStroke() {
+        strokeUndo?.undo()
+        strokesChanged()
+    }
+
+    func redoStroke() {
+        strokeUndo?.redo()
+        strokesChanged()
+    }
+
+    /// Adds the drawing, one mark for each page it was drawn on, as one Undo step.
     func commitDrawing() {
         defer { cancelMode() }
-        guard let pdfView, !drawing.strokes.isEmpty else { return }
+        guard let pdfView, let document, !drawing.strokes.isEmpty else { return }
+        var strokes: [Int: [PKStroke]] = [:]
+        for stroke in drawing.strokes {
+            let box = stroke.renderBounds.applying(drawingTransform)
+            guard let page = pdfView.page(for: CGPoint(x: box.midX, y: box.midY), nearest: true) else { continue }
+            strokes[document.index(for: page), default: []].append(stroke)
+        }
+        commit(strokes.sorted { $0.key < $1.key }.compactMap { index, strokes in
+            document.page(at: index).flatMap { page in Self.stamp(PKDrawing(strokes: strokes), on: page, in: pdfView, transform: drawingTransform).map { (page, $0) } }
+        })
+    }
+
+    private static func stamp(_ drawing: PKDrawing, on page: PDFPage, in view: PDFView, transform: CGAffineTransform) -> PDFAnnotation? {
         let rect = drawing.bounds.insetBy(dx: -4, dy: -4)
-        guard let page = pdfView.page(for: CGPoint(x: rect.midX, y: rect.midY), nearest: true) else { return }
+        let bounds = view.convert(rect.applying(transform), to: page).standardized
+        // Four pixels for each point of the page, as signatures have, also when the page was zoomed out to draw.
+        let longest = max(rect.width, rect.height, 1)
+        let scale = min(max(3, 4 * max(bounds.width, bounds.height) / longest), max(3, 4000 / longest))
         var image = PlatformImage()
-        let captured = drawing
         // Render with light traits so black ink stays black on the white page in Dark Mode.
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
-            image = captured.image(from: rect, scale: 3)
+            image = drawing.image(from: rect, scale: scale)
         }
-        if let annotation = PDFOperations.stamp(image, on: page, bounds: pdfView.convert(rect, to: page)) {
-            commit([(page, annotation)])
-        }
+        return PDFOperations.stamp(image, on: page, bounds: bounds)
     }
 
     func cancelMode() {
+        if mode == .marking { pdfView?.clearSelection() }
         mode = .reading
         placement = nil
+        marker = nil
         drawing = PKDrawing()
         boxDraft = nil
     }
@@ -396,8 +658,8 @@ final class ReaderModel {
     /// The box or line being dragged right now, in the page view: from where the finger went down to where it is.
     var boxDraft: (from: CGPoint, to: CGPoint)?
 
-    /// One finger drags boxes or lines on the page (and two fingers scroll) while drawing shapes or redaction boxes.
-    var dragsBoxes: Bool { mode == .shaping || (toolMode == .redact && mode == .reading) }
+    /// One finger drags boxes, lines or the marker over the page (and two fingers scroll).
+    var dragsBoxes: Bool { mode == .shaping || mode == .marking || (toolMode == .redact && mode == .reading) }
 
     /// A one-finger drag on the page has ended: the shape or redaction box is added.
     func finishBox(from: CGPoint, to: CGPoint) {
@@ -499,18 +761,31 @@ final class ReaderModel {
         toolMode = .redact
     }
 
-    /// What was asked for while redaction boxes are waiting: closing Redact, or leaving the document.
+    /// What was asked for while redaction boxes are waiting.
     enum LeaveRequest {
-        case closeRedact, leaveDocument, revert, removePassword, undo, redo, organizePages
+        case closeRedact, leaveDocument, revert, removePassword, undo, redo, organizePages, share, print
     }
 
-    /// Before something that changes or swaps pages while redaction boxes wait: asks "Apply the redactions?" and
+    /// Before something that changes or swaps pages, or hands the document on, while redaction boxes wait: asks "Apply the redactions?" and
     /// returns true (the caller stops; the reader carries on once the question is answered). False when no boxes wait.
     func askAboutRedactions(before request: LeaveRequest) -> Bool {
         guard pendingRedactionCount > 0 else { return false }
         leaveRequest = request
         return true
     }
+
+    /// What the question about waiting redaction boxes says. What is shared or printed would still have the text under them.
+    static func redactionQuestion(before request: LeaveRequest) -> String {
+        let kept: String
+        switch request {
+        case .share: kept = "in the shared file"
+        case .print: kept = "on the printed pages"
+        default: return redactionWarning
+        }
+        return "The boxes are not applied yet. Without Apply, the text under them can still be read \(kept). Apply removes it for good and turns each of these pages into an image."
+    }
+
+    static let redactionWarning = "Redacting removes everything under the boxes for good. Each redacted page becomes an image, so its text can no longer be selected or searched, and its form fields and marks are pressed into it."
 
     /// Set while the reader asks "Apply the redactions?".
     var leaveRequest: LeaveRequest?
@@ -524,11 +799,28 @@ final class ReaderModel {
         }
     }
 
-    /// Whether leaving the document must ask first (boxes are waiting). If so, the question is shown.
-    func shouldAskBeforeLeaving() -> Bool {
-        guard pendingRedactionCount > 0 else { return false }
-        leaveRequest = .leaveDocument
+    /// Whether something would be lost, or left undone without a word, if the document were closed now.
+    var mustAskBeforeLeaving: Bool { pendingRedactionCount > 0 || saveProblem != nil }
+
+    /// Asks what has to be answered before the document can be closed: first about waiting redaction boxes, then about
+    /// edits that aren't in the file. False when there is nothing to ask.
+    func askBeforeLeaving() -> Bool {
+        if askAboutRedactions(before: .leaveDocument) { return true }
+        guard saveProblem != nil else { return false }
+        isLeaving = true
+        showSaveProblem = true
         return true
+    }
+
+    /// The question about unsaved edits was asked on the way out: once it is answered, the reader closes.
+    var isLeaving = false
+    /// Another document is to be shown in place of this one, which has something to ask first.
+    var wantsToLeave = false
+
+    /// Before another document takes this one's place: a drawing not finished with Done is kept, an item not placed
+    /// yet is dropped.
+    func finishMode() {
+        if mode == .drawing { commitDrawing() } else { cancelMode() }
     }
 
     /// Blacks out every pending box for good, as one Undo step, and saves (with the password, if there is one).
@@ -638,21 +930,24 @@ final class ReaderModel {
 
     /// Selects the mark under `point` (in the page view), or clears the selection when there is none.
     func select(at point: CGPoint) {
-        guard canEdit, let pdfView, let page = pdfView.page(for: point, nearest: false),
-              let annotation = Annotations.mark(at: pdfView.convert(point, to: page), on: page) else {
+        guard canEdit, let pdfView, let page = pdfView.page(for: point, nearest: false) else {
             selectedAnnotation = nil
             return
         }
-        selectedAnnotation = AnnotationSelection(annotation: annotation, page: page)
+        let spot = pdfView.convert(point, to: page)
+        guard let annotation = Annotations.mark(at: spot, on: page)
+            ?? Annotations.smallMark(near: spot, on: page, within: 16 / max(scale(of: page), 0.01)) else {
+            selectedAnnotation = nil
+            return
+        }
+        selectedAnnotation = AnnotationSelection(annotation: annotation, page: page, others: Annotations.otherLines(of: annotation, on: page))
     }
-
-    var selectionIsMovable: Bool { selectedAnnotation?.isMovable ?? false }
 
     /// Where the selected mark is in the page view, or nil.
     var selectionFrame: CGRect? {
         _ = viewportTick
         guard let selected = selectedAnnotation, let pdfView else { return nil }
-        return pdfView.convert(selected.annotation.bounds, from: selected.page)
+        return pdfView.convert(selected.bounds, from: selected.page)
     }
 
     /// Moves or resizes the selected mark while a finger drags it (`viewRect` in the page view). Nothing is saved
@@ -663,14 +958,35 @@ final class ReaderModel {
         if let drag = dragStart, drag.annotation !== selected.annotation { finishDrag() }
         let start = dragStart?.geometry ?? AnnotationGeometry(selected.annotation)
         dragStart = (selected.annotation, start)
-        start.moved(to: Self.kept(pdfView.convert(viewRect, to: selected.page).standardized, inside: selected.page.bounds(for: .cropBox)))
+        start.moved(to: Self.kept(pdfView.convert(viewRect, to: selected.page).standardized, inside: selected.page.bounds(for: .cropBox),
+                             keepsShape: Annotations.keepsProportion(selected.annotation)))
             .apply(to: selected.annotation)
         viewportTick &+= 1
     }
 
+    /// Moves the selected mark by `delta` screen points, or makes it `factor` times as large, as one Undo step.
+    func nudgeSelected(_ delta: CGSize = .zero, factor: CGFloat = 1) {
+        guard let frame = selectionFrame else { return }
+        dragSelected(toViewRect: Self.nudged(frame, delta, factor: factor))
+        finishDrag()
+    }
+
+    /// Where the middle of `rect` (in the page view) is on its page, for VoiceOver.
+    func spokenPlace(of rect: CGRect) -> String {
+        guard let pdfView, let page = pdfView.page(for: CGPoint(x: rect.midX, y: rect.midY), nearest: true) else { return "" }
+        let frame = pdfView.convert(page.bounds(for: .cropBox), from: page)
+        guard frame.width > 0, frame.height > 0 else { return "" }
+        func percent(_ part: CGFloat) -> Int { Int((min(max(part, 0), 1) * 100).rounded()) }
+        return "\(percent((rect.midX - frame.minX) / frame.width))% from the left, \(percent((rect.midY - frame.minY) / frame.height))% from the top"
+    }
+
     /// `rect` moved (and if need be shrunk) so it stays on the page.
-    static func kept(_ rect: CGRect, inside page: CGRect) -> CGRect {
+    static func kept(_ rect: CGRect, inside page: CGRect, keepsShape: Bool = false) -> CGRect {
         var result = rect
+        if keepsShape, rect.width > 0, rect.height > 0 {
+            let scale = min(1, page.width / rect.width, page.height / rect.height)
+            result.size = CGSize(width: rect.width * scale, height: rect.height * scale)
+        }
         result.size.width = min(result.width, page.width)
         result.size.height = min(result.height, page.height)
         result.origin.x = min(max(result.minX, page.minX), page.maxX - result.width)
@@ -687,29 +1003,12 @@ final class ReaderModel {
         record(.changed([(drag.annotation, drag.geometry)]))
     }
 
-    /// Moves or resizes the selected mark to `viewRect` in the page view, as one finished change.
-    func moveSelected(toViewRect viewRect: CGRect) {
-        dragSelected(toViewRect: viewRect)
-        finishDrag()
-    }
-
-    /// Moves or resizes the selected mark to `bounds` (page space), as one finished change. Text markup and marks
-    /// made by other apps stay where they are.
-    func moveSelected(to bounds: CGRect) {
-        guard let selected = selectedAnnotation, selected.isMovable else { return }
-        let before = AnnotationGeometry(selected.annotation)
-        let after = before.moved(to: bounds.standardized)
-        guard after != before else { return }
-        after.apply(to: selected.annotation)
-        viewportTick &+= 1
-        record(.changed([(selected.annotation, before)]))
-    }
-
     func deleteSelectedAnnotation() {
         guard let selected = selectedAnnotation else { return }
-        selected.page.removeAnnotation(selected.annotation)
+        let removed = [selected.annotation] + selected.others
+        for annotation in removed { selected.page.removeAnnotation(annotation) }
         selectedAnnotation = nil
-        record(.removed([(selected.page, selected.annotation)]))
+        record(.removed(removed.map { (selected.page, $0) }))
     }
 
     /// Adds one Undo step and saves.
@@ -768,6 +1067,10 @@ final class ReaderModel {
         case .removed(let removed):
             for (page, annotation) in removed { page.addAnnotation(annotation) }
             return .added(removed)
+        case .exchanged(let page, let out, let new):
+            page.removeAnnotation(new)
+            page.addAnnotation(out)
+            return .exchanged(page: page, out: new, in: out)
         case .changed(let changed):
             let now = changed.map { ($0.0, AnnotationGeometry($0.0)) }
             for (annotation, geometry) in changed { geometry.apply(to: annotation) }
@@ -777,10 +1080,17 @@ final class ReaderModel {
             let now = annotation.contents ?? ""
             annotation.contents = text
             return .edited(annotation, now)
-        case .replaced(let swaps):
-            restore(swaps)
+        case .replaced(let swaps, let before):
+            guard let document else { return step }
+            let now = PageArrangement(document)
+            restore(swaps, links: before)
             // Restoring the inverted swaps puts the new pages back, carrying the same annotations over again.
-            return .replaced(swaps.map { PageSwap(old: $0.new, new: $0.old, moved: $0.moved) })
+            return .replaced(swaps.map { PageSwap(old: $0.new, new: $0.old, moved: $0.moved) }, now)
+        case .pages(let arrangement):
+            guard let document else { return step }
+            let now = arrangement.withPages(of: document)
+            arrange(arrangement)
+            return .pages(now)
         case .cropped(let cropped):
             let now = cropped.map { ($0.0, $0.0.bounds(for: .cropBox)) }
             for (page, box) in cropped { page.setBounds(box, for: .cropBox) }
@@ -816,6 +1126,7 @@ final class ReaderModel {
             return
         }
         FormFields.repair(document)
+        FormFields.addSpokenNames(document)
         let widgets = FormFields.widgets(in: document)
         if !canEdit {
             for widget in widgets { widget.isReadOnly = true }
@@ -874,17 +1185,117 @@ final class ReaderModel {
         }
     }
 
-    /// Called after the page organiser changes the document's structure.
-    func pagesDidChange() {
-        // The annotations added so far stay in the document, but their pages may be gone, so they can no longer be undone one by one.
+    // MARK: Pages
+
+    /// Turns the pages at `indexes` by `degrees`, as one Undo step.
+    func rotatePages(_ indexes: [Int], by degrees: Int) {
+        rearrange { pages in
+            for index in indexes { pages[index].rotation = ((pages[index].rotation + degrees) % 360 + 360) % 360 }
+        }
+    }
+
+    /// Adds a copy of each page at `indexes` right after it, as one Undo step.
+    func duplicatePages(_ indexes: [Int]) {
+        rearrange { pages in
+            for index in indexes.sorted(by: >) {
+                guard let copy = pages[index].page.copy() as? PDFPage else { continue }
+                pages.insert(.init(page: copy, rotation: pages[index].rotation), at: index + 1)
+            }
+        }
+    }
+
+    /// Takes out the pages at `indexes`, with the links and contents entries that lead to them, as one Undo step. The
+    /// last page can't be deleted.
+    func deletePages(_ indexes: [Int]) {
+        rearrange { pages in
+            for index in indexes.sorted(by: >) { pages.remove(at: index) }
+        }
+    }
+
+    /// Moves a page to where the page at `target` is, as one Undo step.
+    func movePage(from index: Int, to target: Int) {
+        rearrange { pages in pages.insert(pages.remove(at: index), at: target) }
+    }
+
+    /// Moves the pages at `indexes` together, in their order, so that the first of them becomes page `number` (from 1),
+    /// or as near to it as they fit, as one Undo step.
+    func movePages(_ indexes: [Int], toPage number: Int) {
+        let moving = Set(indexes)
+        rearrange { pages in
+            let moved = pages.indices.filter(moving.contains).map { pages[$0] }
+            var rest = pages.indices.filter { !moving.contains($0) }.map { pages[$0] }
+            rest.insert(contentsOf: moved, at: min(max(number - 1, 0), rest.count))
+            pages = rest
+        }
+    }
+
+    /// Moves the pages at `indexes` together, in their order, to where the page at `target` is, after one of them (the page
+    /// at `index`) was dragged there: behind it when dragged down, before it when dragged up.
+    func movePages(_ indexes: [Int], dragged index: Int, onto target: Int) {
+        guard !indexes.contains(target) else { return }
+        let before = target - indexes.filter { $0 < target }.count
+        movePages(indexes, toPage: before + (index < target ? 2 : 1))
+    }
+
+    /// Adds copies of every page of `source` at `index`, as one Undo step. Returns how many.
+    @discardableResult
+    func insertPages(of source: PDFDocument, at index: Int) throws -> Int {
+        guard canEdit else { throw PDFoundryError.limitedAccess(title) }
+        let copies = try PDFOperations.copies(of: Array(0..<source.pageCount), of: source)
+        rearrange { pages in
+            pages.insert(contentsOf: copies.map { .init(page: $0, rotation: $0.rotation) }, at: min(max(index, 0), pages.count))
+        }
+        return copies.count
+    }
+
+    /// The Pages sheet is over the reader.
+    var isOrganizing = false {
+        didSet { if !isOrganizing { savedData = nil } }
+    }
+    /// The bytes made for the last save, for the thumbnails: making them again takes as long as the save itself. Kept only
+    /// while the Pages sheet is open.
+    @ObservationIgnored private var savedData: Data?
+
+    /// The document as it is now, for drawing its pages away from the main thread.
+    func pageRenderer() -> PageRenderer? {
+        // Not changed since it was read: the file's own bytes.
+        if savedData == nil, !canRevert, !hasUnsavedEdits, let original { return PageRenderer(data: original, password: openedPassword) }
+        return (savedData ?? currentData).map { PageRenderer(data: $0, password: password) }
+    }
+
+    /// Adds an empty page, as large as the page before it, as one Undo step.
+    func insertBlankPage(at index: Int) {
+        rearrange { pages in
+            let blank = PDFPage()
+            blank.setBounds(pages[max(0, index - 1)].page.bounds(for: .mediaBox), for: .mediaBox)
+            pages.insert(.init(page: blank, rotation: 0), at: index)
+        }
+    }
+
+    private func rearrange(_ change: (inout [PageArrangement.Item]) -> Void) {
+        guard canEdit, let document else { return }
+        // First: a field being typed in may be on a page that goes.
         syncFields()
-        clearHistory()
-        prepareFields()
-        readOutline()
-        pageCount = document?.pageCount ?? 0
-        pdfView?.layoutDocumentView()
-        save()
-        syncPage()
+        selectedAnnotation = nil
+        let before = PageArrangement(document)
+        var after = before
+        change(&after.items)
+        guard !after.items.isEmpty, !after.items.elementsEqual(before.items, by: { $0.page === $1.page && $0.rotation == $1.rotation }) else { return }
+        arrange(after)
+        record(.pages(before))
+    }
+
+    private func arrange(_ arrangement: PageArrangement) {
+        guard let document else { return }
+        let page = document.page(at: pageIndex)
+        let index = detachFromView()
+        arrangement.apply(to: document)
+        pageCount = document.pageCount
+        // The page that was shown stays on screen wherever it is now; if it is gone, the one in its place.
+        let found = page.map(document.index(for:)) ?? NSNotFound
+        pageIndex = found < pageCount ? found : max(0, min(index, pageCount - 1))
+        reattach(pageIndex)
+        pagesReplaced()
     }
 
     /// Adds marks made here as one Undo step, tagged as PDFoundry's own, and saves.
@@ -946,6 +1357,7 @@ final class ReaderModel {
         selectedAnnotation = nil
         let shown = detachFromView()
         defer { reattach(shown) }
+        let before = PageArrangement(document)
         for swap in swaps {
             let index = document.index(for: swap.old)
             guard index != NSNotFound, index < document.pageCount else { continue }
@@ -955,8 +1367,9 @@ final class ReaderModel {
             }
             Self.swap(in: document, at: index, with: swap.new)
         }
+        before.leadLinks(from: swaps.map(\.old), to: swaps.map(\.new))
         pagesReplaced()
-        record(.replaced(swaps))
+        record(.replaced(swaps, before))
     }
 
     private static func swap(in document: PDFDocument, at index: Int, with page: PDFPage) {
@@ -984,6 +1397,7 @@ final class ReaderModel {
     /// Takes the document out of the page view while pages are swapped, and returns the page index shown. PDFView
     /// crashes in its layout when pages are swapped under it after a search has run on the document.
     private func detachFromView() -> Int {
+        chosenIndex = nil
         let index = pageIndex
         pdfView?.document = nil
         return index
@@ -995,7 +1409,7 @@ final class ReaderModel {
         if let page = document.page(at: min(index, max(0, document.pageCount - 1))) { pdfView.go(to: page) }
     }
 
-    private func restore(_ swaps: [PageSwap]) {
+    private func restore(_ swaps: [PageSwap], links: PageArrangement) {
         guard let document else { return }
         let shown = detachFromView()
         defer { reattach(shown) }
@@ -1008,6 +1422,7 @@ final class ReaderModel {
                 swap.old.addAnnotation(annotation)
             }
         }
+        links.leadLinks()
         pagesReplaced()
     }
 
@@ -1021,9 +1436,52 @@ final class ReaderModel {
 
     // MARK: Saving
 
-    /// Why the edits are not in the file: it was changed by another app or device since it was read, or it
-    /// can't be reached. While set, nothing is saved automatically; the edits stay in memory.
-    enum SaveProblem: Equatable { case changedElsewhere, unreachable }
+    /// Why the edits are not in the file. They stay in memory until they are saved or the user lets them go.
+    enum SaveProblem: Equatable {
+        /// Changed by another app or device since it was read.
+        case changedElsewhere
+        case unreachable
+        /// The place the file is in doesn't let it be changed.
+        case refused
+        case noSpace
+        case failed
+
+        init(_ failure: WriteFailure) {
+            self = switch failure {
+            case .noSpace: .noSpace
+            case .refused: .refused
+            case .other: .failed
+            }
+        }
+
+        /// Nothing is saved automatically until the user has answered. After the others the next edit tries again.
+        var pausesSaving: Bool { self == .changedElsewhere || self == .unreachable }
+
+        func title(_ name: String) -> String {
+            self == .changedElsewhere ? "“\(name)” was changed outside PDFoundry" : "Couldn't Save"
+        }
+
+        func message(_ name: String) -> String {
+            switch self {
+            case .changedElsewhere: "Another app or device changed this file after you opened it. Your edits haven't been saved to it."
+            case .unreachable: "“\(name)” can't be reached right now."
+            case .refused: "“\(name)” can't be changed where it is. Save a copy in PDFoundry to keep your edits."
+            case .noSpace: "There isn't enough free storage to save “\(name)”. Free up some space, then try again."
+            case .failed: "“\(name)” couldn't be saved. Try again, or save a copy in PDFoundry to keep your edits."
+            }
+        }
+
+        /// The notice over the page while the edits aren't in the file.
+        var notice: String {
+            switch self {
+            case .changedElsewhere: "Not saved: file changed elsewhere"
+            case .unreachable: "Not saved: file can't be reached"
+            case .refused: "Not saved: file can't be changed"
+            case .noSpace: "Not saved: storage is full"
+            case .failed: "Not saved"
+            }
+        }
+    }
 
     private(set) var saveProblem: SaveProblem?
     /// The question about `saveProblem` is shown.
@@ -1060,13 +1518,27 @@ final class ReaderModel {
 
     private func report(_ problem: SaveProblem) {
         saveProblem = problem
-        showSaveProblem = true
+        showSaveProblem = !isRetrying
     }
 
-    /// The document's bytes as they are saved: with the password, if there is one.
+    @ObservationIgnored private var isRetrying = false
+
+    /// The user closed the document knowing that its edits aren't in the file.
+    @ObservationIgnored private var isAbandoned = false
+
+    /// Edits that exist only here: they weren't written, or not yet.
+    var hasUnsavedEdits: Bool { !isAbandoned && (saveProblem != nil || queuedData != nil || writer != nil) }
+
+    /// Lets the unsaved edits go. Nothing is written any more.
+    func closeWithoutSaving() {
+        isAbandoned = true
+        queuedData = nil
+        saveProblem = nil
+        showSaveProblem = false
+    }
+
     private var currentData: Data? {
-        guard let document, let data = document.dataRepresentation(options: PDFOperations.writeOptions(password: password)) else { return nil }
-        return PDFOperations.keepingInfo(of: document, in: data, password: password)
+        document.flatMap { PDFOperations.data(of: $0, password: password) }
     }
 
     /// Applies a write's result. Returns whether the file was written.
@@ -1075,6 +1547,10 @@ final class ReaderModel {
         switch outcome {
         case .written:
             canRevert = original != nil
+            if saveProblem?.pausesSaving == false {
+                saveProblem = nil
+                showSaveProblem = false
+            }
             return true
         case .changed:
             queuedData = nil
@@ -1082,27 +1558,35 @@ final class ReaderModel {
         case .missing:
             queuedData = nil
             report(.unreachable)
-        case .failed:
+        case .failed(let failure):
             queuedData = nil
-            errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
+            couldNotSave(SaveProblem(failure))
         }
         return false
     }
 
+    /// The file couldn't be written. The question is asked once; while later edits fail the same way, the notice over
+    /// the page is enough.
+    private func couldNotSave(_ problem: SaveProblem) {
+        if saveProblem == problem { return }
+        report(problem)
+    }
+
     /// Writes the document to the file it was opened from. Called after every change.
-    /// In the app the write is queued and done away from the main thread (true means queued); its result shows up
-    /// as `errorMessage` or `saveProblem`. Otherwise returns false when the file was not written: with
-    /// `errorMessage` set when it couldn't be, or with `saveProblem` set when it was changed elsewhere or can't be
-    /// reached (later saves then wait for the user).
+    /// In the app the write is queued and done away from the main thread (true means queued). When the file is not
+    /// written, `saveProblem` says why; some problems make later saves wait for the user.
     @discardableResult
     func save() -> Bool {
-        guard document != nil, canEdit else { return true }
-        guard saveProblem == nil else { return false }
+        guard document != nil, canEdit, !isAbandoned else { return true }
+        edits += 1
+        savedData = nil
+        guard saveProblem?.pausesSaving != true else { return false }
         // Made here: the document is only touched on the main thread.
         guard let data = currentData else {
-            errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
+            couldNotSave(.failed)
             return false
         }
+        if isOrganizing { savedData = data }
         guard savesInBackground else { return apply(writeNow(data)) }
         queuedData = data
         startDraining()
@@ -1127,16 +1611,26 @@ final class ReaderModel {
     }
 
     /// Saves now and returns whether the file was written, for actions that need to know (Protect, Remove
-    /// Password). Waits for a background write in progress first.
+    /// Password). Waits for a background write in progress first. When the file can't be written, `errorMessage` says
+    /// why, and edits that were waiting to be saved wait again.
     @discardableResult
     func saveNow() -> Bool {
         guard document != nil, canEdit else { return true }
-        guard saveProblem == nil else { return false }
-        guard let data = currentData else {
-            errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
+        guard saveProblem == nil else {
+            errorMessage = saveProblem?.message(title)
             return false
         }
-        return apply(writeNow(data))
+        guard let data = currentData else {
+            errorMessage = SaveProblem.failed.message(title)
+            return false
+        }
+        let waiting = queuedData
+        let outcome = writeNow(data)
+        guard case .failed(let failure) = outcome else { return apply(outcome) }
+        errorMessage = SaveProblem(failure).message(title)
+        queuedData = waiting
+        startDraining()
+        return false
     }
 
     /// Writes the queued bytes one batch after another, away from the main thread, until none are left or a
@@ -1146,7 +1640,7 @@ final class ReaderModel {
         timeIsUp = false
         let task = backgroundGuard.begin { [weak self] in self?.timeIsUp = true }
         defer { task.finish() }
-        while !timeIsUp, let data = queuedData, saveProblem == nil {
+        while !timeIsUp, let data = queuedData, saveProblem?.pausesSaving != true {
             queuedData = nil
             let outcome = await channel.writeInBackground(job(data, force: false))
             guard apply(outcome) else { break }
@@ -1171,8 +1665,11 @@ final class ReaderModel {
     func replaceSource() -> Bool {
         syncFields()
         guard document != nil, canEdit, let data = currentData else { return false }
-        guard case .written = writeNow(data, force: true) else {
-            errorMessage = "This file can't be changed where it is. You can save a copy in PDFoundry instead."
+        let outcome = writeNow(data, force: true)
+        guard outcome == .written else {
+            var reason = SaveProblem.failed
+            if case .failed(let failure) = outcome { reason = SaveProblem(failure) }
+            fail("Couldn't Replace", reason.message(title))
             return false
         }
         saveProblem = nil
@@ -1181,11 +1678,15 @@ final class ReaderModel {
         return true
     }
 
-    /// Try Again, for a file that couldn't be reached.
-    func retrySave() {
+    /// Try Again. Returns whether the edits are in the file now; if not, the caller asks again.
+    func retrySave() async -> Bool {
+        isRetrying = true
+        defer { isRetrying = false }
         saveProblem = nil
         showSaveProblem = false
         save()
+        await saved()
+        return !hasUnsavedEdits
     }
 
     /// Reload: drops the edits and shows the file as it is now. Undo and Redo start again, and Revert goes back
@@ -1215,8 +1716,28 @@ final class ReaderModel {
         syncPage()
     }
 
-    /// Save a Copy: the edited document was written to `copy` (in PDFoundry), and the reader carries on there.
-    /// The original file is not touched.
+    /// Counts the changes, to tell whether one came after the bytes of a copy were made.
+    @ObservationIgnored private(set) var edits = 0
+
+    /// Save a Copy, when the edits can't be saved to the file: the edited document becomes a new document in PDFoundry,
+    /// and the reader carries on there.
+    func saveCopy(in store: DocumentStore) async throws {
+        syncFields()
+        // A write to the old file that is still under way must not be taken for one to the copy.
+        await saved()
+        guard let document else { return }
+        let included = edits
+        // A protected document's copy keeps its password. The list is refreshed by the caller: it takes a while.
+        let copy = try await store.save(document, named: title, password: password, refreshing: false)
+        continueOn(copy)
+        if edits != included { save() }
+    }
+
+    /// The reader has closed, or another one took its place: it is known by the file it holds.
+    func followFile() { openedURL = url }
+
+    /// The edited document was written to `copy` (in PDFoundry), and the reader carries on there. The original file is
+    /// not touched.
     func continueOn(_ copy: URL) {
         url = copy
         access = FileAccess(copy)
@@ -1224,6 +1745,7 @@ final class ReaderModel {
         queuedData = nil
         channel.setBaseline(data.map { FileBaseline(data: $0, stamp: FileStamp.read(copy)) })
         original = data
+        openedPassword = password
         canRevert = false
         saveProblem = nil
         showSaveProblem = false
@@ -1241,20 +1763,21 @@ final class ReaderModel {
         // The original bytes exactly, unless a password set since must be kept.
         let data = keep.map { restored.dataRepresentation(options: PDFOperations.writeOptions(password: $0)) } ?? original
         guard let data else {
-            errorMessage = "The original couldn't be put back."
+            fail("Couldn't Revert", "The original couldn't be put back.")
             return false
         }
         switch writeNow(data) {
         case .written:
-            break
+            saveProblem = nil
+            showSaveProblem = false
         case .changed:
             report(.changedElsewhere)
             return false
         case .missing:
             report(.unreachable)
             return false
-        case .failed:
-            errorMessage = "The original couldn't be put back."
+        case .failed(let failure):
+            fail("Couldn't Revert", failure == .noSpace ? "There isn't enough free storage to put the original back." : "The original couldn't be put back.")
             return false
         }
         // The original may be encrypted (the file was protected when it was opened) or plain. The reader follows the
@@ -1313,9 +1836,7 @@ final class ReaderModel {
     }
 
     func go(to entry: OutlineEntry) {
-        guard let page = entry.page, let pdfView else { return }
-        pdfView.go(to: page)
-        syncPage()
+        if let index = entry.pageIndex { go(toPage: index) }
     }
 
     // MARK: Document Info
@@ -1376,17 +1897,15 @@ final class ReaderModel {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Share-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let copy = folder.appending(path: title + ".pdf")
-        if password != nil {
-            // Shared with the same password as the file.
-            return document.write(to: copy, withOptions: PDFOperations.writeOptions(password: password)) ? copy : nil
-        }
         if document.isEncrypted && !canEdit {
             // Writing the open document would save it without its password, so the file itself is shared, byte for
             // byte. It is read-only here, so the file is the document as shown.
             if (try? FileManager.default.copyItem(at: url, to: copy)) != nil { return copy }
             return (try? original?.write(to: copy)) != nil ? copy : nil
         }
-        return document.write(to: copy) ? copy : nil
+        // With the same password as the file, if it has one.
+        guard let data = currentData, (try? data.write(to: copy)) != nil else { return nil }
+        return copy
     }
 
     /// Saves the pages at `indexes` as a new document in the library, with the same password as this one. The open
@@ -1399,6 +1918,7 @@ final class ReaderModel {
 
     func show(hint text: String, for duration: Duration = .seconds(2.5)) {
         hint = text
+        AccessibilityNotification.Announcement(text).post()
         hintTask?.cancel()
         hintTask = Task {
             try? await Task.sleep(for: duration)
@@ -1408,20 +1928,82 @@ final class ReaderModel {
 
     // MARK: Output
 
-    func printDocument() {
-        guard UIPrintInteractionController.isPrintingAvailable else { return }
-        let controller = UIPrintInteractionController.shared
-        let info = UIPrintInfo(dictionary: nil)
-        info.jobName = title
-        info.outputType = .general
-        controller.printInfo = info
-        // Handed over as bytes in memory: no temporary file is left on disk.
-        controller.printingItem = document?.dataRepresentation() ?? url
-        controller.present(animated: true)
+    /// The bytes handed to the print system: without a password, which it has no way to ask for. They stay in memory,
+    /// so no unprotected copy is ever on disk.
+    func printData() throws -> Data {
+        guard let document else { throw PDFoundryError.unreadable(title) }
+        guard document.allowsPrinting else { throw PDFoundryError.printingNotAllowed(title) }
+        let plain = document.isEncrypted ? try PDFOperations.unencrypted(document) : document
+        guard let data = PDFOperations.data(of: plain, password: nil) else { throw PDFoundryError.unreadable(title) }
+        return data
     }
 
+    func printDocument() {
+        guard UIPrintInteractionController.isPrintingAvailable else {
+            fail("Couldn't Print", "Printing isn't available on this device.")
+            return
+        }
+        do {
+            let data = try printData()
+            guard UIPrintInteractionController.canPrint(data) else { throw PDFoundryError.unreadable(title) }
+            let controller = UIPrintInteractionController.shared
+            let info = UIPrintInfo(dictionary: nil)
+            info.jobName = title
+            info.outputType = .general
+            controller.printInfo = info
+            controller.printingItem = data
+            controller.present(animated: true)
+        } catch {
+            fail("Couldn't Print", error.localizedDescription)
+        }
+    }
+
+    /// The find bar is on screen: the tool bar makes room for it.
+    private(set) var isSearching = false
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+
     func showSearch() {
-        pdfView?.findInteraction.presentFindNavigator(showingReplace: false)
+        guard let find = pdfView?.findInteraction else { return }
+        find.presentFindNavigator(showingReplace: false)
+        isSearching = true
+        searchTask?.cancel()
+        searchTask = Task {
+            // The find bar doesn't tell anyone but the page view when it closes.
+            repeat { try? await Task.sleep(for: .milliseconds(200)) } while !Task.isCancelled && find.isFindNavigatorVisible
+            if !Task.isCancelled { isSearching = false }
+        }
+    }
+
+    // MARK: Going to a page
+
+    /// The page to open the document on: the one last read.
+    @ObservationIgnored var startIndex: Int?
+
+    /// Shows the page at `index`; false when there is no such page.
+    @discardableResult
+    func go(toPage index: Int) -> Bool {
+        guard let document, index >= 0, index < document.pageCount, let page = document.page(at: index), let pdfView else { return false }
+        chosenIndex = index
+        pdfView.go(to: page)
+        pageIndex = index
+        return true
+    }
+
+    // MARK: Links
+
+    /// The address of a tapped link, while the reader asks whether to open it.
+    var tappedLink: URL?
+    /// Links react only while reading, not while a tool is on.
+    var followsLinks: Bool { mode == .reading && toolMode != .redact }
+
+    /// A web or mail address is shown in full first. Any other kind is never opened.
+    func tapped(link: URL) {
+        guard followsLinks else { return }
+        if ["http", "https", "mailto"].contains(link.scheme?.lowercased() ?? "") {
+            tappedLink = link
+        } else {
+            show(hint: "PDFoundry opens only web and mail links.")
+        }
     }
 }
 

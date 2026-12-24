@@ -1,4 +1,4 @@
-// About › Third-party licenses lists every Rust crate linked into the Windows and Linux app (scripts/crates.mjs),
+// About › Third-party licenses lists every Rust crate linked into the app on any system (scripts/crates.mjs),
 // and nothing that only runs while building or testing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 // @ts-expect-error: a plain JavaScript build script, without type declarations.
-import { cargoMetadata, crateLicenseTexts, rustLicenses, shippedCrates } from '../scripts/crates.mjs';
+import { cargoMetadata, crateLicenseTexts, releaseTargets, rustLicenses, shippedCrates } from '../scripts/crates.mjs';
 
 type Kind = { kind: string | null; target: string | null };
 
@@ -77,6 +77,18 @@ test('license texts come out with LF line endings, also from a Windows (CRLF) ch
   }
 });
 
+test('the license list covers every system the release is built for', () => {
+  const workflow = readFileSync('../.github/workflows/desktop.yml', 'utf8');
+  const triples: Record<string, string> = {
+    'windows-x64': 'x86_64-pc-windows-msvc', 'windows-arm64': 'aarch64-pc-windows-msvc',
+    'linux-x64': 'x86_64-unknown-linux-gnu', 'linux-arm64': 'aarch64-unknown-linux-gnu',
+  };
+  const packages = [...workflow.matchAll(/^ +- name: ((?:windows|linux)-\S+)\s*$/gm)].map((m) => m[1]);
+  const built = packages.map((name) => triples[name] ?? `unknown: ${name}`);
+  if (/^TARGET=universal-apple-darwin\s*$/m.test(readFileSync('../scripts/mac-package.sh', 'utf8'))) built.push('aarch64-apple-darwin', 'x86_64-apple-darwin');
+  assert.deepEqual([...releaseTargets].sort(), built.sort());
+});
+
 test('every Rust crate the release links is in About › Third-party licenses', () => {
   const built = 'out/ui/about/third-party-licenses.txt';
   assert.ok(existsSync(built), 'run npm run build first');
@@ -84,7 +96,7 @@ test('every Rust crate the release links is in About › Third-party licenses', 
   const { crates } = rustLicenses(cargoMetadata());
   // The crates the app is made of, and the ones the request names, must be there.
   const names = crates.map((p: { name: string }) => p.name);
-  for (const expected of ['tauri', 'tauri-plugin-updater', 'tauri-plugin-dialog', 'reqwest', 'rustls', 'minisign-verify', 'wry', 'webview2-com', 'webkit2gtk']) {
+  for (const expected of ['tauri', 'tauri-plugin-updater', 'tauri-plugin-dialog', 'reqwest', 'rustls', 'minisign-verify', 'wry', 'webview2-com', 'webkit2gtk', 'objc2-web-kit', 'security-framework']) {
     assert.ok(names.includes(expected), `${expected} is not among the shipped crates`);
   }
   // Nothing used only for tests or while compiling.

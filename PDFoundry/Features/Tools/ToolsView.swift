@@ -7,6 +7,7 @@ struct ToolsView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var job = Job()
     @State private var showScanner = false
     @State private var scanProblem: ScanProblem?
     @State private var showPhotoPicker = false
@@ -66,15 +67,17 @@ struct ToolsView: View {
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
-            perform {
-                let made = try await store.createFromPhotos(items)
+            run("Creating PDF…") { job in
+                let made = try await store.createFromPhotos(items) { job.progress($0, $1) }
                 confirm(created: made.url)
                 photosNotice = made.notice
             }
         }
         .fullScreenCover(isPresented: $showScanner, onDismiss: { scanProblem = .after(failed: &scanFailed) }) {
-            DocumentScanner { images in
-                perform { confirm(created: try await store.createFromScan(images)) }
+            DocumentScanner { scan in
+                run("Creating PDF…") { job in
+                    confirm(created: try await store.createFromScan(pageCount: scan.pageCount) { job.progress($0, $1) } page: { scan.imageOfPage(at: $0) })
+                }
             } onFail: {
                 scanFailed = true
             }
@@ -100,8 +103,8 @@ struct ToolsView: View {
         }
         .sheet(item: Binding(get: { mergeCandidates.map(MergeRequest.init) }, set: { mergeCandidates = $0?.items })) { request in
             MergeSheet(items: request.items) { ordered, name, deleteOriginals in
-                perform {
-                    let url = try await store.merge(ordered, named: name, deleteOriginals: deleteOriginals)
+                run("Merging…") { job in
+                    let url = try await store.merge(ordered, named: name, deleteOriginals: deleteOriginals) { job.progress($0, $1) }
                     confirm(created: url, verb: "Merged into")
                 }
             }
@@ -138,6 +141,7 @@ struct ToolsView: View {
         .sheet(item: $exportSource) { source in
             ExportImagesView(item: source)
         }
+        .jobProgress(job)
         .alert("Something Went Wrong", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -203,14 +207,8 @@ struct ToolsView: View {
         UIAccessibility.post(notification: .announcement, argument: text)
     }
 
-    private func perform(_ work: @escaping () async throws -> Void) {
-        Task {
-            do {
-                try await work()
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
+    private func run(_ title: String, _ work: @escaping (Job) async throws -> Void) {
+        job.run(title, work) { errorMessage = $0.localizedDescription }
     }
 }
 

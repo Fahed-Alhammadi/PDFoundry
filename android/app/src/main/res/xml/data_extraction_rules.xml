@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later: only the settings go to a cloud backup, never documents or signatures. A direct copy to
+     a new phone takes everything except the text recognition data, which comes with the app. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="settings.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="tesseract" />
+    </device-transfer>
+</data-extraction-rules>

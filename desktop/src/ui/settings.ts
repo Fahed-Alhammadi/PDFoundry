@@ -67,7 +67,7 @@ export class SettingsView {
           row('documents', 'tile-grey', 'Recent files', recent.length === 1 ? '1 file on the list' : `${recent.length} files on the list`,
             h('button.button', { type: 'button', disabled: !recent.length, onclick: () => void api.clearRecent().then(() => this.render()) }, 'Clear list')),
         ),
-        h('p.group-note', 'PDFoundry opens your files where they are and saves changes back to the same file when you choose Save. Clearing the list does not delete any file.'),
+        h('p.group-note', 'PDFoundry opens your files where they are and saves changes back to the same file when you choose Save. Clearing the list does not delete any file, and an open document stays open.'),
         h('div.group', this.updateRow(), row('down', 'tile-green', 'Automatic updates',
           !this.info.settings.autoUpdate ? 'Off. PDFoundry looks for a new version only when you choose Check for updates.'
             : this.info.canUpdate ? 'Looks for a new version once a day and downloads it.' : 'Looks for a new version once a day.', autoUpdate)),

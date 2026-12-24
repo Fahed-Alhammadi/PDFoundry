@@ -259,7 +259,7 @@ class SmallFeaturesTest {
         store.pin(b)
         store.pin(a)
         assertEquals(listOf("B", "A"), store.pinned().map { it.name })
-        assertTrue(store.isPinned(a))
+        assertTrue(a in store.pinned())
 
         val restarted = DocumentStore(context, outside, root)
         restarted.refresh()

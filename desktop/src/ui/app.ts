@@ -1,16 +1,26 @@
-// The window: a side rail (Recent, Tools, Settings) and the view beside it. Opening a document replaces the library
-// with the reader until the user goes back.
-import { api } from './api.ts';
-import type { Opened, UpdateState } from './api.ts';
-import { h, icon, message, toast } from './dom.ts';
+// The window: a side rail (Recent, the open document, Tools, Settings) and the view beside it. The open document stays
+// open behind the other views until the user closes it.
+import { api, title } from './api.ts';
+import type { MenuState, Opened, UpdateState } from './api.ts';
+import { DIALOGS, h, icon, message, toast, topDialog, whenNoDialog } from './dom.ts';
 import { Library } from './library.ts';
 import { Reader } from './reader.ts';
 import { SettingsView } from './settings.ts';
 import { ToolsView } from './tools.ts';
-import { runDemo } from './demo.ts';
 import { answerClose } from './closing.ts';
+import { shortcutOf } from './shortcuts.ts';
 
-export type Route = 'documents' | 'tools' | 'settings';
+/** Set by the build (scripts/window.mjs): is the self-test in this window? */
+declare const SELF_TEST: boolean;
+
+/** 'documents': the recent files. 'reader': the open document. */
+export type Route = 'documents' | 'reader' | 'tools' | 'settings';
+
+/** Is the user in a text field outside the document (a dialog, the search bar)? */
+function typingText(): boolean {
+  const field = document.activeElement;
+  return !!field?.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])') && !field.closest('.annotationLayer');
+}
 
 async function start(): Promise<void> {
   const info = await api.info();
@@ -19,15 +29,30 @@ async function start(): Promise<void> {
   root.dataset.theme = info.dark ? 'dark' : 'light';
 
   let route: Route = 'documents';
+  let slowOpening: ReturnType<typeof setTimeout> | undefined;
+  /** Opens a file, or goes back to it when it is the open one. */
+  const openDocument = async (file: string) => {
+    if (await reader.open(file)) show('reader');
+  };
   const reader = new Reader({
     back: () => {
       show('documents');
       void library.refresh();
     },
-    opened: () => show('documents'),
+    opened: () => show('reader'),
+    opening: (file) => {
+      library.setOpening(file);
+      clearTimeout(slowOpening);
+      // The card says so when it can be seen; otherwise a file that takes a moment is named here.
+      if (file && route !== 'documents') slowOpening = setTimeout(() => !topDialog() && toast(`Opening “${title(file)}”…`), 400);
+    },
+    changed: () => {
+      showOpenDocument();
+      showMenu();
+    },
   });
   const library = new Library({
-    openDocument: (file) => void reader.open(file),
+    openDocument: (file) => void openDocument(file),
     openFile: () => reader.file,
     contents: async (file) => {
       if (file === reader.file && !(await reader.settleRedactions())) throw new Error('The redactions were neither applied nor discarded.');
@@ -41,7 +66,7 @@ async function start(): Promise<void> {
     library,
     openWith: async (file, tool) => {
       if (!(await reader.open(file))) return;
-      show('documents');
+      show('reader');
       if (tool === 'numbers') await reader.pageNumbers();
       else if (tool === 'watermark') await reader.watermark();
       else if (tool === 'ocr') await reader.makeSearchable();
@@ -55,11 +80,23 @@ async function start(): Promise<void> {
   });
 
   const nav = (target: Route, symbol: string, label: string) =>
-    h('button.nav', { type: 'button', dataset: { route: target }, onclick: () => (target === 'documents' && route === 'documents' && reader.file ? void reader.close() : show(target)) }, icon(symbol, 20), label);
+    h('button.nav', { type: 'button', dataset: { route: target }, onclick: () => show(target) }, icon(symbol, 20), label);
+  const openName = h('span.open-name');
+  const openDot = h('span.open-dot', { title: 'Not saved yet' });
+  const openRow = h('button.nav.open-document', { type: 'button', hidden: true, dataset: { route: 'reader' }, onclick: () => show('reader') }, icon('license', 18), openName, openDot);
+  const showOpenDocument = () => {
+    const name = title(reader.file);
+    openRow.hidden = !reader.file;
+    openRow.title = reader.file;
+    openRow.setAttribute('aria-label', `${name}, open${reader.dirty ? ', not saved yet' : ''}`);
+    openName.textContent = name;
+    openDot.hidden = !reader.dirty;
+  };
   const updatePill = h('button.update-pill', { type: 'button', hidden: true, onclick: () => void api.installUpdate() });
   const rail = h('nav.rail', { 'aria-label': 'PDFoundry' },
     h('div.rail-brand', h('img', { src: 'logo.png', alt: '', width: 30, height: 30 }), h('span', 'PDFoundry')),
     nav('documents', 'documents', 'Recent'),
+    openRow,
     nav('tools', 'grid', 'Tools'),
     nav('settings', 'settings', 'Settings'),
     h('span.spacer'),
@@ -70,9 +107,8 @@ async function start(): Promise<void> {
 
   function show(target: Route): void {
     route = target;
-    const reading = target === 'documents' && !!reader.file;
-    library.el.hidden = target !== 'documents' || reading;
-    reader.el.hidden = !reading;
+    library.el.hidden = target !== 'documents';
+    reader.setShown(target === 'reader');
     tools.el.hidden = target !== 'tools';
     settings.el.hidden = target !== 'settings';
     for (const b of rail.querySelectorAll<HTMLElement>('.nav')) b.setAttribute('aria-current', String(b.dataset.route === target));
@@ -96,11 +132,11 @@ async function start(): Promise<void> {
       void api.checkForUpdates();
     },
     open: () => {
-      show('documents');
+      if (route !== 'reader') show('documents');
       void library.openDialog();
     },
     images: () => {
-      show('documents');
+      if (route !== 'reader') show('documents');
       void library.createFromImages();
     },
     save: () => void reader.save(),
@@ -119,21 +155,64 @@ async function start(): Promise<void> {
     zoomIn: () => reader.zoomBy(1.2),
     zoomOut: () => reader.zoomBy(1 / 1.2),
     zoomFit: () => reader.zoomFit(),
+    zoomPage: () => reader.zoomPage(),
+    zoomActual: () => reader.zoomActual(),
+    previousPage: () => reader.turnPage(-1),
+    nextPage: () => reader.turnPage(1),
+    goToPage: () => reader.goToPage(),
+    thumbnails: () => reader.toggleThumbnails(),
     pages: () => reader.organize(),
+  };
+
+  /** Commands about what the reader shows: they bring the open document back into view first. */
+  const inReader = new Set(['print', 'undo', 'redo', 'contents', 'info', 'find', 'zoomIn', 'zoomOut', 'zoomFit', 'zoomPage', 'zoomActual', 'previousPage', 'nextPage', 'goToPage', 'thumbnails', 'pages']);
+
+  /** Tells the menu bar which commands would do something now: those `runMenu` passes on. */
+  let shownMenu = '';
+  const showMenu = () => {
+    const dialog = topDialog();
+    const none: MenuState = { document: false, save: false, undo: false, redo: false, contents: false };
+    const available = { ...(dialog && !dialog.menu ? none : reader.available) };
+    if (dialog) available.document = available.contents = false;
+    if (reader.typingInField || typingText()) available.undo = available.redo = true;
+    const state = JSON.stringify(available);
+    if (state === shownMenu) return;
+    shownMenu = state;
+    void api.setMenu(available);
+  };
+  // After the event, when the field that gets the keyboard has it and the dialog is there or gone.
+  for (const event of ['focusin', 'focusout', DIALOGS]) document.addEventListener(event, () => setTimeout(showMenu));
+
+  /** A command of the menu bar or its shortcut. Undo in a text field is the field's own; a dialog keeps the rest. */
+  const runMenu = (command: string) => {
+    if ((command === 'undo' || command === 'redo') && (reader.typingInField || typingText())) return void document.execCommand(command);
+    const dialog = topDialog();
+    if (dialog) return dialog.menu?.(command);
+    if (reader.file && inReader.has(command)) show('reader');
+    menuActions[command]?.();
+  };
+
+  /** Files handed over by the system (Open with, a drop) wait while a dialog is open: its answer is for this document. */
+  let arrivals = Promise.resolve();
+  const arrived = (files: Opened) => {
+    if (topDialog()) toast('Close this dialog first. Then your file opens.');
+    arrivals = arrivals.then(whenNoDialog).then(async () => {
+      if (route !== 'reader') show('documents');
+      await library.refresh();
+      library.opened(files);
+    }).catch((e) => toast(message(e), true));
   };
 
   api.on((event, data) => {
     if (event === 'update') setUpdate(data as UpdateState);
     else if (event === 'theme') root.dataset.theme = data ? 'dark' : 'light';
-    else if (event === 'menu') menuActions[data as string]?.();
+    else if (event === 'menu') runMenu(data as string);
     else if (event === 'dragging') library.dragging(data === true);
-    else if (event === 'opened') {
-      show('documents');
-      void library.refresh().then(() => library.opened(data as Opened));
-    } else if (event === 'redactionsOnClose' || event === 'saveAndClose') {
+    else if (event === 'opened') arrived(data as Opened);
+    else if (event === 'redactionsOnClose' || event === 'saveAndClose') {
       // Closing the window: the user chose Apply or Discard (waiting redactions), or Save (unsaved changes).
       void answerClose(event, data, {
-        save: () => reader.save(),
+        save: async () => (await reader.finishUnfinished()) && reader.save(),
         applyRedactions: () => reader.applyRedactions(false),
         dropRedactions: () => reader.dropRedactions(),
         closeWindow: api.closeWindow,
@@ -149,7 +228,15 @@ async function start(): Promise<void> {
     const target = e.target as HTMLElement | null;
     if (target?.closest?.('input, textarea, select, [contenteditable="true"]') || !reader.file) return;
     e.preventDefault();
-    void reader.redo();
+    runMenu('redo');
+  });
+
+  // Windows: the menu bar's shortcuts (shortcuts.ts). Undo and Redo while typing are the text field's own.
+  window.addEventListener('keydown', (e) => {
+    const id = e.defaultPrevented ? null : shortcutOf(info.shortcuts, e);
+    if (!id || ((id === 'undo' || id === 'redo') && (reader.typingInField || typingText()))) return;
+    e.preventDefault();
+    void api.shortcut(id);
   });
 
   setUpdate(info.update);
@@ -160,7 +247,10 @@ async function start(): Promise<void> {
   if (!info.selfTest && !info.shots) await reader.offerRecoveries();
   api.ready();
 
-  if (info.selfTest || info.shots) void runDemo(info, { library, reader, settings, tools, show });
+  if (SELF_TEST && (info.selfTest || info.shots)) {
+    const { runDemo } = await import('./demo.ts');
+    void runDemo(info, { library, reader, settings, tools, show, menu: runMenu, arrived });
+  }
 }
 
 window.addEventListener('unhandledrejection', (e) => toast(message(e.reason), true));

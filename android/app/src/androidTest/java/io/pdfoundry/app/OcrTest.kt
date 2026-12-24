@@ -148,13 +148,18 @@ class OcrTest {
     fun ocrKeepsPassword() {
         val file = File(folder, "Locked.pdf")
         PdfEngine.protect(makeMixed("Locked plain"), "pw", file)
-        assertEquals(listOf(0, 2), Ocr.pagesNeedingText(file, "pw"))
+        // As the reader does it: on the unlocked copy, which is then saved with the password.
+        val copy = File(folder, "Unlocked copy")
+        PdfEngine.unlock(file, "pw", copy)
+        assertEquals(listOf(0, 2), Ocr.pagesNeedingText(copy))
 
-        assertEquals(1, Ocr.run(file, listOf(0), password = "pw"))
+        assertEquals(1, Ocr.run(copy, listOf(0)))
+        PdfEngine.protect(copy, "pw", file)
 
         assertTrue(PdfEngine.isProtected(file))
         assertEquals(UnlockResult.Full, PdfEngine.access(file, "pw"))
-        assertEquals(listOf(2), Ocr.pagesNeedingText(file, "pw"))
+        PdfEngine.unlock(file, "pw", copy)
+        assertEquals(listOf(2), Ocr.pagesNeedingText(copy))
     }
 
     @Test

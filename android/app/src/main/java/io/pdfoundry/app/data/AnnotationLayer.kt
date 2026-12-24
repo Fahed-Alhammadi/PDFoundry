@@ -39,6 +39,11 @@ class AnnotationLayer(file: File, private val widgets: Boolean = false, private 
 
     private fun document(): PDDocument? = document
 
+    val encrypted: Boolean = document?.isEncrypted == true
+
+    /** Reads something else from the loaded document (never its pages' content, which is emptied here). Null when it could not be loaded. */
+    fun <T> read(block: (PDDocument) -> T): T? = document?.let(block)
+
     /** True when the page has marks to draw. */
     private fun marksOn(document: PDDocument, pageIndex: Int): List<PDAnnotation> =
         runCatching { document.getPage(pageIndex).annotations }.getOrDefault(emptyList()).filter { drawn(it) || (widgets && it.subtype == "Widget" && !it.isHidden && !it.isNoView && it.normalAppearanceStream != null) }
@@ -74,7 +79,8 @@ class AnnotationLayer(file: File, private val widgets: Boolean = false, private 
         } catch (e: Throwable) {
             // A mark that can't be drawn must not keep the page from showing. In [strict] mode (redaction,
             // which deletes the marks it presses into the page) the change fails instead.
-            if (strict) throw e
+            // Too little memory: the caller tries again with a smaller picture.
+            if (strict || e is OutOfMemoryError) throw e
         }
     }
 

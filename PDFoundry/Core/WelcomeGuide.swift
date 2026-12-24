@@ -51,10 +51,10 @@ enum WelcomeGuide {
 
         let sections: [(String, String)] = [
             ("Open", "In Documents, tap + for Open from Files, Scan Document or Create from Photos. Press and hold a document to pin, rename, duplicate, share or delete it."),
-            ("Read", "Tap the magnifying glass to search. The … menu has Contents, Document Info, Make Searchable, Page Numbers, Watermark, Protect with Password and Revert to Original."),
+            ("Read", "Tap the magnifying glass to search, or the page counter to go to a page. The … menu has Contents, Document Info, Make Searchable, Page Numbers, Watermark, Protect with Password and Revert to Original."),
             ("Markup", "Highlight, underline or strike through text, type, draw, add shapes and comments, or redact."),
             ("Fill & Sign", "Add a signature, initials, text, the date, a check or a cross. Tap a form field to fill it in."),
-            ("Pages", "Reorder, rotate, crop, duplicate, extract, add or delete pages."),
+            ("Pages", "Reorder, rotate, crop, move, duplicate, extract, add or delete pages."),
             ("Tools", "Merge, split, protect or compress PDFs, save pages as pictures, and more."),
             ("Private", "Everything stays on this device. PDFoundry has no account, no ads and no tracking."),
         ]
@@ -70,8 +70,8 @@ enum WelcomeGuide {
     private static func markup() {
         heading("Try Markup")
         let steps = [
-            "Tap Markup, then press and hold this sentence to select it and tap Highlight.",
-            "Tap Text to type a note, or Draw to write with your finger or Apple Pencil.",
+            "Tap Markup, then Highlight, choose a color and drag over this sentence.",
+            "Tap Text to type a note (tap it later to edit it), or Draw to write with your finger or Apple Pencil.",
             "Tap Shapes and draw a rectangle here. Tap it afterwards to move, resize or delete it.",
             "Tap Comment, then tap the page to leave a note.",
         ]

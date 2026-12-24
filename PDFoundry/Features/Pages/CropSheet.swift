@@ -88,7 +88,8 @@ struct CropSheet: View {
         aspect = turned ? media.height / max(media.width, 1) : media.width / max(media.height, 1)
         rect = CropMath.displayRect(fromPage: page.bounds(for: .cropBox), mediaBox: media, rotation: page.rotation)
         // The whole media box, so a crop can be made larger again.
-        image = page.thumbnail(of: CGSize(width: 900, height: 900), for: .mediaBox)
+        let size = PageImage.displayedSize(of: page, box: .mediaBox)
+        image = PageImage.image(of: page, dpi: 72 * 900 / max(size.width, size.height, 1), box: .mediaBox).map(UIImage.init(cgImage:))
     }
 
     /// The pages to change, or nil (with the reason shown) when the range can't be used.

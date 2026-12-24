@@ -29,7 +29,7 @@ struct PDFOperationsTests {
         let first = try makePDF(named: "Alpha", pages: 2)
         let second = try makePDF(named: "Beta", pages: 3)
 
-        let merged = try PDFOperations.merge([first, second])
+        let merged = try PDFOperations.merge([(name: "Alpha", data: try Data(contentsOf: first)), (name: "Beta", data: try Data(contentsOf: second))])
 
         #expect(merged.pageCount == 5)
         #expect(merged.page(at: 0)?.string?.contains("Alpha page 1") == true)
@@ -42,7 +42,7 @@ struct PDFOperationsTests {
         try Data("not a pdf".utf8).write(to: bogus)
 
         #expect(throws: PDFoundryError.self) {
-            _ = try PDFOperations.merge([bogus])
+            _ = try PDFOperations.merge([(name: "Broken", data: try Data(contentsOf: bogus))])
         }
     }
 
@@ -182,8 +182,7 @@ struct PDFOperationsTests {
         let model = ReaderModel(url: contract, savesInBackground: false)
         await model.load()
         #expect(!model.canRevert)
-        try #require(model.document).page(at: 0)?.rotation = 90
-        model.pagesDidChange()
+        model.rotatePages([0], by: 90)
 
         #expect(PDFDocument(url: contract)?.page(at: 0)?.rotation == 90, "the change is in the same file without a Save step")
         #expect(model.canRevert)
@@ -216,10 +215,8 @@ struct PDFOperationsTests {
 
         let model = ReaderModel(url: contract, savesInBackground: false)
         await model.load()
-        let document = try #require(model.document)
-        document.page(at: 0)?.rotation = 180
-        document.removePage(at: 2) // a deleted page cannot be brought back any other way
-        model.pagesDidChange()
+        model.rotatePages([0], by: 180)
+        model.deletePages([2])
         #expect(try Data(contentsOf: contract) != before)
         #expect(PDFDocument(url: contract)?.pageCount == 2)
 

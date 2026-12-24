@@ -67,7 +67,7 @@ struct WatermarkStyle: Equatable {
 
 /// An annotation that draws a page number or a watermark. Its picture is written into the file's appearance stream
 /// when the document is saved, like the image stamps; after a reload, PDFKit draws that appearance.
-nonisolated final class PageStampAnnotation: PDFAnnotation {
+nonisolated final class PageStampAnnotation: PDFAnnotation, DrawsItself {
     private let painter: ((CGContext) -> Void)?
     /// From page space to the page as shown (crop box at the origin, rotation applied).
     private let shown: CGAffineTransform
@@ -82,6 +82,14 @@ nonisolated final class PageStampAnnotation: PDFAnnotation {
         painter = nil
         shown = .identity
         super.init(coder: coder)
+    }
+
+    /// A page is copied with its annotations; PDFKit's own copy would draw nothing.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        guard let painter else { return super.copy(with: zone) }
+        let copy = PageStampAnnotation(bounds: bounds, subtype: PageStamps.subtype, shown: shown, painter: painter)
+        Annotations.carryKeys(from: self, to: copy)
+        return copy
     }
 
     override func draw(with box: PDFDisplayBox, in context: CGContext) {
@@ -101,13 +109,13 @@ nonisolated final class PageStampAnnotation: PDFAnnotation {
 /// drawn with the same look as on the other platforms, printed, and not selectable, movable or deletable in
 /// PDFoundry (Undo and Revert remove them).
 enum PageStamps {
-    static let font = "Helvetica"
+    nonisolated static let font = "Helvetica"
     static let numberSize: CGFloat = 10
     static let margin: CGFloat = 36
 
     /// The subtype the stamps are written as. `Watermark` is the PDF's own type for them; PDFKit writes it with its
     /// appearance (checked in `PageToolsTests`).
-    static let subtype = PDFAnnotationSubtype(rawValue: "Watermark")
+    nonisolated static let subtype = PDFAnnotationSubtype(rawValue: "Watermark")
 
     /// Adds the numbers. Returns what was added, page by page, for one Undo step.
     static func addNumbers(_ document: PDFDocument, style: PageNumberStyle) -> [(PDFPage, PDFAnnotation)] {

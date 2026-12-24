@@ -26,6 +26,8 @@ import com.tom_roush.pdfbox.pdmodel.graphics.blend.BlendMode
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
@@ -37,9 +39,17 @@ import java.io.IOException
 data class PagePoint(val x: Float, val y: Float)
 
 /** One freehand stroke. `width` is a fraction of the displayed page width. */
-data class InkStroke(val points: List<PagePoint>, val argb: Int, val width: Float, val highlighter: Boolean)
+data class InkStroke(val points: List<PagePoint>, val argb: Int, val width: Float, val highlighter: Boolean) {
+    /** The points to draw. A tap is a single one: a dot, or for the flat highlighter a square. */
+    fun visiblePoints(): List<PagePoint> {
+        val only = points.singleOrNull() ?: return points
+        val half = if (highlighter) width / 2 else 0.00025f
+        return listOf(PagePoint(only.x - half, only.y), PagePoint(only.x + half, only.y))
+    }
+}
 
-data class SearchHit(val page: Int, val snippet: String)
+/** A place where searched text was found: its page, some text around it, and the words' places on the page. */
+data class SearchHit(val page: Int, val snippet: String, val words: List<TextWord> = emptyList())
 
 /** A side of a rect on the displayed page. */
 enum class Edge { Bottom, Left, Top, Right }
@@ -55,6 +65,13 @@ data class TextWord(val text: String, val rect: RectF, val lower: Edge = Edge.Bo
 enum class TextMark { Highlight, Underline, Strikethrough }
 
 class PdfException(message: String) : IOException(message)
+
+/**
+ * A new, short name next to this file, to write a new version into before it takes the file's place. The
+ * name does not depend on the file's own, which may already be as long as the system allows. Any left by a
+ * run that was cut short are removed at the next start.
+ */
+internal fun File.temporary(): File = File(parentFile, ".${java.util.UUID.randomUUID()}.tmp")
 
 /** One entry of a document's outline; [depth] 0 is the top level. */
 data class OutlineEntry(val title: String, val page: Int?, val depth: Int)
@@ -94,7 +111,7 @@ object PdfEngine {
 
     /** Loads `file`, applies `block`, and replaces the file only after the new copy is written in full. */
     internal fun edit(file: File, block: (PDDocument) -> Unit) {
-        val temp = File(file.parentFile, "${file.name}.tmp")
+        val temp = file.temporary()
         try {
             PDDocument.load(file, memory()).use { document ->
                 if (document.isEncrypted) throw PdfException("Password-protected documents can't be changed.")
@@ -113,6 +130,8 @@ object PdfEngine {
 
     fun merge(sources: List<File>, destination: File) {
         if (sources.isEmpty()) throw PdfException("There are no pages to save.")
+        // The merged file could not carry an author's restrictions on: refused, as Extract and Split do.
+        sources.firstOrNull { runCatching { isRestrictedOnly(it) }.getOrDefault(false) }?.let { throw PdfException("“${it.nameWithoutExtension}” can't be merged. Its author has restricted changes to it.") }
         try {
             PDFMergerUtility().apply {
                 sources.forEach { addSource(it) }
@@ -149,11 +168,10 @@ object PdfEngine {
     }
 
     private fun writePart(document: PDDocument, pages: List<Int>, destination: File, password: String?) {
-        PDDocument().use { result ->
-            pages.filter { it in 0 until document.numberOfPages }.forEach { result.importPage(document.getPage(it)) }
+        PDDocument(memory()).use { result ->
+            PageCopier(document, pages, result).run()
             if (result.numberOfPages == 0) throw PdfException("There are no pages to save.")
             if (password != null) result.protect(policy(password))
-            // Saved while the source is still open: imported pages read their content from it.
             try {
                 result.save(destination)
             } catch (e: Exception) {
@@ -174,11 +192,20 @@ object PdfEngine {
     private fun load(file: File, password: String?): PDDocument =
         if (password == null) PDDocument.load(file, memory()) else PDDocument.load(file, password, memory())
 
-        /** One page per image, sized to the image with A4 width. */
-    fun imagesToPdf(images: List<Bitmap>, destination: File) {
-        if (images.isEmpty()) throw PdfException("There are no pages to save.")
-        PDDocument().use { document ->
-            for (image in images) {
+    /**
+     * One page per image, sized to the image with A4 width. [image] is asked for one at a time and each is
+     * recycled once its page is written, so only one is in memory. Returns how many were null and left out;
+     * when all were, nothing is written.
+     */
+    fun imagesToPdf(count: Int, destination: File, image: (Int) -> Bitmap?): Int {
+        var missing = 0
+        PDDocument(memory()).use { document ->
+            for (index in 0 until count) {
+                val image = image(index)
+                if (image == null) {
+                    missing++
+                    continue
+                }
                 val width = PDRectangle.A4.width
                 val height = width * image.height / image.width
                 val page = PDPage(PDRectangle(width, height))
@@ -186,9 +213,11 @@ object PdfEngine {
                 PDPageContentStream(document, page).use { stream ->
                     stream.drawImage(JPEGFactory.createFromImage(document, image, 0.85f), 0f, 0f, width, height)
                 }
+                image.recycle()
             }
-            document.save(destination)
+            if (missing < count) document.save(destination)
         }
+        return missing
     }
 
     /**
@@ -249,6 +278,9 @@ object PdfEngine {
         false
     }
 
+    /** True when the author lets readers who open [file] with [password] copy its text. */
+    fun allowsCopying(file: File, password: String): Boolean = load(file, password).use { it.currentAccessPermission.canExtractContent() }
+
     fun pageCount(file: File, password: String? = null): Int = load(file, password).use { it.numberOfPages }
 
     /**
@@ -271,7 +303,7 @@ object PdfEngine {
 
     /** Saves to a temporary file next to [destination], then puts it in place: [destination] is never half-written. */
     private fun saveReplacing(document: PDDocument, destination: File) {
-        val temp = File(destination.parentFile, "${destination.name}.${System.nanoTime()}.tmp")
+        val temp = destination.temporary()
         try {
             document.save(temp)
             if (!temp.renameTo(destination)) {
@@ -282,29 +314,86 @@ object PdfEngine {
         }
     }
 
-    fun search(file: File, query: String): List<SearchHit> {
-        val needle = query.trim()
+    /** The most places a search lists. */
+    const val MAX_HITS = 500
+
+    /** Where [query] is in the document, at most [MAX_HITS] places. Stops between pages when [isCancelled]. */
+    fun search(file: File, query: String, isCancelled: () -> Boolean = { false }): List<SearchHit> {
+        val needle = query.trim().replace(Regex("\\s+"), " ")
         if (needle.isEmpty()) return emptyList()
         val hits = mutableListOf<SearchHit>()
         PDDocument.load(file, memory()).use { document ->
-            val stripper = PDFTextStripper()
+            val reader = SearchText()
             for (index in 0 until document.numberOfPages) {
-                stripper.startPage = index + 1
-                stripper.endPage = index + 1
-                val text = stripper.getText(document).replace(Regex("\\s+"), " ")
+                if (isCancelled() || hits.size >= MAX_HITS) break
+                val text = reader.read(document, index)
                 var from = text.indexOf(needle, ignoreCase = true)
-                while (from >= 0 && hits.size < 200) {
+                while (from >= 0 && hits.size < MAX_HITS) {
                     // A little text before the match, from a word start: the match must stay inside the
                     // first lines of the result even at the largest text size.
                     var start = (from - 24).coerceAtLeast(0)
                     if (start > 0) text.indexOf(' ', start).let { if (it in 0 until from) start = it + 1 }
                     val end = (from + needle.length + 60).coerceAtMost(text.length)
-                    hits += SearchHit(index, (if (start > 0) "…" else "") + text.substring(start, end).trim() + (if (end < text.length) "…" else ""))
+                    val words = reader.glyphs(from, from + needle.length).mapNotNull { word(it, document.getPage(index)) }
+                    hits += SearchHit(index, (if (start > 0) "…" else "") + text.substring(start, end).trim() + (if (end < text.length) "…" else ""), words)
                     from = text.indexOf(needle, from + needle.length, ignoreCase = true)
                 }
             }
         }
         return hits
+    }
+
+    /** A page's text as it is searched (every run of white space is one space), and the glyphs that drew each letter. */
+    private class SearchText : PDFTextStripper() {
+        private class Letter(val run: Int, val glyphs: List<TextPosition>)
+
+        private val text = StringBuilder()
+        private val letters = ArrayList<Letter?>()
+        // The run being written: the glyphs of each of its letters, and which letter is next.
+        private var run = 0
+        private var glyphs: List<List<TextPosition>>? = null
+        private var next = 0
+
+        fun read(document: PDDocument, page: Int): String {
+            text.clear()
+            letters.clear()
+            startPage = page + 1
+            endPage = page + 1
+            writeText(document, object : java.io.Writer() {
+                override fun write(buffer: CharArray, offset: Int, length: Int) {
+                    for (i in offset until offset + length) {
+                        val letter = glyphs?.getOrNull(next++)?.let { Letter(run, it) }
+                        val space = buffer[i].isWhitespace()
+                        if (space && text.endsWith(' ')) continue
+                        text.append(if (space) ' ' else buffer[i])
+                        letters += letter
+                    }
+                }
+
+                override fun flush() = Unit
+                override fun close() = Unit
+            })
+            return text.toString()
+        }
+
+        override fun writeString(string: String, positions: MutableList<TextPosition>) {
+            val each = positions.flatMap { glyph -> glyph.unicode.orEmpty().map { listOf(glyph) } }
+            val drawn = positions.joinToString("") { it.unicode.orEmpty() }
+            glyphs = when (string) {
+                drawn -> each
+                // Right-to-left text is drawn from its end.
+                drawn.reversed() -> each.reversed()
+                else -> List(string.length) { positions }
+            }
+            run++
+            next = 0
+            super.writeString(string, positions)
+            glyphs = null
+        }
+
+        /** The glyphs of the letters from [from] to [to], for each run they are in. */
+        fun glyphs(from: Int, to: Int): List<List<TextPosition>> =
+            letters.subList(from, to).filterNotNull().groupBy { it.run }.values.map { run -> run.flatMap { it.glyphs }.distinct() }
     }
 
     // endregion
@@ -317,9 +406,10 @@ object PdfEngine {
         }
     }
 
+    /** Deletes pages with everything that belongs or leads to them (marks, fields, bookmarks, links), so none of it stays in the file. */
     fun delete(file: File, pages: Collection<Int>) = edit(file) { document ->
         if (pages.size >= document.numberOfPages) throw PdfException("A document needs at least one page.")
-        pages.sortedDescending().forEach { document.removePage(it) }
+        LeftOutPages(document, pages.toSet()).remove()
     }
 
     fun duplicate(file: File, pages: Collection<Int>) = edit(file) { document ->
@@ -329,20 +419,40 @@ object PdfEngine {
             // importPage appends; move the copy to sit right after its original.
             document.pages.remove(copy)
             document.pages.insertAfter(copy, original)
+            copyAnnotations(document, original.cosObject, copy.cosObject)
         }
     }
 
-    fun move(file: File, from: Int, to: Int) = edit(file) { document ->
-        if (from == to || from !in 0 until document.numberOfPages || to !in 0 until document.numberOfPages) return@edit
-        val page = document.getPage(from)
-        val target = document.getPage(to)
-        document.pages.remove(page)
-        if (to > from) document.pages.insertAfter(page, target) else document.pages.insertBefore(page, target)
+    /** Moves [pages] together, in their order: the first of them becomes page [to] of the result. */
+    fun move(file: File, pages: Collection<Int>, to: Int) = edit(file) { document ->
+        val moved = pages.filter { it in 0 until document.numberOfPages }.sorted()
+        val others = (0 until document.numberOfPages) - moved.toSet()
+        if (moved.isEmpty() || others.isEmpty()) return@edit
+        val place = to.coerceIn(0, others.size)
+        val before = if (place > 0) document.getPage(others[place - 1]) else null
+        val first = document.getPage(others[0])
+        val leaving = moved.map { document.getPage(it) }
+        leaving.forEach { page ->
+            // Its new place in the page tree may hand down other fonts or another size.
+            ownAttributes(page.cosObject)
+            document.pages.remove(page)
+        }
+        leaving.fold(before) { last, page ->
+            if (last == null) document.pages.insertBefore(page, first) else document.pages.insertAfter(page, last)
+            page
+        }
     }
 
+    /** Adds a blank page that looks the size its neighbour does, turned and cropped as that is. */
     fun addBlankPage(file: File, after: Int) = edit(file) { document ->
         val neighbor = document.getPage(after.coerceIn(0, document.numberOfPages - 1))
-        document.pages.insertAfter(PDPage(neighbor.mediaBox), neighbor)
+        val frame = PageFrame(neighbor)
+        val page = PDPage(PDRectangle(frame.width, frame.height))
+        // Said outright: a page without them takes them from the page tree.
+        page.cropBox = page.mediaBox
+        page.rotation = 0
+        neighbor.cosObject.getDictionaryObject(COSName.USER_UNIT)?.let { page.cosObject.setItem(COSName.USER_UNIT, it) }
+        document.pages.insertAfter(page, neighbor)
     }
 
     /**
@@ -461,19 +571,51 @@ object PdfEngine {
 
     /**
      * Places an image (a signature, initials, a mark, or typed text rendered to a bitmap) as a `Stamp`
-     * annotation whose appearance is the image. `rect` is in page fractions.
+     * annotation whose appearance is the image. `rect` is in page fractions. For typed text, [typed] is kept
+     * in the mark so it can be edited later.
      */
-    fun stamp(file: File, pageIndex: Int, image: Bitmap, rect: RectF) = edit(file) { document ->
+    fun stamp(file: File, pageIndex: Int, image: Bitmap, rect: RectF, typed: TypedText? = null) = edit(file) { document ->
         val frame = PageFrame(document.getPage(pageIndex))
         val w = rect.width() * frame.width
         val h = rect.height() * frame.height
         val picture = LosslessFactory.createFromImage(document, image)
         AnnotationWriter.add(document, pageIndex, "Stamp", rect.left * frame.width, frame.height - rect.bottom * frame.height, w, h, configure = { dict, _ ->
             dict.setName(COSName.NAME, "PDFoundry")
+            typed?.write(dict)
         }) { stream ->
             stream.drawImage(picture, 0f, 0f, w, h)
         }
     }
+
+    /** Changes the typed text of the mark [id]: the same mark, with a new picture and a new size on the page. */
+    fun updateText(file: File, pageIndex: Int, id: String, typed: TypedText) = edit(file) { document ->
+        val page = document.getPage(pageIndex)
+        val annotation = ownAnnotation(document, page, id) ?: throw PdfException("This text is no longer in the document.")
+        val frame = PageFrame(page)
+        val old = annotation.rectangle?.let { frame.fractions(it) }
+        val dict = annotation.cosObject
+        if (old == null || !Annotations.isMovable(annotation) || TypedText.of(dict, Annotations.kind(annotation), 0f) == null) throw PdfException("This text can't be changed.")
+        val drawn = typed.picture(frame.width * TEXT_WIDTH)
+        val w = drawn.width / frame.width
+        val h = drawn.height / frame.height
+        // It stays where its first line begins: at the left, or at the right for right-to-left text.
+        val left = (if (typed.rightToLeft) old.right - w else old.left).coerceIn(0f, (1f - w).coerceAtLeast(0f))
+        val top = old.top.coerceIn(0f, (1f - h).coerceAtLeast(0f))
+        // Text from the iPhone is FreeText with a font of its own, which would no longer match.
+        dict.setName(COSName.SUBTYPE, "Stamp")
+        listOf("DA", "DS", "RC", "Q", "RD", "BS").forEach { dict.removeItem(COSName.getPDFName(it)) }
+        dict.setName(COSName.NAME, "PDFoundry")
+        typed.write(dict)
+        val picture = LosslessFactory.createFromImage(document, drawn.image)
+        annotation.rectangle = frame.userRect(RectF(left, top, left + w, top + h))
+        annotation.appearance = PDAppearanceDictionary().apply {
+            setNormalAppearance(AnnotationWriter.appearance(document, frame, drawn.width, drawn.height) { it.drawImage(picture, 0f, 0f, drawn.width, drawn.height) })
+        }
+        annotation.setModifiedDate(java.util.Calendar.getInstance())
+    }
+
+    /** The widest typed text may be, as a fraction of the page; longer lines are broken. */
+    const val TEXT_WIDTH = 0.9f
 
     /**
      * One drawing becomes `Ink` annotations: strokes drawn one after another with the same pen share one
@@ -488,11 +630,7 @@ object PdfEngine {
         }
         for (run in runs) {
             val pen = run.first()
-            // A tap leaves a single point; draw a dot-sized segment so it still shows.
-            val paths = run.map { stroke ->
-                val points = if (stroke.points.size == 1) stroke.points + PagePoint(stroke.points[0].x + 0.0005f, stroke.points[0].y) else stroke.points
-                points.map { frame.point(it) }
-            }
+            val paths = run.map { stroke -> stroke.visiblePoints().map { frame.point(it) } }
             val lineWidth = pen.width * frame.width
             val pad = lineWidth / 2 + 1f
             val all = paths.flatten()
@@ -541,8 +679,6 @@ object PdfEngine {
     fun words(file: File, pageIndex: Int): List<TextWord> = PDDocument.load(file, memory()).use { document ->
         if (pageIndex !in 0 until document.numberOfPages) return@use emptyList()
         val page = document.getPage(pageIndex)
-        val box = page.cropBox
-        val rotation = ((page.rotation % 360) + 360) % 360
         val found = mutableListOf<TextWord>()
         val stripper = object : PDFTextStripper() {
             // The word being collected. It carries over between calls: the stripper may hand over a whole
@@ -550,7 +686,7 @@ object PdfEngine {
             var current = mutableListOf<TextPosition>()
 
             fun flush() {
-                if (current.isNotEmpty()) word(current)?.let { found += it }
+                if (current.isNotEmpty()) word(current, page)?.let { found += it }
                 current = mutableListOf()
             }
 
@@ -590,47 +726,6 @@ object PdfEngine {
                 val offLine = kotlin.math.abs((b.translateX - a.translateX) * upX + (b.translateY - a.translateY) * upY)
                 return offLine <= size * 0.5f && gap <= size * 0.18f && gap >= -size
             }
-
-            private fun word(positions: List<TextPosition>): TextWord? {
-                var minX = Float.MAX_VALUE
-                var minY = Float.MAX_VALUE
-                var maxX = -Float.MAX_VALUE
-                var maxY = -Float.MAX_VALUE
-                var downX = 0f
-                var downY = 0f
-                for (position in positions) {
-                    // The text rendering matrix, in PDF space measured from the crop box's lower-left corner.
-                    val matrix = position.textMatrix
-                    val originX = matrix.translateX
-                    val originY = matrix.translateY
-                    // "Up" for this glyph; its length is the font size in points.
-                    var upX = matrix.shearX
-                    var upY = matrix.scaleY
-                    val size = kotlin.math.hypot(upX, upY)
-                    if (size <= 0f) continue
-                    upX /= size
-                    upY /= size
-                    val advanceX = position.endX - originX
-                    val advanceY = position.endY - originY
-                    val ascent = size * 0.78f
-                    val descent = size * 0.22f
-                    for ((x, y) in listOf(
-                        originX - upX * descent to originY - upY * descent,
-                        originX + upX * ascent to originY + upY * ascent,
-                        originX + advanceX - upX * descent to originY + advanceY - upY * descent,
-                        originX + advanceX + upX * ascent to originY + advanceY + upY * ascent
-                    )) {
-                        minX = minOf(minX, x); maxX = maxOf(maxX, x)
-                        minY = minOf(minY, y); maxY = maxOf(maxY, y)
-                    }
-                    downX -= upX
-                    downY -= upY
-                }
-                if (maxX <= minX || maxY <= minY) return null
-                // To the unrotated crop box measured from its top-left, then to the page as displayed.
-                val rect = displayed(RectF(minX, box.height - maxY, maxX, box.height - minY), box.width, box.height, rotation)
-                return TextWord(positions.joinToString("") { it.unicode.orEmpty() }, rect, lowerEdge(downX, -downY, rotation))
-            }
         }
         // Keep the document's own order: sorting by position would read across the gutter of a two-column page.
         stripper.sortByPosition = false
@@ -639,6 +734,50 @@ object PdfEngine {
         stripper.getText(document)
         stripper.flush()
         found
+    }
+
+    /** The glyphs of a word (or of part of one) as a word, with its place on [page]. */
+    private fun word(positions: List<TextPosition>, page: PDPage): TextWord? {
+        val box = page.cropBox
+        val rotation = ((page.rotation % 360) + 360) % 360
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        var downX = 0f
+        var downY = 0f
+        for (position in positions) {
+            // The text rendering matrix, in PDF space measured from the crop box's lower-left corner.
+            val matrix = position.textMatrix
+            val originX = matrix.translateX
+            val originY = matrix.translateY
+            // "Up" for this glyph; its length is the font size in points.
+            var upX = matrix.shearX
+            var upY = matrix.scaleY
+            val size = kotlin.math.hypot(upX, upY)
+            if (size <= 0f) continue
+            upX /= size
+            upY /= size
+            val advanceX = position.endX - originX
+            val advanceY = position.endY - originY
+            val ascent = size * 0.78f
+            val descent = size * 0.22f
+            for ((x, y) in listOf(
+                originX - upX * descent to originY - upY * descent,
+                originX + upX * ascent to originY + upY * ascent,
+                originX + advanceX - upX * descent to originY + advanceY - upY * descent,
+                originX + advanceX + upX * ascent to originY + advanceY + upY * ascent
+            )) {
+                minX = minOf(minX, x); maxX = maxOf(maxX, x)
+                minY = minOf(minY, y); maxY = maxOf(maxY, y)
+            }
+            downX -= upX
+            downY -= upY
+        }
+        if (maxX <= minX || maxY <= minY) return null
+        // To the unrotated crop box measured from its top-left, then to the page as displayed.
+        val rect = displayed(RectF(minX, box.height - maxY, maxX, box.height - minY), box.width, box.height, rotation)
+        return TextWord(positions.joinToString("") { it.unicode.orEmpty() }, rect, lowerEdge(downX, -downY, rotation))
     }
 
     /** A rect in the unrotated crop box (points from its top-left) as fractions of the page as displayed. */
@@ -901,12 +1040,30 @@ object PdfEngine {
         stream.stroke()
     }
 
+    /**
+     * The mark [id] of [page], before it is changed. Up to version 1.3.2 a duplicated page shared its marks
+     * with the original: such a mark first becomes this page's own, so the other page's stays as it is.
+     */
+    private fun ownAnnotation(document: PDDocument, page: PDPage, id: String): PDAnnotation? {
+        val shared = page.annotation(id)?.cosObject ?: return null
+        val elsewhere = document.pages.any { other -> other.cosObject !== page.cosObject && other.cosObject.getDictionaryObject(COSName.ANNOTS).items().any { it === shared } }
+        if (elsewhere) {
+            val own = COSDictionary(shared).apply {
+                setItem(COSName.P, page.cosObject)
+                removeItem(COSName.getPDFName("Popup"))
+            }
+            val marks = page.cosObject.getDictionaryObject(COSName.ANNOTS).items()
+            page.cosObject.setItem(COSName.ANNOTS, COSArray().apply { marks.forEach { add(if (it === shared) own else it) } })
+        }
+        return page.annotation(id)
+    }
+
     /** Changes a comment's text; empty text deletes the comment. */
     fun updateComment(file: File, pageIndex: Int, id: String, text: String) {
         val words = text.trim()
         if (words.isEmpty()) return deleteMark(file, pageIndex, id)
         edit(file) { document ->
-            val annotation = document.getPage(pageIndex).annotation(id) ?: throw PdfException("This comment is no longer in the document.")
+            val annotation = ownAnnotation(document, document.getPage(pageIndex), id) ?: throw PdfException("This comment is no longer in the document.")
             if (Annotations.kind(annotation) != MarkKind.Comment) throw PdfException("This is not a comment.")
             annotation.contents = words
             annotation.setModifiedDate(java.util.Calendar.getInstance())
@@ -925,21 +1082,23 @@ object PdfEngine {
 
     private fun marksOf(page: PDPage): List<MarkInfo> {
         val frame = PageFrame(page)
-        return runCatching { page.annotations }.getOrDefault(emptyList()).mapIndexedNotNull { index, annotation ->
+        return runCatching { page.annotations }.getOrDefault(emptyList()).mapNotNull { annotation ->
             val kind = Annotations.kind(annotation)
             val rect = annotation.rectangle
             if (kind == MarkKind.Other || rect == null || annotation.isHidden || annotation.isNoView) null
-            else MarkInfo(idOf(annotation, index), kind, frame.fractions(rect), Annotations.isMovable(annotation))
+            else {
+                val shown = frame.fractions(rect)
+                val movable = Annotations.isMovable(annotation)
+                MarkInfo(idOf(annotation), kind, shown, movable, if (movable) TypedText.of(annotation.cosObject, kind, shown.height() * frame.height) else null)
+            }
         }
     }
 
     /** Every page's marks, by page index (pages without marks are left out). */
-    fun allMarks(file: File): Map<Int, List<MarkInfo>> = PDDocument.load(file, memory()).use { document ->
-        (0 until document.numberOfPages).mapNotNull { index -> marksOf(document.getPage(index)).takeIf { it.isNotEmpty() }?.let { index to it } }.toMap()
-    }
+    fun allMarks(file: File): Map<Int, List<MarkInfo>> = PDDocument.load(file, memory()).use { allMarks(it) }
 
-    /** The topmost mark at [x], [y] (page fractions), if any. */
-    fun markAt(file: File, pageIndex: Int, x: Float, y: Float): MarkInfo? = hit(marks(file, pageIndex), x, y)
+    internal fun allMarks(document: PDDocument): Map<Int, List<MarkInfo>> =
+        (0 until document.numberOfPages).mapNotNull { index -> marksOf(document.getPage(index)).takeIf { it.isNotEmpty() }?.let { index to it } }.toMap()
 
     /** The topmost of [marks] under the point, with a little slack for thin marks. */
     fun hit(marks: List<MarkInfo>, x: Float, y: Float, slack: Float = 0.01f): MarkInfo? =
@@ -952,7 +1111,7 @@ object PdfEngine {
      */
     fun moveMark(file: File, pageIndex: Int, id: String, rect: RectF) = edit(file) { document ->
         val page = document.getPage(pageIndex)
-        val annotation = page.annotation(id) ?: throw PdfException("This mark is no longer in the document.")
+        val annotation = ownAnnotation(document, page, id) ?: throw PdfException("This mark is no longer in the document.")
         if (!Annotations.isMovable(annotation)) throw PdfException("This mark can't be moved.")
         val frame = PageFrame(page)
         val old = annotation.rectangle ?: throw PdfException("This mark can't be moved.")
@@ -971,6 +1130,7 @@ object PdfEngine {
             dict.setItem(inkList, moved)
         }
         (dict.getDictionaryObject(COSName.L) as? COSArray)?.let { dict.setItem(COSName.L, mapped(it.toFloatArray())) }
+        TypedText.resized(dict, sx)
         annotation.rectangle = new
         annotation.setModifiedDate(java.util.Calendar.getInstance())
     }
@@ -993,9 +1153,11 @@ object PdfEngine {
      * The form fields on every page, one entry per widget, with where each is on the displayed page.
      * A document without a form, or with an XFA-only (dynamic) form, has none.
      */
-    fun fields(file: File): List<FormField> = PDDocument.load(file, memory()).use { document ->
-        val form = document.documentCatalog.acroForm ?: return@use emptyList()
-        if (form.xfaIsDynamic()) return@use emptyList()
+    fun fields(file: File): List<FormField> = PDDocument.load(file, memory()).use { fields(it) }
+
+    internal fun fields(document: PDDocument): List<FormField> {
+        val form = document.documentCatalog.acroForm ?: return emptyList()
+        if (form.xfaIsDynamic()) return emptyList()
         // Which page each widget is on: a widget's own /P entry is optional, so look at every page.
         val pageOf = HashMap<Any, Int>()
         document.pages.forEachIndexed { index, page ->
@@ -1029,13 +1191,15 @@ object PdfEngine {
                     onValue = (field as? com.tom_roush.pdfbox.pdmodel.interactive.form.PDButton)?.let { onValueOf(it, index) },
                     readOnly = field.isReadOnly,
                     widget = index,
+                    widgets = terminal.widgets.size,
                     labels = labels,
                     checked = (kind == FieldKind.Checkbox || kind == FieldKind.Radio) && checkedOf(widget),
-                    tooltip = runCatching { field.alternateFieldName }.getOrNull()
+                    tooltip = widget.cosObject.getString(COSName.TU) ?: runCatching { field.alternateFieldName }.getOrNull(),
+                    maxLength = (field as? com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField)?.let { maxLengthOf(it) }
                 )
             }
         }
-        found
+        return found
     }
 
     /**
@@ -1050,6 +1214,8 @@ object PdfEngine {
         if (field.isReadOnly) throw PdfException("This field can't be changed.")
         when (field) {
             is com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField -> {
+                val limit = maxLengthOf(field)
+                if (limit != null && value.codePointCount(0, value.length) > limit) throw PdfException("This field takes at most $limit characters.")
                 try {
                     field.setValue(value)
                 } catch (e: Exception) {

@@ -10,7 +10,8 @@
 #                 named PDFoundry-X.Y.Z-<os>-<arch>.<ext>; each is then started as a user would (the AppImages and
 #                 the x64 .deb under Xvfb, the installers installed, started and uninstalled; arm64 Windows on an
 #                 arm64 runner, package-windows-arm64)
-#       macos     the self-test on macOS, clippy and cargo test there, and a universal build (Apple silicon + Intel)
+#       macos     the self-test on macOS, clippy and cargo test there, and a universal build (Apple silicon + Intel),
+#                 which is then started (.github/scripts/smoke-mac.sh)
 #   - tag desktop-X.Y.Z, after all of the above: the macos job signs the Mac app with the Developer ID certificate,
 #     notarizes and staples it, and makes the dmg and the .app.tar.gz (Tauri's updater) (scripts/mac-package.sh).
 #     The release job signs the Mac, Windows and Linux update files and writes latest.json
@@ -35,6 +36,7 @@ on:
       - 'scripts/github-release.sh'
       - 'scripts/check-desktop-version.sh'
       - '.github/workflows/desktop.yml'
+      - '.github/scripts/smoke-mac.sh'
   pull_request:
     paths: *paths
   schedule:
@@ -65,7 +67,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      # package.json, tauri.conf.json, Cargo.toml and the Mac target agree; for a tag, also with the tag.
+      # package.json, tauri.conf.json and Cargo.toml agree; for a tag, also with the tag.
       - name: Versions
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -448,7 +450,7 @@ jobs:
           path: ${{ runner.temp }}/screenshots/*.png
           retention-days: 14
           if-no-files-found: warn
-      # The macOS-only Rust code (moving over from the native app, Finder's Open) is linted and tested here.
+      # The macOS-only Rust code (web view capture, Finder's Open) is linted and tested here.
       - name: clippy (macOS)
         working-directory: desktop/src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
@@ -511,6 +513,10 @@ jobs:
           for f in "PDFoundry-$v.dmg" "PDFoundry-$v-macos.app.tar.gz"; do
             [ -f "dist-mac/$f" ] || { echo "::error::dist-mac/$f is missing"; exit 1; }
           done
+
+      # The packaged app is started once, from the file the updater downloads, before the release job can publish it.
+      - name: Start the package
+        run: .github/scripts/smoke-mac.sh dist-mac/PDFoundry-*-macos.app.tar.gz desktop/out/ui/welcome.pdf
 
       - name: Remove signing keychain
         if: always()

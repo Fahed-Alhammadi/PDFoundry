@@ -67,7 +67,8 @@ struct SmallFeatureTests {
         let mark = try #require(page.annotations.first)
         let start = mark.bounds
         model.selectedAnnotation = AnnotationSelection(annotation: mark, page: page)
-        model.moveSelected(toViewRect: view.convert(start, from: page).offsetBy(dx: 30, dy: 0))
+        model.dragSelected(toViewRect: view.convert(start, from: page).offsetBy(dx: 30, dy: 0))
+        model.finishDrag()
         let moved = mark.bounds
         model.undo()
         #expect(mark.bounds == start)
@@ -94,7 +95,7 @@ struct SmallFeatureTests {
         let (model, _, _) = try await open()
         sign(model)
         model.undo()
-        model.pagesDidChange()
+        model.rotatePages([0], by: 90)
         #expect(!model.canRedo)
     }
 

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -22,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,42 +61,18 @@ fun CompressSheet(document: PickedDocument, password: String?, onDismiss: () -> 
             if (!started) store.release(listOf(document))
         }
     }
-    val before = remember(file) { file.length() }
+    // Read again once a change to it that is still being saved is in.
+    val before by produceState(file.length(), file) {
+        if (!document.temporary) store.syncForReading(file)
+        value = file.length()
+    }
 
     ModalBottomSheet(onDismissRequest = { if (!working) { made?.let(onDone) ?: onDismiss() } }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 20.dp)) {
-            Text("Compress", style = MaterialTheme.typography.titleLarge)
-            Text("${document.item.name} · ${formatSize(before)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(12.dp))
-            val result = made
-            if (result != null) {
-                Text("Saved “${result.nameWithoutExtension}” in Documents: ${formatSize(result.length())}, was ${formatSize(before)}.", style = MaterialTheme.typography.bodyLarge)
-                Spacer(Modifier.height(14.dp))
-                Button(onClick = { onDone(result) }, modifier = Modifier.fillMaxWidth()) { Text("Done") }
-                return@Column
-            }
-            Column(Modifier.selectableGroup()) {
-                CompressLevel.entries.forEach { option ->
-                    Row(
-                        Modifier.fillMaxWidth().selectable(selected = level == option, role = Role.RadioButton, enabled = !working) { level = option; problem = null }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = level == option, onClick = null)
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(option.label, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                if (option == CompressLevel.Smaller) "Pictures at 150 dpi. Good for reading on screen." else "Pictures at 100 dpi, lower quality. The smallest file.",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-            Text("Text, drawings, links, form fields and marks stay as they are. The original is not changed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-            problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp)) }
+        val result = made
+        SheetBody(actions = {
             Spacer(Modifier.height(14.dp))
-            Button(enabled = !working, modifier = Modifier.fillMaxWidth(), onClick = {
+            if (result != null) Button(onClick = { onDone(result) }, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+            else Button(enabled = !working, modifier = Modifier.fillMaxWidth(), onClick = {
                 working = true
                 started = true
                 problem = null
@@ -122,6 +98,34 @@ fun CompressSheet(document: PickedDocument, password: String?, onDismiss: () -> 
             }) {
                 if (working) CircularProgressIndicator(Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp) else Text("Compress")
             }
+        }) {
+            Text("Compress", style = MaterialTheme.typography.titleLarge)
+            Text("${document.item.name} · ${formatSize(before)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            if (result != null) {
+                Text("Saved “${result.nameWithoutExtension}” in Documents: ${formatSize(result.length())}, was ${formatSize(before)}.", style = MaterialTheme.typography.bodyLarge)
+                return@SheetBody
+            }
+            Column(Modifier.selectableGroup()) {
+                CompressLevel.entries.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected = level == option, role = Role.RadioButton, enabled = !working) { level = option; problem = null }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = level == option, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (option == CompressLevel.Smaller) "Pictures at 150 dpi. Good for reading on screen." else "Pictures at 100 dpi, lower quality. The smallest file.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            Text("Text, drawings, links, form fields and marks stay as they are. The original is not changed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+            problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp)) }
         }
     }
 }

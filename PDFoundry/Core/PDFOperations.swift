@@ -12,6 +12,8 @@ nonisolated enum PDFoundryError: LocalizedError, Equatable {
     case protectedSource(String)
     case changedElsewhere(String)
     case unreadableImage
+    case unreadablePage(Int)
+    case printingNotAllowed(String)
 
     var errorDescription: String? {
         switch self {
@@ -21,9 +23,11 @@ nonisolated enum PDFoundryError: LocalizedError, Equatable {
         case .nothingToSave: "There are no pages to save."
         case .alreadyProtected(let name): "“\(name)” is already protected with a password. To change it, open it, choose More › Remove Password, then protect it again."
         case .wrongPassword: "That password didn't work. Try again."
-        case .protectedSource(let name): "“\(name)” is password protected, so it can't be merged. Use More › Remove Password first."
+        case .protectedSource(let name): "“\(name)” is password protected, so its pages can't be added to another PDF. Use More › Remove Password first."
         case .changedElsewhere(let name): "“\(name)” was changed outside PDFoundry, so it wasn't protected. Open it to choose which version to keep."
         case .unreadableImage: "The pictures couldn't be read, so no PDF was made."
+        case .unreadablePage(let number): "Page \(number) couldn't be read, so nothing was saved. The file may be damaged."
+        case .printingNotAllowed(let name): "The owner of “\(name)” doesn't allow printing."
         case .limitedAccess(let name): "“\(name)” has restrictions set by its owner, so PDFoundry can't change it or copy its pages."
         }
     }
@@ -31,7 +35,7 @@ nonisolated enum PDFoundryError: LocalizedError, Equatable {
 
 /// A stamp annotation that paints an image (a signature or a freehand drawing) onto a page.
 /// PDFKit bakes the drawing into the annotation's appearance stream when the document is written.
-nonisolated final class ImageStampAnnotation: PDFAnnotation {
+nonisolated final class ImageStampAnnotation: PDFAnnotation, DrawsItself {
     private let cgImage: CGImage?
 
     init(image: CGImage, bounds: CGRect) {
@@ -42,6 +46,14 @@ nonisolated final class ImageStampAnnotation: PDFAnnotation {
     required init?(coder: NSCoder) {
         cgImage = nil
         super.init(coder: coder)
+    }
+
+    /// A page is copied with its annotations; PDFKit's own copy would have no picture.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        guard let cgImage else { return super.copy(with: zone) }
+        let copy = ImageStampAnnotation(image: cgImage, bounds: bounds)
+        Annotations.carryKeys(from: self, to: copy)
+        return copy
     }
 
     override func draw(with box: PDFDisplayBox, in context: CGContext) {
@@ -56,7 +68,45 @@ nonisolated final class ImageStampAnnotation: PDFAnnotation {
     }
 }
 
+/// Why a file couldn't be written.
+nonisolated enum WriteFailure: Equatable, Sendable {
+    /// The device or the drive is full.
+    case noSpace
+    /// The place doesn't let the file be changed.
+    case refused
+    /// Anything else, such as bytes that read back differently.
+    case other
+
+    init(_ error: Error?) {
+        let codes = Self.codes(error as NSError?)
+        if codes.contains(where: { $0 == (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError) || $0 == (NSPOSIXErrorDomain, Int(ENOSPC)) || $0 == (NSPOSIXErrorDomain, Int(EDQUOT)) }) {
+            self = .noSpace
+        } else if codes.contains(where: { domain, code in
+            (domain == NSCocoaErrorDomain && [NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError, NSFileReadNoPermissionError].contains(code))
+                || (domain == NSPOSIXErrorDomain && [Int(EACCES), Int(EPERM), Int(EROFS)].contains(code))
+        }) {
+            self = .refused
+        } else {
+            self = .other
+        }
+    }
+
+    /// The error's domain and code, and those of the errors under it.
+    private static func codes(_ error: NSError?) -> [(String, Int)] {
+        guard let error else { return [] }
+        return [(error.domain, error.code)] + codes(error.userInfo[NSUnderlyingErrorKey] as? NSError)
+    }
+}
+
 enum PDFOperations {
+    /// The document's bytes as they are saved, shared and copied: with its information, and with the password if there
+    /// is one.
+    static func data(of document: PDFDocument, password: String?) -> Data? {
+        FormFields.withoutSpokenNames(document) {
+            document.dataRepresentation(options: writeOptions(password: password)).map { keepingInfo(of: document, in: $0, password: password) }
+        }
+    }
+
     /// PDFKit leaves out the document's information (title, author, subject, keywords) when it writes a PDF that
     /// was read without an information dictionary, so a Document Info change to such a file would be lost. Such
     /// bytes are read once more (now with a dictionary) and written again with the information. Bytes that already
@@ -112,11 +162,17 @@ enum PDFOperations {
     /// by the app stopping can be put back at the next launch.
     nonisolated static func writeInPlace(_ data: Data, to url: URL, atomic: Bool = false, recovery: Recovery? = nil,
                                          write: ((Data, URL) throws -> Void)? = nil) -> Bool {
+        overwrite(url, with: data, atomic: atomic, recovery: recovery, write: write) == nil
+    }
+
+    /// The same, saying why the file wasn't written; nil when it was.
+    nonisolated static func overwrite(_ url: URL, with data: Data, atomic: Bool, recovery: Recovery?,
+                                      write: ((Data, URL) throws -> Void)? = nil) -> WriteFailure? {
         let folder = url.deletingLastPathComponent()
         // Atomic: a temporary file beside it, then swapped in, so the old file stays whole until the new one is.
         let writer = write ?? { data, url in try data.write(to: url, options: atomic ? .atomic : []) }
         let previous = atomic ? nil : try? Data(contentsOf: url)
-        if let free = availableSpace(on: folder), free < Int64(data.count) + 1_000_000 { return false }
+        if let free = availableSpace(on: folder), free < Int64(data.count) + 1_000_000 { return .noSpace }
         var record: Recovery.Record?
         if let recovery, let previous {
             // A copy kept on disk until the new bytes are verified. Without room for it (it may be on another volume)
@@ -135,14 +191,14 @@ enum PDFOperations {
             try writer(data, url)
         } catch {
             rollBack()
-            return false
+            return WriteFailure(error)
         }
         if !atomic, (try? Data(contentsOf: url)) != data {
             rollBack()
-            return false
+            return .other
         }
         if let record { recovery?.finish(record) }
-        return true
+        return nil
     }
 
     /// Free space on the volume of `folder` (or of its nearest existing parent), when the system says.
@@ -156,9 +212,9 @@ enum PDFOperations {
         return free
     }
 
-    /// Whether `url` is directly inside `folder`.
+    /// Whether `url` is inside `folder`, at any depth.
     nonisolated static func isInsideFolder(_ url: URL, _ folder: URL) -> Bool {
-        url.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path
+        url.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/")
     }
 
     /// Reads a document with full access: unprotected, or unlocked with a password that is its owner password.
@@ -177,22 +233,78 @@ enum PDFOperations {
     /// A copy of an unlocked document that is no longer encrypted. PDFKit writes an encrypted document encrypted
     /// again whatever the options say, so taking a password off means moving everything into a new document:
     /// the pages (with their annotations and form fields), the document's information and its outline.
-    nonisolated static func unencrypted(_ source: PDFDocument) -> PDFDocument {
+    nonisolated static func unencrypted(_ source: PDFDocument) throws -> PDFDocument {
         let result = PDFDocument()
-        for index in 0..<source.pageCount {
-            guard let page = source.page(at: index)?.copy() as? PDFPage else { continue }
-            result.insert(page, at: result.pageCount)
-        }
+        try copyPages(Array(0..<source.pageCount), of: source, into: result)
         result.documentAttributes = source.documentAttributes
-        // Not kept: links from one page to another and page labels. PDFKit writes a page moved or copied into another
-        // document with its links pointing at page 1, and setting the destination again doesn't survive the write
-        // either (tried); it has no API for page labels. Form fields are kept (PDFKit writes the form again).
+        // Not kept: page labels (PDFKit has no API for them). Form fields are kept (PDFKit writes the form again).
         if let outline = source.outlineRoot {
             let root = PDFOutline()
             copyOutline(outline, into: root, from: source, to: result)
             result.outlineRoot = root
         }
         return result
+    }
+
+    /// Where a link, or a form's button that goes to a page, leads inside its document; nil for anything else.
+    nonisolated static func linkDestination(of annotation: PDFAnnotation) -> PDFDestination? {
+        guard ["Link", "Widget"].contains(annotation.type ?? "") else { return nil }
+        return annotation.destination ?? (annotation.action as? PDFActionGoTo)?.destination
+    }
+
+    /// Makes a link or a button lead to `destination`.
+    nonisolated static func lead(_ annotation: PDFAnnotation, to destination: PDFDestination) {
+        if annotation.type == "Widget" {
+            annotation.action = PDFActionGoTo(destination: destination)
+        } else {
+            annotation.destination = destination
+        }
+    }
+
+    /// The page a link or button led to is gone: a link goes with it, a button stays as a field that leads nowhere.
+    nonisolated static func leadNowhere(_ annotation: PDFAnnotation, on page: PDFPage) {
+        if annotation.type == "Widget" {
+            annotation.action = nil
+        } else {
+            page.removeAnnotation(annotation)
+        }
+    }
+
+    /// Copies the pages at `indexes` of `source` to the end of `target`. Throws when a page can't be read, so none is
+    /// ever left out without a word, and when the task is cancelled.
+    ///
+    /// A copied link still leads to the page in `source`, and PDFKit would save it as leading to page 1. It is pointed
+    /// at the copy of that page; a link to a page that isn't copied is taken out.
+    nonisolated static func copyPages(_ indexes: [Int], of source: PDFDocument, into target: PDFDocument) throws {
+        let expected = target.pageCount + indexes.count
+        for copy in try copies(of: indexes, of: source) { target.insert(copy, at: target.pageCount) }
+        guard target.pageCount == expected else { throw PDFoundryError.writeFailed }
+    }
+
+    /// The copies themselves, for putting them into a document one by one.
+    nonisolated static func copies(of indexes: [Int], of source: PDFDocument) throws -> [PDFPage] {
+        var copies: [Int: PDFPage] = [:]
+        for index in indexes {
+            try Task.checkCancellation()
+            guard let page = source.page(at: index) else { throw PDFoundryError.unreadablePage(index + 1) }
+            // Where a link leads is read from the file only when asked for, and a copy can't do that any more.
+            for annotation in page.annotations { _ = linkDestination(of: annotation)?.page }
+            guard let copy = page.copy() as? PDFPage else { throw PDFoundryError.unreadablePage(index + 1) }
+            copies[index] = copy
+        }
+        for copy in copies.values {
+            for link in copy.annotations {
+                guard let destination = linkDestination(of: link), let page = destination.page else { continue }
+                if let newPage = copies[source.index(for: page)] {
+                    let moved = PDFDestination(page: newPage, at: destination.point)
+                    moved.zoom = destination.zoom
+                    lead(link, to: moved)
+                } else {
+                    leadNowhere(link, on: copy)
+                }
+            }
+        }
+        return indexes.compactMap { copies[$0] }
     }
 
     private nonisolated static func copyOutline(_ source: PDFOutline, into target: PDFOutline, from old: PDFDocument, to new: PDFDocument) {
@@ -220,39 +332,31 @@ enum PDFOperations {
         return withExtendedLifetime(document) { page.copy() as? PDFPage }
     }
 
-    /// Joins the given files, in order, into one new document.
-    static func merge(_ urls: [URL]) throws -> PDFDocument {
-        try merge(urls.map { (name: $0.deletingPathExtension().lastPathComponent, data: try? Data(contentsOf: $0)) })
+    /// Reads a document whose pages go into another one. Password-protected files and files with restrictions only are
+    /// refused: the other document may have no password, so it would carry their pages out unprotected.
+    nonisolated static func unprotected(_ data: Data?, name: String) throws -> PDFDocument {
+        do {
+            return try fullAccess(data, password: nil, name: name)
+        } catch PDFoundryError.locked, PDFoundryError.limitedAccess {
+            throw PDFoundryError.protectedSource(name)
+        }
     }
 
     /// Joins documents already read into memory, in order. A nil `data` is a file that couldn't be read.
-    static func merge(_ sources: [(name: String, data: Data?)]) throws -> PDFDocument {
+    nonisolated static func merge(_ sources: [(name: String, data: Data?)]) throws -> PDFDocument {
         let merged = PDFDocument()
         for (name, data) in sources {
-            // Password-protected files and files with restrictions only are refused: a merged file has no password,
-            // so it would carry their pages out unprotected.
-            let source: PDFDocument
-            do {
-                source = try fullAccess(data, password: nil, name: name)
-            } catch PDFoundryError.locked, PDFoundryError.limitedAccess {
-                throw PDFoundryError.protectedSource(name)
-            }
-            for index in 0..<source.pageCount {
-                guard let page = source.page(at: index)?.copy() as? PDFPage else { continue }
-                merged.insert(page, at: merged.pageCount)
-            }
+            let source = try unprotected(data, name: name)
+            try copyPages(Array(0..<source.pageCount), of: source, into: merged)
         }
         guard merged.pageCount > 0 else { throw PDFoundryError.nothingToSave }
         return merged
     }
 
-    /// Copies the pages at `indexes` into a new document.
+    /// Copies the pages at `indexes`, in document order, into a new document. Nothing of the other pages goes with them.
     nonisolated static func extract(_ indexes: [Int], from document: PDFDocument) throws -> PDFDocument {
         let result = PDFDocument()
-        for index in indexes.sorted() where index >= 0 && index < document.pageCount {
-            guard let page = document.page(at: index)?.copy() as? PDFPage else { continue }
-            result.insert(page, at: result.pageCount)
-        }
+        try copyPages(indexes.sorted().filter { $0 >= 0 && $0 < document.pageCount }, of: document, into: result)
         guard result.pageCount > 0 else { throw PDFoundryError.nothingToSave }
         return result
     }
@@ -268,21 +372,6 @@ enum PDFOperations {
         let sheet = size.width > size.height ? CGSize(width: paper.height, height: paper.width) : paper
         let scale = min(1, sheet.width / size.width, sheet.height / size.height)
         return CGSize(width: size.width * scale, height: size.height * scale)
-    }
-
-    /// Builds a document with one page per image (scans or photos). The pictures keep all their pixels. An image
-    /// that can't be made into a page is an error, so no page is ever left out without a word.
-    static func document(from images: [PlatformImage]) throws -> PDFDocument {
-        let result = PDFDocument()
-        for image in images {
-            let box = CGRect(origin: .zero, size: pageSize(forPicture: image.size))
-            guard box.width > 0, box.height > 0, let page = PDFPage(image: image, options: [.mediaBox: NSValue.platformRect(box)]) else {
-                throw PDFoundryError.unreadableImage
-            }
-            result.insert(page, at: result.pageCount)
-        }
-        guard result.pageCount > 0 else { throw PDFoundryError.nothingToSave }
-        return result
     }
 
     /// Stamps `image` onto `page`. `bounds` is in page space; the image is counter-rotated

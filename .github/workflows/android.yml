@@ -1,5 +1,5 @@
-# - Push to main / pull request touching android/: builds the debug app and runs the PDF engine
-#   tests on an emulator.
+# - Push to main / pull request touching android/: lint, the PDF engine tests on an emulator (debug build), and the
+#   release build (shrunk by R8, signed with a key made for that run) installed and used on the same emulator.
 # - Tag android-X.Y.Z (must match versionName), or a manual run with "upload" ticked: builds the
 #   signed bundle and uploads it to Google Play production, rolled out to everyone once Google's
 #   review passes. Version code = 1 + this workflow's run number (code 1 was uploaded by hand).
@@ -13,9 +13,9 @@ on:
   push:
     branches: [main]
     tags: ["android-[0-9]*"]
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: &paths ["android/**", ".github/workflows/android.yml", ".github/scripts/smoke-android.sh", ".github/scripts/test-android.sh"]
   pull_request:
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: *paths
   workflow_dispatch:
     inputs:
       upload:
@@ -27,13 +27,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to main never cancels a manual upload, and an upload is never cancelled half way.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,22 +44,42 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      # The release build needs a signature to be installed: a key made here and thrown away with the runner. The real
+      # one is only in the publish job.
+      - name: Throwaway signing key
+        working-directory: android
+        run: |
+          password="$(openssl rand -hex 16)"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/smoke.keystore" -storepass "$password" -alias smoke \
+            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=PDFoundry smoke test'
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=smoke\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/smoke.keystore" "$password" "$password" > keystore.properties
       - name: Build
         working-directory: android
-        run: ./gradlew :app:assembleDebug
+        run: ./gradlew :app:assembleDebug :app:assembleRelease
+      - name: Lint
+        working-directory: android
+        run: ./gradlew :app:lintDebug
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Engine tests on an emulator
+      - name: Engine tests, then the release build, on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           arch: x86_64
-          target: google_apis
+          # Android without Google's apps: they keep a new emulator busy for minutes, and PDFoundry does not need them.
+          target: default
+          # A phone of today: without a profile the screen is 320 x 640 pixels, and the tests touch points outside it.
+          profile: medium_phone
+          cores: 4
+          ram-size: 4096M
           working-directory: android
-          script: ./gradlew :app:connectedDebugAndroidTest
+          script: |
+            ../.github/scripts/test-android.sh
+            ../.github/scripts/smoke-android.sh app/build/outputs/apk/release/app-release.apk
 
   publish:
     needs: test

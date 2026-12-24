@@ -8,12 +8,27 @@ import type { PDFDict, PDFRef } from '@cantoo/pdf-lib';
 export type OutlineEntry = { title: string; page: number | null; items: OutlineEntry[] };
 
 type RawEntry = { title: string; dest: string | unknown[] | null; items: RawEntry[] };
-/** What `readOutline` needs of a pdf.js document. */
-export type OutlineSource = {
-  getOutline(): Promise<RawEntry[] | null>;
+/** What finding a destination's page needs of a pdf.js document. */
+export type DestinationSource = {
   getDestination(id: string): Promise<unknown[] | null>;
   getPageIndex(ref: { num: number; gen: number }): Promise<number>;
 };
+/** What `readOutline` needs of it. */
+export type OutlineSource = DestinationSource & { getOutline(): Promise<RawEntry[] | null> };
+
+/** The page (0-based) a destination goes to, with the destination itself (a named one looked up). Null when it goes nowhere in this file. */
+export async function findDestination(doc: DestinationSource, dest: string | unknown[] | null): Promise<{ page: number; dest: unknown[] } | null> {
+  try {
+    const explicit = typeof dest === 'string' ? await doc.getDestination(dest) : dest;
+    if (!Array.isArray(explicit)) return null;
+    const target = explicit[0];
+    if (Number.isInteger(target)) return { page: target as number, dest: explicit }; // some files give the page number itself
+    if (target && typeof target === 'object' && 'num' in target) return { page: await doc.getPageIndex(target as { num: number; gen: number }), dest: explicit };
+  } catch {
+    // a destination that does not resolve
+  }
+  return null;
+}
 
 /** Deeper than this is not shown (a broken file could nest forever). */
 const MAX_DEPTH = 12;
@@ -25,21 +40,10 @@ export async function readOutline(doc: OutlineSource): Promise<OutlineEntry[]> {
   } catch {
     return [];
   }
-  const page = async (dest: RawEntry['dest']): Promise<number | null> => {
-    try {
-      const explicit = typeof dest === 'string' ? await doc.getDestination(dest) : dest;
-      const target = Array.isArray(explicit) ? explicit[0] : null;
-      if (Number.isInteger(target)) return target as number; // some files give the page number itself
-      if (target && typeof target === 'object' && 'num' in target) return await doc.getPageIndex(target as { num: number; gen: number });
-    } catch {
-      // a destination that does not resolve
-    }
-    return null;
-  };
   const walk = async (entries: RawEntry[], depth: number): Promise<OutlineEntry[]> =>
     Promise.all(entries.map(async (e) => ({
       title: (e.title ?? '').replace(/\s+/g, ' ').trim() || 'Untitled',
-      page: await page(e.dest),
+      page: (await findDestination(doc, e.dest))?.page ?? null,
       items: depth < MAX_DEPTH && Array.isArray(e.items) ? await walk(e.items, depth + 1) : [],
     })));
   return Array.isArray(raw) ? walk(raw, 0) : [];

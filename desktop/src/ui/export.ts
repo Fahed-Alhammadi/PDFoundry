@@ -37,6 +37,8 @@ export async function exportImages(source: { name: string; path: string; bytes: 
   const name = title(source.name);
   return new Promise((resolve) => {
     let saved: string[] | null = null;
+    let cancelled = false;
+    let working = false;
     let all = true;
     let format: ExportFormat = 'png';
     let dpi: 150 | 300 = 150;
@@ -54,12 +56,14 @@ export async function exportImages(source: { name: string; path: string; bytes: 
     const go = button('Export', async () => {
       const chosen = exportPages(all, ranges.value, count);
       if ('error' in chosen) return;
-      go.disabled = true;
+      working = true;
+      update();
       try {
-        const folder = await api.pickFolder();
-        if (!folder) return;
+        const folder = await api.pickFolder('Choose a Folder for the Pictures');
+        if (!folder || cancelled) return;
         const names = exportNames(name, chosen.pages, count, format).map((n) => n.replace(/\.(png|jpg)$/, ''));
         const taken = await api.partsExisting(folder, names, format);
+        if (cancelled) return;
         let keepBoth = false;
         if (taken.length) {
           const answer = await choose(
@@ -77,7 +81,10 @@ export async function exportImages(source: { name: string; path: string; bytes: 
             const batch = chosen.pages.slice(start, start + 4);
             status.textContent = `Exporting page ${Math.min(start + batch.length, chosen.pages.length)} of ${chosen.pages.length}…`;
             const parts = [];
-            for (const [i, index] of batch.entries()) parts.push({ name: names[start + i], bytes: await picture(doc, index, dpi, format) });
+            for (const [i, index] of batch.entries()) {
+              parts.push({ name: names[start + i], bytes: await picture(doc, index, dpi, format) });
+              if (cancelled) return toast(`Export stopped. ${written.length ? `${written.length === 1 ? '1 picture was' : `${written.length} pictures were`} already saved in “${folderName(folder)}”.` : 'No pictures were saved.'}`);
+            }
             written.push(...(await api.saveParts(folder, parts, keepBoth, [source.path], format)));
           }
         } finally {
@@ -87,15 +94,16 @@ export async function exportImages(source: { name: string; path: string; bytes: 
         toast(`Saved ${written.length === 1 ? '1 picture' : `${written.length} pictures`} in “${folderName(folder)}”.`);
         d.close();
       } catch (e) {
-        toast(message(e), true);
+        if (!cancelled) toast(message(e), true);
       } finally {
+        working = false;
         update();
       }
     }, 'primary');
     const update = () => {
       const chosen = exportPages(all, ranges.value, count);
       ranges.disabled = all;
-      go.disabled = 'error' in chosen;
+      go.disabled = working || 'error' in chosen;
       status.classList.toggle('error', 'error' in chosen);
       status.textContent = 'error' in chosen ? chosen.error : `Makes ${chosen.pages.length === 1 ? '1 picture' : `${chosen.pages.length} pictures`}.`;
     };
@@ -112,7 +120,12 @@ export async function exportImages(source: { name: string; path: string; bytes: 
         radio('dpi', 150 as const, 'Screen (150 dpi)', () => dpi, (v) => (dpi = v)),
         radio('dpi', 300 as const, 'Print (300 dpi)', () => dpi, (v) => (dpi = v))),
       status,
-    ], [button('Cancel', () => d.close()), go], { onClose: () => resolve(saved) });
+    ], [button('Cancel', () => d.close()), go], {
+      onClose: () => {
+        cancelled = true;
+        resolve(saved);
+      },
+    });
     d.el.classList.add('export');
     update();
   });

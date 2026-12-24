@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -31,8 +34,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.pdfoundry.app.data.PdfEngine
 import io.pdfoundry.app.data.UnlockResult
@@ -43,6 +48,31 @@ import java.io.File
 
 /** Shown before a file is protected, word for word on every platform. */
 const val PasswordWarning = "If you forget the password, the file can't be opened, and it can't be recovered."
+
+const val WrongPassword = "That password didn't work. Try again."
+
+/** The file could not be opened for another reason than its password. */
+const val OpenProblem = "The document couldn't be opened. Make sure this device has free space, then try again."
+
+/** A field for a password, with a button that shows what is typed. The keyboard's action button is [imeAction]. */
+@Composable
+fun PasswordField(
+    value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, label: String = "Password", problem: String? = null,
+    imeAction: ImeAction = ImeAction.Done, onDone: () -> Unit = {}
+) {
+    var shown by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value, onValueChange, label = { Text(label) }, singleLine = true,
+        isError = problem != null, supportingText = { if (problem != null) Text(problem) },
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = { shown = !shown }) { Icon(if (shown) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (shown) "Hide password" else "Show password") }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = imeAction),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        modifier = modifier
+    )
+}
 
 /** True when Protect may go ahead: both fields hold the same, non-empty password. */
 fun canProtect(password: String, confirm: String): Boolean = password.isNotEmpty() && password == confirm
@@ -55,7 +85,6 @@ fun canProtect(password: String, confirm: String): Boolean = password.isNotEmpty
 fun ProtectDialog(name: String, onDismiss: () -> Unit, onProtect: (String) -> Unit) {
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    val secret = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
     val field = remember { FocusRequester() }
     LaunchedEffect(Unit) { field.requestFocus() }
     KeyboardSafeAlertDialog(
@@ -68,13 +97,11 @@ fun ProtectDialog(name: String, onDismiss: () -> Unit, onProtect: (String) -> Un
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("“$name” will need this password to open.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = secret, modifier = Modifier.fillMaxWidth().focusRequester(field))
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    confirm, { confirm = it }, label = { Text("Confirm") }, singleLine = true,
-                    isError = confirm.isNotEmpty() && confirm != password,
-                    supportingText = { if (confirm.isNotEmpty() && confirm != password) Text("The passwords don't match.") },
-                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = secret, modifier = Modifier.fillMaxWidth()
+                PasswordField(password, { password = it }, Modifier.fillMaxWidth().focusRequester(field), imeAction = ImeAction.Next)
+                PasswordField(
+                    confirm, { confirm = it }, Modifier.fillMaxWidth(), label = "Confirm",
+                    problem = if (confirm.isNotEmpty() && confirm != password) "The passwords don't match." else null,
+                    onDone = { if (canProtect(password, confirm)) onProtect(password) }
                 )
                 Row(verticalAlignment = Alignment.Top) {
                     Icon(Icons.Filled.Warning, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
@@ -98,37 +125,36 @@ fun UnlockDialog(name: String, file: File, onDismiss: () -> Unit, onUnlocked: (S
     var problem by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    AlertDialog(
+    val field = remember { FocusRequester() }
+    LaunchedEffect(Unit) { field.requestFocus() }
+    fun check() {
+        if (password.isEmpty() || checking) return
+        checking = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { PdfEngine.access(file, password) }.getOrNull() }
+            checking = false
+            when (result) {
+                UnlockResult.Full -> onUnlocked(password)
+                UnlockResult.Limited -> { problem = "This password only opens the file for reading. Enter its owner password."; password = "" }
+                UnlockResult.Wrong -> { problem = WrongPassword; password = "" }
+                null -> problem = OpenProblem
+            }
+        }
+    }
+    KeyboardSafeAlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Filled.Lock, null) },
         title = { Text("Enter the password") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("“$name” is protected with a password.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    password, { password = it; problem = null }, label = { Text("Password") }, singleLine = true,
-                    isError = problem != null, supportingText = { problem?.let { Text(it) } },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                PasswordField(password, { password = it; problem = null }, Modifier.fillMaxWidth().focusRequester(field), problem = problem, onDone = { check() })
                 if (checking) CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.CenterHorizontally), strokeWidth = 2.dp)
             }
         },
         confirmButton = {
-            TextButton(enabled = password.isNotEmpty() && !checking, onClick = {
-                checking = true
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) { runCatching { PdfEngine.access(file, password) }.getOrDefault(UnlockResult.Wrong) }
-                    checking = false
-                    when (result) {
-                        UnlockResult.Full -> onUnlocked(password)
-                        UnlockResult.Limited -> { problem = "This password only opens the file for reading. Enter its owner password."; password = "" }
-                        UnlockResult.Wrong -> { problem = "That password didn't work. Try again."; password = "" }
-                    }
-                }
-            }) { Text("Continue") }
+            TextButton(enabled = password.isNotEmpty() && !checking, onClick = { check() }) { Text("Continue") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

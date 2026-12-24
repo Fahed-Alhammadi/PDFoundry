@@ -9,16 +9,25 @@
 // Annotations PDFoundry makes carry `/PDFoundry true` and an /NM of `pdfoundry-<uuid>`; either one marks them as ours.
 import { PDFArray, PDFBool, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString } from '@cantoo/pdf-lib';
 import type { PDFDocument, PDFOperator, PDFPage } from '@cantoo/pdf-lib';
-import { displayedRect } from './geometry.ts';
+import { displayedRect, displayedSize } from './geometry.ts';
 import type { PageRect, UserBox } from './geometry.ts';
 
 export type MarkKind = 'highlight' | 'underline' | 'strikethrough' | 'ink' | 'stamp' | 'rectangle' | 'ellipse' | 'line' | 'arrow' | 'comment';
-/** A mark on a page, as the reader sees it. `rect` is on the displayed page (fractions from the top-left). */
-export type MarkInfo = { id: string; kind: MarkKind; rect: PageRect; movable: boolean };
+export const TEXT_COLOURS = ['black', 'blue', 'red'] as const;
+/** Text the user typed: what it says, its size in points and its colour. */
+export type TypedText = { text: string; size: number; color: (typeof TEXT_COLOURS)[number] };
+/**
+ * A mark on a page, as the reader sees it. `rect` is on the displayed page (fractions from the top-left). `typed`:
+ * the mark is typed text that can be edited.
+ */
+export type MarkInfo = { id: string; kind: MarkKind; rect: PageRect; movable: boolean; typed?: TypedText };
 
 const OURS = PDFName.of('PDFoundry');
 const NM = PDFName.of('NM');
 const PREFIX = 'pdfoundry-';
+/** Typed text keeps its size (a number) and colour (a name) beside its /Contents, in all three apps. */
+const TEXT_SIZE = PDFName.of('PDFoundryTextSize');
+const TEXT_COLOUR = PDFName.of('PDFoundryTextColor');
 /** Annotation flag: print it (PDF 32000 table 165). */
 const PRINT = 4;
 
@@ -53,7 +62,8 @@ export function kindOf(dict: PDFDict): MarkKind | null {
     case 'Underline': return 'underline';
     case 'StrikeOut': return 'strikethrough';
     case 'Ink': return 'ink';
-    case 'Stamp': return 'stamp';
+    case 'Stamp':
+    case 'FreeText': return 'stamp'; // text typed on the iPhone and in other apps
     case 'Square': return 'rectangle';
     case 'Circle': return 'ellipse';
     case 'Text': return 'comment';
@@ -99,14 +109,32 @@ export function pageMarks(doc: PDFDocument, page: PDFPage): { ref: PDFRef | unde
   return out;
 }
 
+/** The entries that make a mark typed text. */
+export function typedEntries(typed: TypedText): Record<string, unknown> {
+  return { Contents: PDFHexString.fromText(typed.text), PDFoundryTextSize: typed.size, PDFoundryTextColor: typed.color };
+}
+
+/**
+ * The typed text of a PDFoundry mark `height` points tall on the displayed page. Marks from before the size and
+ * colour were kept give a size worked out from their height.
+ */
+function typedOf(dict: PDFDict, kind: MarkKind, height: number): TypedText | undefined {
+  const value = text(dict.lookup(PDFName.of('Contents')))?.replace(/\r\n?/g, '\n');
+  if (kind !== 'stamp' || !isOurs(dict) || !value?.trim()) return undefined;
+  const size = dict.lookup(TEXT_SIZE);
+  const color = dict.lookup(TEXT_COLOUR);
+  const name = color instanceof PDFName ? color.decodeText() : text(color);
+  const guess = Math.min(72, Math.max(6, Math.round(height / value.split('\n').length / 1.3)));
+  return { text: value, size: size instanceof PDFNumber && size.asNumber() > 0 ? size.asNumber() : guess, color: TEXT_COLOURS.find((c) => c === name) ?? 'black' };
+}
+
 /** The marks on a page, for the reader. */
 export function marksOf(doc: PDFDocument, page: PDFPage): MarkInfo[] {
-  return pageMarks(doc, page).map(({ ref, dict, kind, at }) => ({
-    id: markId(dict, ref, at),
-    kind,
-    rect: displayedRect(page, rectOf(dict)),
-    movable: isMovable(dict),
-  }));
+  return pageMarks(doc, page).map(({ ref, dict, kind, at }) => {
+    const rect = displayedRect(page, rectOf(dict));
+    const typed = typedOf(dict, kind, rect.height * displayedSize(page).height);
+    return { id: markId(dict, ref, at), kind, rect, movable: isMovable(dict), ...(typed ? { typed } : {}) };
+  });
 }
 
 export type NewAnnotation = {
@@ -119,6 +147,8 @@ export type NewAnnotation = {
   resources?: Record<string, unknown>;
   /** Further entries of the annotation dictionary (/C, /QuadPoints, /InkList, …). */
   entries?: Record<string, unknown>;
+  /** The id to go on with, for a mark that takes the place of another. */
+  id?: string;
 };
 
 /** Adds a tagged annotation with its appearance to a page. Returns its id. */
@@ -137,6 +167,7 @@ export function addAnnotation(doc: PDFDocument, page: PDFPage, a: NewAnnotation)
   }) as PDFDict;
   dict.set(PDFName.of('AP'), doc.context.obj({ N: doc.context.register(ap) }));
   tag(dict);
+  if (a.id !== undefined) dict.set(NM, PDFHexString.fromText(a.id));
   appendAnnot(doc, page, doc.context.register(dict));
   return text(dict.lookup(NM))!;
 }
@@ -170,6 +201,9 @@ export function relocate(doc: PDFDocument, dict: PDFDict, box: UserBox): void {
       return points instanceof PDFArray ? map(numbersOf(points)) : [];
     })));
   }
+  // Typed text made larger or smaller by its corner has another size when it is edited next.
+  const size = dict.lookup(TEXT_SIZE);
+  if (size instanceof PDFNumber && Math.abs(sx - 1) > 1e-3) dict.set(TEXT_SIZE, PDFNumber.of(Math.round(size.asNumber() * sx * 10) / 10));
   setNumbers(doc, dict, 'Rect', [box.x, box.y, box.x + box.width, box.y + box.height]);
   dict.set(PDFName.of('M'), PDFString.fromDate(new Date()));
 }

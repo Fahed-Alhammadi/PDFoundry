@@ -1,21 +1,7 @@
-Easier to find, safer saving and new tools:
+Easier to find and easier to use:
 • Every Markup, Fill & Sign and Pages tool is on screen with its name.
-• A new sample document to try things on: text, a form, a scanned page and a table of contents.
-• Sign with a picture: choose a photo or image of your signature or initials. The paper is removed automatically.
-• If another app or device changed the file, PDFoundry asks before saving: Save a Copy, Reload or Replace.
-• An interrupted save can be undone at the next launch.
-• Redo, next to Undo.
-• Contents (More menu): jump through the PDF's table of contents.
-• Document Info (More menu): see file details and edit title, author, subject and keywords.
-• Pin documents to the top of the Documents list.
-• Crop pages in the page organizer.
-• A new About screen, with the license and these notes readable offline.
-• Fixed: Contents led to the wrong page after Redact or Make Searchable.
-• Fixed: Make Searchable could not be started for a scanned page that was on screen.
-• PDFs made from photos and scans have normal page sizes.
-• Settings lists your saved initials next to your signatures.
-• Fixed: pages extracted from a protected PDF keep its password.
-• Fixed: Compress could crash on a damaged PDF.
-• Fixed: Black and Blue change the whole signature, also after you have drawn it.
-• Fixed: a signature or text you place follows your finger exactly.
-• Fixed: title and author set in Document Info are kept when you save.
+• In Pages, move several pages at once, undo changes, and add pages from another PDF, photos or a scan.
+• Text you add can have several lines, a size and a color, and you can edit it after placing it.
+• Tap the page counter to go to a page. A document opens again on the page you last read.
+• Share and Print ask about redaction boxes that are not applied yet.
+Bug fixes and performance improvements.

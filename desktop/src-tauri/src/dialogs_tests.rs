@@ -52,10 +52,7 @@ fn every_dialog_has_the_electron_apps_title_and_filters() {
     assert_eq!(PDFS.extensions, &["pdf"]);
 
     let extract = pick_question("pickPdf", &json!([])).unwrap();
-    assert_eq!(
-        (extract.title.as_str(), &extract.kind),
-        ("Extract Pages", &Kind::OpenFile)
-    );
+    assert_eq!((extract.title.as_str(), &extract.kind), ("Open PDF", &Kind::OpenFile));
     assert_eq!(
         pick_question("pickPdf", &json!(["Split PDF"])).unwrap().title,
         "Split PDF"
@@ -64,8 +61,10 @@ fn every_dialog_has_the_electron_apps_title_and_filters() {
     let folder = pick_question("pickFolder", &json!([])).unwrap();
     assert_eq!(
         (folder.title.as_str(), &folder.kind),
-        ("Choose a Folder for the Parts", &Kind::Folder)
+        ("Choose a Folder", &Kind::Folder)
     );
+    let pictures = pick_question("pickFolder", &json!(["Choose a Folder for the Pictures"])).unwrap();
+    assert_eq!(pictures.title, "Choose a Folder for the Pictures");
     assert!(folder.filters.is_empty());
 
     let images = pick_question("pickImages", &json!([])).unwrap();
@@ -181,21 +180,25 @@ fn a_picked_folder_is_remembered_so_splits_parts_may_go_there() {
 }
 
 #[test]
-fn images_come_with_their_name_type_and_bytes() {
+fn images_come_with_their_name_type_and_bytes_and_one_that_cannot_be_read_is_named() {
     let t = fixture();
     let png = t.file("Scan 1.PNG", b"png bytes");
     let jpg = t.file("photo.jpeg", b"jpeg bytes");
-    let (value, blobs) = unpack(&answer_pick(&t.state, "pickImages", &[png, jpg]).unwrap());
+    let gone = t.desk.join("gone.png");
+    let (value, blobs) = unpack(&answer_pick(&t.state, "pickImages", &[png, gone, jpg]).unwrap());
     assert_eq!(
         value,
-        json!([
-            { "name": "Scan 1", "type": "png", "bytes": { "$bytes": 0 } },
-            { "name": "photo", "type": "jpeg", "bytes": { "$bytes": 1 } },
-        ])
+        json!({
+            "images": [
+                { "name": "Scan 1", "file": "Scan 1.PNG", "type": "png", "bytes": { "$bytes": 0 } },
+                { "name": "photo", "file": "photo.jpeg", "type": "jpeg", "bytes": { "$bytes": 1 } },
+            ],
+            "failed": ["gone.png"],
+        })
     );
     assert_eq!(blobs, vec![b"png bytes".to_vec(), b"jpeg bytes".to_vec()]);
-    assert_eq!(unpack(&answer_pick(&t.state, "pickImages", &[]).unwrap()).0, json!([]));
-    assert!(answer_pick(&t.state, "pickImages", &[t.desk.join("gone.png")]).is_err());
+    let none = json!({ "images": [], "failed": [] });
+    assert_eq!(unpack(&answer_pick(&t.state, "pickImages", &[]).unwrap()).0, none);
 }
 
 #[test]

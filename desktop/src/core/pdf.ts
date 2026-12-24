@@ -6,27 +6,33 @@
 // fractions of the page as it is displayed (after its rotation), measured from the top-left corner (geometry.ts).
 import {
   LineCapStyle, LineJoinStyle, PDFArray, PDFCheckBox, PDFDocument, PDFDropdown, PDFHexString, PDFName, PDFOptionList, PDFPage, PDFRadioGroup, PDFRef, PDFSignature,
-  PDFStream, PDFString, PDFTextField, StandardFonts, appendBezierCurve, closePath, decodePDFRawStream, degrees, drawImage, fill, fillAndStroke, lineTo, moveTo, popGraphicsState,
+  PDFStream, PDFString, PDFTextField, StandardFonts, appendBezierCurve, closePath, concatTransformationMatrix, decodePDFRawStream, degrees, drawImage, drawObject, fill, fillAndStroke, lineTo, moveTo, popGraphicsState,
   pushGraphicsState, rectangle, setFillingRgbColor, setGraphicsState, setLineCap, setLineJoin, setLineWidth, setStrokingRgbColor, stroke,
 } from '@cantoo/pdf-lib';
 import type { PDFField, PDFFont, PDFOperator, PDFRawStream } from '@cantoo/pdf-lib';
 import { Encodings } from '@cantoo/pdf-lib/standard-fonts';
-import { addAnnotation, findMark, isMovable, marksOf, relocate, remove } from './annotations.ts';
-import type { MarkInfo } from './annotations.ts';
+import { addAnnotation, findMark, isMovable, marksOf, relocate, remove, typedEntries } from './annotations.ts';
+import type { MarkInfo, TypedText } from './annotations.ts';
 import { displayedRect, displayedSize, placement, userPoint, userRect } from './geometry.ts';
 import type { PageRect, PagePoint, UserBox } from './geometry.ts';
+import { jpegOrientation } from './exif.ts';
+import { Source, adoptFields, copyPages, duplicatePageWithin, movePageWithin } from './pagecopy.ts';
 import { encryptionOf, isOwnerPassword, isUserPassword } from './security.ts';
 
 export class PdfError extends Error {}
 
 export type { PageRect, PagePoint, UserBox } from './geometry.ts';
 export { displayedPoint, displayedRect, displayedSize, placement, userPoint, userRect } from './geometry.ts';
-export type { MarkInfo, MarkKind } from './annotations.ts';
+export type { MarkInfo, MarkKind, TypedText } from './annotations.ts';
 
 export type StampOptions = {
   /** Darkens what is underneath instead of covering it (the highlighter). */
   multiply?: boolean;
   opacity?: number;
+  /** The image is typed text: it is kept with the mark, so it can be edited later. */
+  typed?: TypedText;
+  /** The mark this one takes the place of (edited text), on the same page. It keeps its id. */
+  replaces?: string;
 };
 
 export type SourceImage = { bytes: Uint8Array; type: 'png' | 'jpeg' };
@@ -68,38 +74,58 @@ export async function pageCount(bytes: Uint8Array): Promise<number> {
   return (await open(bytes)).getPageCount();
 }
 
-/** Joins documents, in the order given, into one. Protected documents are refused: the result would have no obvious password. */
+/**
+ * Joins documents, in the order given, into one, with their forms (a field name used twice gets a number) and their
+ * outlines one after the other. Protected documents are refused: the result would have no obvious password.
+ */
 export async function merge(sources: Uint8Array[]): Promise<Uint8Array> {
   if (sources.length < 2) throw new PdfError('Choose two or more documents to merge.');
   const out = await PDFDocument.create();
   for (const bytes of sources) {
     if (await isProtected(bytes)) throw new PdfError('A PDF protected with a password can’t be merged. Use More › Remove Password first.');
     const doc = await open(bytes);
-    for (const page of await out.copyPages(doc, doc.getPageIndices())) out.addPage(page);
+    copyPages(new Source(doc), out, doc.getPageIndices(), 'merge');
   }
   return save(out);
 }
 
-/** A new document with only `pages`, in the order given. */
+/** A new document with only `pages`, in the order given. Nothing of the other pages is in it (pagecopy.ts). */
 export async function extract(bytes: Uint8Array, pages: number[]): Promise<Uint8Array> {
   const doc = await open(bytes);
   const chosen = check(doc, pages);
   if (!chosen.length) throw new PdfError('Select one or more pages first.');
   const out = await PDFDocument.create();
-  for (const page of await out.copyPages(doc, chosen)) out.addPage(page);
+  copyPages(new Source(doc), out, chosen, 'part');
   return save(out);
 }
 
-/** One new document per part (each a list of pages, in order), as Split PDF makes them. The source is only read. */
-export async function split(bytes: Uint8Array, parts: number[][]): Promise<Uint8Array[]> {
+/** How long a split works before the window gets a turn, in milliseconds. */
+const SPLIT_TURN = 30;
+
+/**
+ * One new document per part (each a list of pages, in order), as Split PDF makes them, protected when a password is
+ * given. The source is only read. `next` is asked before each part, with the number of parts made: false stops the
+ * split, and then nothing is returned.
+ */
+export async function split(bytes: Uint8Array, parts: number[][], password?: string | null): Promise<Uint8Array[]>;
+export async function split(bytes: Uint8Array, parts: number[][], password: string | null | undefined, next: (made: number) => boolean): Promise<Uint8Array[] | null>;
+export async function split(bytes: Uint8Array, parts: number[][], password?: string | null, next?: (made: number) => boolean): Promise<Uint8Array[] | null> {
   if (!parts.length || parts.some((p) => !p.length)) throw new PdfError('There is nothing to split.');
   const doc = await open(bytes);
+  const chosen = parts.map((part) => check(doc, part));
+  const source = new Source(doc);
   const out: Uint8Array[] = [];
-  for (const part of parts) {
-    for (const p of part) if (!Number.isInteger(p) || p < 0 || p >= doc.getPageCount()) throw new PdfError(`There is no page ${p + 1}.`);
+  let turn = Date.now();
+  for (const part of chosen) {
+    if (Date.now() - turn >= SPLIT_TURN) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      turn = Date.now();
+    }
+    if (next && !next(out.length)) return null;
     const piece = await PDFDocument.create();
-    for (const page of await piece.copyPages(doc, part)) piece.addPage(page);
-    out.push(await save(piece));
+    copyPages(source, piece, part, 'part');
+    const made = await save(piece);
+    out.push(password ? await protect(made, password) : made);
   }
   return out;
 }
@@ -194,9 +220,7 @@ export async function movePage(bytes: Uint8Array, from: number, to: number): Pro
   const doc = await open(bytes);
   check(doc, [from, to]);
   if (from === to) return bytes;
-  const [page] = await doc.copyPages(doc, [from]);
-  doc.removePage(from);
-  doc.insertPage(to, page);
+  movePageWithin(doc, from, to);
   return save(doc);
 }
 
@@ -215,19 +239,19 @@ export async function rotatePages(bytes: Uint8Array, pages: number[], by: number
 export async function duplicatePages(bytes: Uint8Array, pages: number[]): Promise<Uint8Array> {
   const doc = await open(bytes);
   const chosen = check(doc, pages).sort((a, b) => b - a); // from the end, so earlier indices stay valid
-  for (const index of chosen) {
-    const [copy] = await doc.copyPages(doc, [index]);
-    doc.insertPage(index + 1, copy);
-  }
+  adoptFields(doc);
+  for (const index of chosen) duplicatePageWithin(doc, index);
   return save(doc);
 }
 
+/** The document without `pages`: written anew from the pages that stay, so nothing of the deleted ones is left in it. */
 export async function deletePages(bytes: Uint8Array, pages: number[]): Promise<Uint8Array> {
   const doc = await open(bytes);
-  const chosen = check(doc, pages).sort((a, b) => b - a);
-  if (chosen.length >= doc.getPageCount()) throw new PdfError('A document needs at least one page.');
-  for (const index of chosen) doc.removePage(index);
-  return save(doc);
+  const gone = check(doc, pages);
+  if (gone.length >= doc.getPageCount()) throw new PdfError('A document needs at least one page.');
+  const out = await PDFDocument.create({ updateMetadata: false });
+  copyPages(new Source(doc), out, doc.getPageIndices().filter((i) => !gone.includes(i)), 'delete');
+  return save(out);
 }
 
 /**
@@ -334,9 +358,12 @@ export async function stamp(bytes: Uint8Array, pageIndex: number, png: Uint8Arra
   check(doc, [pageIndex]);
   if (!(rect.width > 0 && rect.height > 0)) throw new PdfError('There is nothing to place.');
   const page = doc.getPage(pageIndex);
+  const old = options.replaces === undefined ? null : findMark(doc, page, options.replaces);
+  if (options.replaces !== undefined && !old) throw new PdfError('That mark is no longer there.');
   const image = await doc.embedPng(png);
   const at = placement(page, rect);
   const state = markState(options);
+  if (old) remove(doc, page, old);
   addAnnotation(doc, page, {
     subtype: 'Stamp',
     box: userRect(page, rect),
@@ -347,7 +374,8 @@ export async function stamp(bytes: Uint8Array, pageIndex: number, png: Uint8Arra
       popGraphicsState(),
     ],
     resources: { XObject: { Im: image.ref }, ...(state ? { ExtGState: { GS: state } } : {}) },
-    entries: { Name: 'PDFoundry' },
+    entries: { Name: 'PDFoundry', ...(options.typed ? typedEntries(options.typed) : {}) },
+    id: options.replaces,
   });
   return save(doc);
 }
@@ -473,11 +501,22 @@ export async function ink(bytes: Uint8Array, pageIndex: number, strokes: InkStro
   return save(doc);
 }
 
-/** The marks on a page (see annotations.ts), for selecting them. */
+/** The marks already read, per version of a document (its bytes are never changed in place) and page. */
+const readMarks = new WeakMap<Uint8Array, Map<number, Promise<MarkInfo[]>>>();
+
+/** The marks on a page (see annotations.ts), for selecting them. The document is read once for each page asked about. */
 export async function marks(bytes: Uint8Array, pageIndex: number): Promise<MarkInfo[]> {
-  const doc = await open(bytes);
-  check(doc, [pageIndex]);
-  return marksOf(doc, doc.getPage(pageIndex));
+  let pages = readMarks.get(bytes);
+  if (!pages) readMarks.set(bytes, (pages = new Map()));
+  let found = pages.get(pageIndex);
+  if (!found) {
+    found = open(bytes).then((doc) => {
+      check(doc, [pageIndex]);
+      return marksOf(doc, doc.getPage(pageIndex));
+    });
+    pages.set(pageIndex, found);
+  }
+  return [...(await found)];
 }
 
 async function markOn(bytes: Uint8Array, pageIndex: number, id: string) {
@@ -627,8 +666,22 @@ export async function updateComment(bytes: Uint8Array, pageIndex: number, id: st
   return save(doc);
 }
 
+/** The matrix that draws a picture upright on a page of `w` x `h`, for each EXIF orientation (1 to 8). */
+function uprightMatrix(orientation: number, w: number, h: number): [number, number, number, number, number, number] {
+  switch (orientation) {
+    case 2: return [-w, 0, 0, h, w, 0];
+    case 3: return [-w, 0, 0, -h, w, h];
+    case 4: return [w, 0, 0, -h, 0, h];
+    case 5: return [0, -h, -w, 0, w, h];
+    case 6: return [0, -h, w, 0, 0, h];
+    case 7: return [0, h, w, 0, 0, 0];
+    case 8: return [0, h, -w, 0, w, 0];
+    default: return [w, 0, 0, h, 0, 0];
+  }
+}
+
 /** A new document with one page per image, each page the size of its image (at most A4-like 842 points long). */
-export async function imagesToPdf(images: SourceImage[]): Promise<Uint8Array> {
+export async function imagesToPdf<T extends SourceImage>(images: T[], unread?: (image: T) => void): Promise<Uint8Array> {
   if (!images.length) throw new PdfError('Choose one or more images.');
   const doc = await PDFDocument.create();
   for (const source of images) {
@@ -636,12 +689,17 @@ export async function imagesToPdf(images: SourceImage[]): Promise<Uint8Array> {
     try {
       image = source.type === 'png' ? await doc.embedPng(source.bytes) : await doc.embedJpg(source.bytes);
     } catch {
-      throw new PdfError('One of the images could not be read.');
+      if (!unread) throw new PdfError('One of the images could not be read.');
+      unread(source);
+      continue;
     }
-    const scale = Math.min(1, 842 / Math.max(image.width, image.height));
-    const width = image.width * scale;
-    const height = image.height * scale;
-    doc.addPage([width, height]).drawImage(image, { x: 0, y: 0, width, height });
+    // The picture's data stays as it is; a photo taken with the phone upright is turned where it is drawn.
+    const orientation = source.type === 'jpeg' ? jpegOrientation(source.bytes) : 1;
+    const [wide, tall] = orientation > 4 ? [image.height, image.width] : [image.width, image.height];
+    const scale = Math.min(1, 842 / Math.max(wide, tall));
+    const [w, h] = [wide * scale, tall * scale];
+    const page = doc.addPage([w, h]);
+    page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...uprightMatrix(orientation, w, h)), drawObject(page.node.newXObject('Image', image.ref)), popGraphicsState());
   }
   return save(doc);
 }
@@ -650,7 +708,7 @@ export async function imagesToPdf(images: SourceImage[]): Promise<Uint8Array> {
 export async function welcomeGuide(): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const page = doc.addPage(LETTER);
-  const { StandardFonts, rgb } = await import('@cantoo/pdf-lib');
+  const { StandardFonts, breakTextIntoLines, rgb } = await import('@cantoo/pdf-lib');
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   page.drawRectangle({ x: 0, y: 692, width: 612, height: 100, color: rgb(0.07, 0.08, 0.11) });
@@ -667,7 +725,8 @@ export async function welcomeGuide(): Promise<Uint8Array> {
   for (const [title, text] of lines) {
     page.drawText(title, { x: 56, y, size: 15, font: bold, color: rgb(0.886, 0.318, 0.106) });
     page.drawText(text, { x: 56, y: y - 22, size: 11.5, font: regular, color: rgb(0.2, 0.22, 0.27), maxWidth: 500, lineHeight: 16 });
-    y -= 72;
+    // A text of two lines moves the next heading down, so the space between the parts stays the same.
+    y -= 56 + 16 * breakTextIntoLines(text, doc.defaultWordBreaks, 500, (t) => regular.widthOfTextAtSize(t, 11.5)).length;
   }
   page.drawText('Try it: sign on the line below.', { x: 56, y: 190, size: 11.5, font: regular, color: rgb(0.2, 0.22, 0.27) });
   page.drawLine({ start: { x: 56, y: 130 }, end: { x: 300, y: 130 }, thickness: 1, color: rgb(0.2, 0.22, 0.27) });
@@ -706,6 +765,7 @@ function valueOf(field: PDFField): FieldValue {
 /** The fillable fields of a document, one entry per widget, in page order. Empty without a form (or with an XFA-only one). */
 export async function fields(bytes: Uint8Array): Promise<FieldInfo[]> {
   const doc = await open(bytes);
+  adoptFields(doc);
   if (!doc.catalog.getAcroForm()) return [];
   const pageOf = new Map<string, number>();
   doc.getPages().forEach((page, index) => {
@@ -756,6 +816,7 @@ export function canEncode(text: string): boolean {
  */
 export async function fillFields(bytes: Uint8Array, values: Record<string, FieldValue>, images: Record<string, Uint8Array> = {}): Promise<Uint8Array> {
   const doc = await open(bytes);
+  adoptFields(doc);
   const form = doc.getForm();
   let font: PDFFont | null = null;
   for (const [name, value] of Object.entries(values)) {

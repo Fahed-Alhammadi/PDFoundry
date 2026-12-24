@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,10 +29,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -61,9 +64,11 @@ fun MarkKind.label(): String = when (this) {
     MarkKind.Other -> "Mark"
 }
 
+private fun MarkInfo.label() = if (typed != null) MarkKind.FreeText.label() else kind.label()
+
 /**
  * Lets the marks on one page be tapped to select them. A selected mark gets a box with corner handles
- * (when it can be moved) and a small menu: Delete, and Open for a comment. Dragging inside the box moves
+ * (when it can be moved) and a small menu: Delete, Open for a comment, and Edit for typed text. Dragging inside the box moves
  * it, a corner resizes it (stamps keep their shape); the change is applied when the finger lifts.
  * Tapping anywhere else on the page deselects. Only the marks themselves take taps, so form fields and
  * scrolling work as before.
@@ -77,7 +82,8 @@ fun MarkLayer(
     onDeselect: () -> Unit,
     onMove: (RectF) -> Unit,
     onDelete: () -> Unit,
-    onOpen: (MarkInfo) -> Unit
+    onOpen: (MarkInfo) -> Unit,
+    onEdit: (MarkInfo) -> Unit = {}
 ) {
     if (!enabled || (marks.isEmpty() && selected == null)) return
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -98,24 +104,26 @@ fun MarkLayer(
             Box(
                 Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                     .size(with(density) { width.toDp() }, with(density) { height.toDp() })
-                    .clickable(interactionSource = null, indication = null, onClickLabel = "Select ${mark.kind.label().lowercase()}") {
+                    .clickable(interactionSource = null, indication = null, onClickLabel = "Select ${mark.label().lowercase()}") {
                         onSelect(mark)
                         if (mark.kind == MarkKind.Comment) onOpen(mark)
                     }
-                    .semantics { contentDescription = mark.kind.label() }
+                    .semantics { contentDescription = mark.label() }
             )
         }
-        if (selected != null) SelectedMark(selected, w, h, onMove, onDelete, onOpen)
+        if (selected != null) SelectedMark(selected, w, h, onMove, onDelete, onOpen, onEdit)
     }
 }
 
 internal enum class Corner { TopLeft, TopRight, BottomLeft, BottomRight }
 
 @Composable
-private fun SelectedMark(mark: MarkInfo, w: Float, h: Float, onMove: (RectF) -> Unit, onDelete: () -> Unit, onOpen: (MarkInfo) -> Unit) {
+private fun SelectedMark(mark: MarkInfo, w: Float, h: Float, onMove: (RectF) -> Unit, onDelete: () -> Unit, onOpen: (MarkInfo) -> Unit, onEdit: (MarkInfo) -> Unit) {
     val density = LocalDensity.current
     // The rect while a finger moves it; applied when the finger lifts.
     var live by remember(mark) { mutableStateOf(RectF(mark.rect)) }
+    // The page's size now: a drag may start after a zoom or a rotation, or go on through one.
+    val page by rememberUpdatedState(Offset(w, h))
     val accent = MaterialTheme.colorScheme.primary
     val keepShape = mark.kind == MarkKind.Stamp || mark.kind == MarkKind.FreeText
     val resizable = mark.movable && mark.kind != MarkKind.Comment
@@ -124,31 +132,42 @@ private fun SelectedMark(mark: MarkInfo, w: Float, h: Float, onMove: (RectF) -> 
     val width = live.width() * w
     val height = live.height() * h
 
+    // A small mark (a line of text, a check) can still be held: the handles move out of the way of the finger.
+    val handle = 26.dp // round and this size even on a tiny mark (requiredSize below)
+    val handlePx = with(density) { handle.toPx() }
+    val reach = with(density) { 32.dp.toPx() }
+    val growX = ((reach - width) / 2).coerceAtLeast(0f)
+    val growY = ((reach - height) / 2).coerceAtLeast(0f)
+    val outX = if (width < 2 * handlePx) growX + handlePx / 2 else 0f
+    val outY = if (height < 2 * handlePx) growY + handlePx / 2 else 0f
+
     Box(
         Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
             .size(with(density) { width.toDp() }, with(density) { height.toDp() })
             .border(2.dp, accent)
+    )
+    Box(
+        Modifier.offset { IntOffset((left - growX).roundToInt(), (top - growY).roundToInt()) }
+            .size(with(density) { (width + 2 * growX).toDp() }, with(density) { (height + 2 * growY).toDp() })
             .then(
                 if (mark.movable) Modifier.pointerInput(mark) {
                     detectDragGestures(
                         onDragEnd = { onMove(RectF(live)) },
                         onDrag = { change, drag ->
                             change.consume()
-                            val dx = (drag.x / w).coerceIn(-live.left, 1f - live.right)
-                            val dy = (drag.y / h).coerceIn(-live.top, 1f - live.bottom)
+                            val dx = (drag.x / page.x).coerceIn(-live.left, 1f - live.right)
+                            val dy = (drag.y / page.y).coerceIn(-live.top, 1f - live.bottom)
                             live = RectF(live.left + dx, live.top + dy, live.right + dx, live.bottom + dy)
                         }
                     )
                 } else Modifier
             )
-            .semantics { contentDescription = "Selected ${mark.kind.label().lowercase()}" + if (mark.movable) ". Drag to move." else "" }
+            .semantics { contentDescription = "Selected ${mark.label().lowercase()}" + if (mark.movable) ". Drag to move." else "" }
     )
     if (resizable) {
-        val handle = 26.dp // round and this size even on a tiny mark (requiredSize below)
-        val handlePx = with(density) { handle.toPx() }
         for (corner in Corner.entries) {
-            val x = if (corner == Corner.TopLeft || corner == Corner.BottomLeft) left else left + width
-            val y = if (corner == Corner.TopLeft || corner == Corner.TopRight) top else top + height
+            val x = if (corner == Corner.TopLeft || corner == Corner.BottomLeft) left - outX else left + width + outX
+            val y = if (corner == Corner.TopLeft || corner == Corner.TopRight) top - outY else top + height + outY
             Box(
                 Modifier.offset { IntOffset((x - handlePx / 2).roundToInt(), (y - handlePx / 2).roundToInt()) }
                     .requiredSize(handle).clip(CircleShape).background(Color.White).border(3.dp, accent, CircleShape)
@@ -157,7 +176,7 @@ private fun SelectedMark(mark: MarkInfo, w: Float, h: Float, onMove: (RectF) -> 
                             onDragEnd = { onMove(RectF(live)) },
                             onDrag = { change, drag ->
                                 change.consume()
-                                live = resized(live, corner, drag.x / w, drag.y / h, keepShape)
+                                live = resized(live, corner, drag.x / page.x, drag.y / page.y, keepShape)
                             }
                         )
                     }
@@ -167,7 +186,7 @@ private fun SelectedMark(mark: MarkInfo, w: Float, h: Float, onMove: (RectF) -> 
     }
     // The menu sits above the mark (below it when there is no room above), always fully on the page.
     var menuSize by remember { mutableStateOf(IntSize(with(density) { 180.dp.roundToPx() }, with(density) { 48.dp.roundToPx() })) }
-    val gap = with(density) { 14.dp.toPx() }
+    val gap = with(density) { 14.dp.toPx() } + if (resizable) outY else 0f
     Surface(
         shape = RoundedCornerShape(12.dp),
         tonalElevation = 6.dp,
@@ -181,6 +200,12 @@ private fun SelectedMark(mark: MarkInfo, w: Float, h: Float, onMove: (RectF) -> 
                 TextButton(onClick = { onOpen(mark) }) {
                     Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(18.dp))
                     Text("Open", Modifier.padding(start = 6.dp))
+                }
+            }
+            if (mark.typed != null) {
+                TextButton(onClick = { onEdit(mark) }) {
+                    Icon(Icons.Filled.Edit, null, Modifier.size(18.dp))
+                    Text("Edit", Modifier.padding(start = 6.dp))
                 }
             }
             TextButton(onClick = onDelete) {
@@ -209,10 +234,10 @@ fun menuPosition(left: Float, top: Float, right: Float, bottom: Float, menuW: Fl
 /**
  * [rect] with [corner] dragged by ([dx], [dy]) (page fractions). With [keepShape], the rect keeps its
  * proportions (the larger of the two movements wins).
- * Never smaller than 2% of the page, never off the page.
+ * Never smaller than 2% of the page (a mark that is already smaller may keep its size), never off the page.
  */
 internal fun resized(rect: RectF, corner: Corner, dx: Float, dy: Float, keepShape: Boolean): RectF {
-    val min = 0.02f
+    val min = minOf(0.02f, rect.width(), rect.height())
     var l = rect.left; var t = rect.top; var r = rect.right; var b = rect.bottom
     when (corner) {
         Corner.TopLeft -> { l += dx; t += dy }

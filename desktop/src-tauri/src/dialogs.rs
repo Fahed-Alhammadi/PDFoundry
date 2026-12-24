@@ -1,5 +1,5 @@
-// The system dialogs: open, Save As, a folder for Split's parts, images, a signature image (main.ts's dialogs, with the
-// same titles and filters), and the question asked before the window closes.
+// The system dialogs: open, Save As, a folder for Split's parts or exported pictures, images, a signature image, and
+// the question asked before the window closes.
 //
 // Dialogs are shown from Rust, never from the window (it has no dialog permission). A dialog is user-paced, so it
 // never runs on the store's queue: it is shown with the plugin's callback API (the main thread draws it, a helper
@@ -7,7 +7,7 @@
 // While a dialog is open the queue keeps serving the window's other requests, and no lock is held.
 //
 // The window may read or write only what the user picked here: an opened PDF joins the recent list, Extract's PDF and
-// the images are read once, and a picked folder is remembered for Split's parts.
+// the images are read once, and a picked folder is remembered for the files that go into it.
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -71,23 +71,12 @@ impl Question {
 
 /// The dialog a `pick` call shows. None: not a call that shows a dialog.
 pub fn pick_question(name: &str, args: &Value) -> Option<Question> {
+    // The tools share these dialogs, so the window says which title goes with this one.
+    let title = |otherwise: &str| args.get(0).and_then(Value::as_str).unwrap_or(otherwise).to_string();
     let (call, title, kind, filters) = match name {
         "openDialog" => ("openDialog", "Open PDF".to_string(), Kind::OpenFiles, vec![PDFS]),
-        "pickPdf" => (
-            "pickPdf",
-            args.get(0)
-                .and_then(Value::as_str)
-                .unwrap_or("Extract Pages")
-                .to_string(),
-            Kind::OpenFile,
-            vec![PDFS],
-        ),
-        "pickFolder" => (
-            "pickFolder",
-            "Choose a Folder for the Parts".to_string(),
-            Kind::Folder,
-            vec![],
-        ),
+        "pickPdf" => ("pickPdf", title("Open PDF"), Kind::OpenFile, vec![PDFS]),
+        "pickFolder" => ("pickFolder", title("Choose a Folder"), Kind::Folder, vec![]),
         "pickImages" => (
             "pickImages",
             "Create from images".to_string(),
@@ -151,7 +140,7 @@ pub fn answer_pick(state: &AppState, call: &str, picked: &[PathBuf]) -> Result<V
                 (value, vec![bytes])
             }
         },
-        // Split's parts: the only folders the window may look into or write new files in.
+        // Split's parts and exported pictures: the only folders the window may look into or write new files in.
         "pickFolder" => match first {
             None => (Value::Null, vec![]),
             Some(folder) => {
@@ -161,20 +150,26 @@ pub fn answer_pick(state: &AppState, call: &str, picked: &[PathBuf]) -> Result<V
             }
         },
         "pickImages" => {
-            let mut value = Vec::new();
+            let mut images = Vec::new();
             let mut blobs = Vec::new();
-            for (i, file) in picked.iter().enumerate() {
-                let bytes = std::fs::read(file).map_err(|_| "This image could not be opened.".to_string())?;
+            // One that can't be read is named, and the others go on.
+            let mut failed = Vec::new();
+            for file in picked {
                 let name = file_name(file);
+                let Ok(bytes) = std::fs::read(file) else {
+                    failed.push(name);
+                    continue;
+                };
                 let stem = match name.rfind('.') {
                     Some(dot) if dot > 0 => name[..dot].to_string(),
                     _ => name.clone(),
                 };
                 let png = name.to_ascii_lowercase().ends_with(".png");
-                value.push(json!({ "name": stem, "type": if png { "png" } else { "jpeg" }, "bytes": bytes_field(i) }));
+                let kind = if png { "png" } else { "jpeg" };
+                images.push(json!({ "name": stem, "file": name, "type": kind, "bytes": bytes_field(blobs.len()) }));
                 blobs.push(bytes);
             }
-            (Value::Array(value), blobs)
+            (json!({ "images": images, "failed": failed }), blobs)
         }
         // A signature from a picture: read once, nothing remembered.
         "pickSignatureImage" => match first {

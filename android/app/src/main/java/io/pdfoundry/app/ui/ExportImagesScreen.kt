@@ -4,12 +4,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
@@ -172,7 +170,29 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree -> if (tree != null) export(ExportTarget.Folder, tree) }
 
     ModalBottomSheet(onDismissRequest = { if (progress == null) onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 20.dp)) {
+        SheetBody(actions = {
+            Spacer(Modifier.height(14.dp))
+            val running = progress
+            if (running != null) {
+                LinearProgressIndicator(progress = { if (running.second == 0) 0f else running.first.toFloat() / running.second }, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Page ${minOf(running.first + 1, running.second)} of ${running.second}…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = { sheet.cancelled = true }) { Text("Cancel") }
+                }
+            } else if (failedSave != null) {
+                Row {
+                    Button(onClick = { retry() }, modifier = Modifier.weight(1f)) { Text("Retry") }
+                    Spacer(Modifier.width(10.dp))
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Done") }
+                }
+            } else {
+                Row {
+                    Button(enabled = pages.isNotEmpty(), onClick = { export(ExportTarget.Share) }, modifier = Modifier.weight(1f)) { Text("Share") }
+                    Spacer(Modifier.width(10.dp))
+                    OutlinedButton(enabled = pages.isNotEmpty(), onClick = { pickFolder.launch(null) }, modifier = Modifier.weight(1f)) { Text("Save to Folder") }
+                }
+            }
+        }) {
             Text("Export as Images", style = MaterialTheme.typography.titleLarge)
             Text(
                 when (pageCount) {
@@ -207,27 +227,6 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
                 ExportQuality.entries.forEach { option -> FilterChip(selected = quality == option, onClick = { quality = option }, label = { Text("${option.label} (${option.dpi} dpi)") }) }
             }
             problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
-            Spacer(Modifier.height(14.dp))
-            val running = progress
-            if (running != null) {
-                LinearProgressIndicator(progress = { if (running.second == 0) 0f else running.first.toFloat() / running.second }, modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Page ${minOf(running.first + 1, running.second)} of ${running.second}…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { sheet.cancelled = true }) { Text("Cancel") }
-                }
-            } else if (failedSave != null) {
-                Row {
-                    Button(onClick = { retry() }, modifier = Modifier.weight(1f)) { Text("Retry") }
-                    Spacer(Modifier.width(10.dp))
-                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Done") }
-                }
-            } else {
-                Row {
-                    Button(enabled = pages.isNotEmpty(), onClick = { export(ExportTarget.Share) }, modifier = Modifier.weight(1f)) { Text("Share") }
-                    Spacer(Modifier.width(10.dp))
-                    OutlinedButton(enabled = pages.isNotEmpty(), onClick = { pickFolder.launch(null) }, modifier = Modifier.weight(1f)) { Text("Save to Folder") }
-                }
-            }
         }
     }
 }

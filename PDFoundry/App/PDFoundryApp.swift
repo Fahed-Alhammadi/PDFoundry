@@ -13,6 +13,31 @@ struct PDFoundryApp: App {
                 .environment(signatures)
                 .environment(\.initialsStore, initials)
         }
+        .commands { MenuCommands() }
+    }
+}
+
+extension FocusedValues {
+    private struct PrintDocument: FocusedValueKey { typealias Value = () -> Void }
+
+    /// Print, while a document is on screen.
+    var printDocument: (() -> Void)? {
+        get { self[PrintDocument.self] }
+        set { self[PrintDocument.self] = newValue }
+    }
+}
+
+/// Print has a shortcut on a hardware keyboard although it is inside a menu, whose own shortcuts do nothing while it is
+/// closed. On iPad it is in the menu bar too.
+private struct MenuCommands: Commands {
+    @FocusedValue(\.printDocument) private var printDocument
+
+    var body: some Commands {
+        CommandGroup(replacing: .printItem) {
+            Button("Print") { printDocument?() }
+                .keyboardShortcut("p")
+                .disabled(printDocument == nil)
+        }
     }
 }
 
@@ -20,6 +45,7 @@ struct RootView: View {
     private enum AppTab: Hashable { case documents, tools, settings }
 
     @Environment(DocumentStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(SettingsKey.appearance) private var appearance = Appearance.system
     @State private var tab = AppTab.documents
     /// Saves cut short last time (the app stopped while a file was being overwritten), asked about one by one.
@@ -61,10 +87,27 @@ struct RootView: View {
         } message: {
             Text(interruptedMessage)
         }
+        // A reader that closed before its last edits could be saved: they are still in memory.
+        .alert(unsavedTitle, isPresented: Bindable(store).showUnsaved) {
+            Button("Show Document") {
+                tab = .documents
+                if let reader = store.unsavedReader { store.show(reader.openedURL) }
+            }
+        } message: {
+            Text((store.unsavedReader.flatMap { $0.saveProblem?.message($0.title) } ?? "") + " Open it again to choose what to do.")
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Saves of closed readers that ran out of time in the background carry on.
+            if phase == .active { Task { await store.settleReaders() } }
+        }
         .task {
             await store.start()
             interrupted = await Recovery.shared.pending()
         }
+    }
+
+    private var unsavedTitle: String {
+        "Your edits to “\(store.unsavedReader?.title ?? "")” aren't saved"
     }
 
     private var interruptedTitle: String {

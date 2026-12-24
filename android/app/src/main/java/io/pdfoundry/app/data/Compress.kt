@@ -35,8 +35,8 @@ object Compress {
      * and the copy keeps it.
      */
     fun run(source: File, level: CompressLevel, password: String?, destination: File): Boolean {
-        val unlocked = password?.let { File(destination.parentFile, "${destination.name}.${System.nanoTime()}.unlocked") }
-        val plain = password?.let { File(destination.parentFile, "${destination.name}.${System.nanoTime()}.plain") }
+        val unlocked = password?.let { destination.temporary() }
+        val plain = password?.let { destination.temporary() }
         try {
             if (password != null) {
                 if (PdfEngine.unlock(source, password, unlocked!!, evenIfLimited = false) != UnlockResult.Full) throw PdfException("Password-protected documents are read-only.")
