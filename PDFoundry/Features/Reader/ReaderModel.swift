@@ -486,6 +486,9 @@ final class ReaderModel {
         (pdfView?.convert(CGRect(x: 0, y: 0, width: 100, height: 100), from: page).width ?? 100) / 100
     }
 
+    /// What the item to place is kept in, once the screen has turned while placing it.
+    @ObservationIgnored private var placementArea: CGRect?
+
     /// Puts the item to place in the middle of what is seen of the page, beside the last one. `size` is the page view's.
     func layPlacement(in size: CGSize, insets: UIEdgeInsets = .zero) {
         guard let placement, placement.rect.isEmpty else { return }
@@ -505,6 +508,13 @@ final class ReaderModel {
         self.placement?.scale = scale
     }
 
+    /// The screen was turned or the window resized: an item that would be outside `area` moves into it, as large as it is.
+    func keepPlacement(inside area: CGRect) {
+        placementArea = area
+        guard let rect = placement?.rect, !rect.isEmpty, !area.isEmpty else { return }
+        placement?.rect.origin = CGPoint(x: max(area.minX, min(rect.minX, area.maxX - rect.width)), y: max(area.minY, min(rect.minY, area.maxY - rect.height)))
+    }
+
     /// The page view was zoomed: the item to place keeps its size on the page.
     private func rescalePlacement() {
         guard let placement, let old = placement.scale, !placement.rect.isEmpty, let page = startPage else { return }
@@ -513,6 +523,8 @@ final class ReaderModel {
         let size = CGSize(width: placement.rect.width * now / old, height: placement.rect.height * now / old)
         self.placement?.rect = CGRect(x: placement.rect.midX - size.width / 2, y: placement.rect.midY - size.height / 2, width: size.width, height: size.height)
         self.placement?.scale = now
+        // The page view fits the page to a turned screen after the screen has turned.
+        if let placementArea { keepPlacement(inside: placementArea) }
     }
 
     /// Moves the item to place by `delta` screen points, or makes it `factor` times as large around its middle, within `size`.
@@ -646,6 +658,7 @@ final class ReaderModel {
         if mode == .marking { pdfView?.clearSelection() }
         mode = .reading
         placement = nil
+        placementArea = nil
         marker = nil
         drawing = PKDrawing()
         boxDraft = nil
@@ -785,7 +798,7 @@ final class ReaderModel {
         return "The boxes are not applied yet. Without Apply, the text under them can still be read \(kept). Apply removes it for good and turns each of these pages into an image."
     }
 
-    static let redactionWarning = "Redacting removes everything under the boxes for good. Each redacted page becomes an image, so its text can no longer be selected or searched, and its form fields and marks are pressed into it."
+    static let redactionWarning = "Redacting removes everything under the boxes for good. Each redacted page becomes an image, and its form fields and marks are pressed into it."
 
     /// Set while the reader asks "Apply the redactions?".
     var leaveRequest: LeaveRequest?

@@ -152,9 +152,11 @@ struct SignaturePad: View {
     @State private var drawing = PKDrawing()
     @State private var ink = Ink.black
     @State private var keep = true
+    /// On a phone held sideways there is room for the pad and two rows under it, not three.
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: height == .compact ? 10 : 16) {
             ZStack(alignment: .bottom) {
                 RoundedRectangle(cornerRadius: 16)
                     .fill(.white)
@@ -173,7 +175,7 @@ struct SignaturePad: View {
                 SignatureCanvas(drawing: $drawing, color: ink.color)
                     .clipShape(.rect(cornerRadius: 16))
             }
-            .frame(minHeight: 170, maxHeight: 260)
+            .frame(minHeight: height == .compact ? 90 : 170, maxHeight: 260)
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary) }
 
             HStack {
@@ -183,11 +185,12 @@ struct SignaturePad: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 180)
                 Spacer()
+                if height == .compact { saving.fixedSize() }
                 Button("Clear") { drawing = PKDrawing() }
                     .disabled(drawing.strokes.isEmpty)
             }
 
-            Toggle("Save for Next Time", isOn: $keep)
+            if height != .compact { saving }
 
             Button {
                 guard let image = rendered() else { return }
@@ -204,9 +207,14 @@ struct SignaturePad: View {
 
             Spacer(minLength: 0)
         }
-        .padding(20)
+        .padding(.horizontal, 20)
+        .padding(.vertical, height == .compact ? 8 : 20)
         .navigationTitle(signatures.kind.newTitle)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var saving: some View {
+        Toggle("Save for Next Time", isOn: $keep)
     }
 
     private func rendered() -> UIImage? {

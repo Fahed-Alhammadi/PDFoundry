@@ -31,7 +31,7 @@ enum SettingsKey {
     static let horizontalScroll = "readerHorizontalScroll"
     static let librarySort = "librarySort"
     /// The number is the guide's version: a new one is added once to installs that had the one before.
-    static let didSeedWelcome = "didSeedWelcome2"
+    static let didSeedWelcome = "didSeedWelcome3"
 }
 
 enum Appearance: String, CaseIterable, Identifiable {

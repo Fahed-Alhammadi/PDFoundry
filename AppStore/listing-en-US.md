@@ -49,7 +49,7 @@ EDIT
 • Reorder, rotate, crop, duplicate, extract and delete pages
 • Add blank pages, or pages from another PDF, your photos or a scan
 • Add rectangles, ellipses, lines and arrows, and leave comments as sticky notes
-• Every mark is a real PDF annotation that other PDF apps show. Tap it later, even after reopening the file, to move, resize or delete it
+• Marks are saved as standard PDF annotations. Tap one later, even after reopening the file: move, resize or delete text, drawings, shapes and signatures, or delete a highlight
 • Undo and redo, or revert to the document as it was when you opened it
 • Edit the title, author, subject and keywords
 • Add page numbers or a watermark
@@ -69,7 +69,7 @@ FILL IN AND SIGN
 • Draw your signature once and reuse it, or use a picture of it
 • Choose black or blue ink
 • Drag the signature onto the line, resize it, and place it
-• Signed documents look the same in every PDF reader
+• Signatures are saved in the PDF itself, so they go with the file
 
 ORGANIZE
 • Pin, rename, duplicate, share, print and delete documents
@@ -101,33 +101,34 @@ PDFoundry is open source under the MIT License.
 
 PDFoundry works fully on the device: no account, no server, no network requests. All features are available from the first launch and none are switched on later. Source code: https://github.com/Fahed-Alhammadi/PDFoundry
 
-The sample "Welcome to PDFoundry" in Documents (4 pages; if an earlier build was installed, the newest of the two) has everything needed to try each feature: text (page 2), a form (page 3), a scanned page (page 4) and a table of contents.
+The sample "Welcome to PDFoundry" in Documents (4 pages; if an earlier build was installed, the newest one) has what is needed to try the features on a document: text (page 2), a form with a signature field, and links (page 3), a scanned page (page 4) and a table of contents.
 
 ALL FEATURES AND WHERE THEY ARE
-Documents: + has Open from Files, Scan Document, Create from Photos. Press and hold a document: Open, Pin, Rename, Duplicate, Merge with Others, Share, Delete. Select: merge, share or delete several.
+Documents: Search; Sort; + has Open from Files, Scan Document, Create from Photos. The ... button on a document (or press and hold it): Open, Pin, Rename, Duplicate, Merge with Others, Share, Delete. Select: merge, share or delete several. PDFs can also be opened from other apps with the share sheet.
 Open a document. Bottom bar:
-- Markup: Highlight, Underline, Strikethrough, Text, Draw, Shapes, Comment, Redact.
-- Fill & Sign: Signature and Initials (draw one, or Choose Image), Text, Date, Check, Cross.
-- Pages: Select All, Rotate, Crop, Duplicate, Extract, Delete, Move to; drag to reorder; + adds a blank page, or pages from a PDF, photos or a scan; Undo, Redo.
+- Markup: Highlight, Underline, Strikethrough, Text, Draw, Shapes, Comment, Redact (drag boxes, or Selected Text; then Apply).
+- Fill & Sign: Signature and Initials (draw one, or tap the picture icon, Choose Image; swipe a saved one to delete it), Text, Date, Check, Cross.
+- Pages: Select All, Rotate Left, Rotate Right, Crop, Move to, Duplicate, Extract, Delete; drag to reorder; + adds a blank page, or pages from a PDF, photos or a scan; Undo, Redo.
 - Undo, Redo. Page counter: Go to Page.
-On the page: tap a mark to move, resize or delete it, or to edit typed text; tap a comment, a form field, or a signature field. Tap a link: a page link jumps; a web or mail address is shown in full and opens in the browser or Mail only after Open.
+On the page: tap a signature, drawing, shape or typed text to move, resize or delete it (typed text also Edit); a comment to open, move or delete it; a highlight, underline or strikethrough to delete it. Tap a form field to fill it in, or a signature field to sign. Tap a link: a page link jumps; a web or mail address is shown in full and opens in the browser or Mail only after Open.
 Top right: Search, and the ... menu with Share, Print, Contents, Document Info, Make Searchable, Page Numbers, Watermark, Protect with Password (Remove Password on a protected file), Revert to Original.
-Tools tab: Scan Document, Create from Photos, Export as Images, Merge PDFs, Extract Pages, Split PDF, Password-protect, Compress, Redact, Make Searchable, Page Numbers, Watermark.
+Tools tab: Scan Document, Create from Photos, Export as Images, Merge PDFs (option: Delete Originals After Merging), Extract Pages, Split PDF, Password-protect, Compress, Redact, Make Searchable, Page Numbers, Watermark.
 Settings: Appearance, Scroll Pages Sideways, saved Signatures and Initials, About.
 
-QUICK TEST
-1. Open the sample. Markup > Highlight: pick a color, drag over a sentence on page 2, tap Done. Tap Redact, drag over the account number, tap Apply, then Apply again to confirm (the page becomes an image).
-2. Page 3: tap a box and type. Fill & Sign > Signature: draw one, drag it to the line, tap Place.
-3. ... > Make Searchable > Start: it reads the scanned page 4, and page 2 if you redacted it. Then search for "lighthouse" (page 4).
-4. Documents: press and hold the sample, Duplicate. Tools > Merge PDFs.
+QUICK TEST (please keep this order)
+1. Open the sample. ... > Make Searchable > Start: it reads the scanned page 4. Tap Done, then search for "lighthouse" (page 4).
+2. Markup > Highlight: pick a color, drag over a sentence on page 2, tap Done. Tap Redact, drag over the account number, tap Apply, then Apply again to confirm (the page becomes an image). Tap Done.
+3. Page 3: tap a box and type. Fill & Sign > Signature: draw one, tap Use Signature, drag it to the line, tap Place. Tap a link under it.
+4. Documents: tap ... on the sample, Duplicate. Tools > Merge PDFs.
 
 WHAT DEPENDS ON THE DEVICE OR FILE
 - Scan Document needs a camera that can scan. Where there is none it is still listed and says so.
-- Contents is always listed; a PDF without one says so.
-- PDFs whose owner forbids changes open read-only, with a notice.
+- Contents is always listed; a PDF without one says so. Make Searchable says so when every page already has text.
+- PDFs whose owner forbids changes open read-only: a notice replaces the bottom bar, and the tools in the ... menu stay listed and say why they can't be used.
 - Files opened from the Files app stay where they are: their menu offers Save a Copy in PDFoundry and Remove from PDFoundry instead of Rename, Duplicate, Share and Delete.
 - Changes save automatically. If another app changed the file, or it can't be saved, the app asks what to do. An interrupted save can be undone at the next launch.
 - Documents reopen on the page last read.
+- With a hardware keyboard: common shortcuts; arrow keys move a selected mark.
 
 PERMISSIONS
 Nothing is asked at launch. Camera: asked by the system after tapping Scan Document, or Scan Pages in Pages. Adding to Photos: asked after Tools > Export as Images > Export > Save Image. After a refusal the app says so and offers Open Settings. Photos and files are picked with the system pickers.

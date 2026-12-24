@@ -90,4 +90,34 @@ final class QuickTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+
+    /// What can be done with a document is in a button on its card, not only behind press and hold.
+    @MainActor func testEveryDocumentHasAMenuButton() {
+        tap("Documents")
+        let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for Welcome to PDFoundry'")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        XCTAssertTrue(menu.isHittable)
+        menu.tap()
+        for title in ["Open", "Rename", "Duplicate", "Merge with Others", "Share", "Delete"] {
+            XCTAssertTrue(app.buttons[title].firstMatch.waitForExistence(timeout: 5), "\(title) is missing")
+        }
+        XCTAssertTrue(app.buttons["Pin"].firstMatch.exists || app.buttons["Unpin"].firstMatch.exists)
+    }
+
+    /// The sample has a signature field and links to try.
+    @MainActor func testSignatureFieldAndLinkOfTheSample() {
+        goToPage(3)
+        let window = app.windows.firstMatch
+        let field = app.staticTexts["A signature field: tap it to sign."].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        // Below its label, on the box.
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: field.frame.midX, dy: field.frame.maxY + 25)).tap()
+        XCTAssertTrue(app.buttons["Use Signature"].firstMatch.waitForExistence(timeout: 10) || app.staticTexts["Signatures"].firstMatch.exists)
+        tap("Cancel")
+        let link = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Go to the first page'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        for _ in 0..<3 where link.frame.minY > window.frame.height * 0.75 { window.swipeUp(velocity: .slow) }
+        link.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2)).tap()
+        XCTAssertTrue(app.buttons["Page 1 of 4"].firstMatch.waitForExistence(timeout: 10))
+    }
 }

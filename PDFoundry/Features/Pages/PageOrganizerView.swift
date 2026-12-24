@@ -80,6 +80,9 @@ struct PageOrganizerView: View {
                     .padding(.horizontal, 18)
                 }
             }
+            .onChange(of: notice) { _, notice in
+                if let notice { AccessibilityNotification.Announcement(notice).post() }
+            }
             .onChange(of: model.saveProblem) { _, problem in
                 if let problem { AccessibilityNotification.Announcement(problem.notice).post() }
             }
@@ -217,7 +220,7 @@ struct PageOrganizerView: View {
             BarItemGrid(items: actions, titleSize: 10, rows: 2)
         }
         .padding(.horizontal, 6)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }
