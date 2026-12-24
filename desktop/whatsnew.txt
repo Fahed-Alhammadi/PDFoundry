@@ -1,4 +1,10 @@
-PDFoundry 3.1.1 for Mac, Windows and Linux:
+PDFoundry 3.1.2 for Mac, Windows and Linux:
+• Print asks about redaction boxes that are not applied yet. Before, the text under them was printed. If you printed such a document, check the copies.
+• Mac: Quit from the Dock, logging out and shutting down now ask about unsaved changes. Before, they closed the app without asking.
+• Mac: “Restart to update” no longer leaves a second icon in the Dock. This update is still started by the old version, so you may see it one last time: quit PDFoundry and open it from your own icon.
+Bug fixes and performance improvements.
+
+From 3.1.1:
 • Text typed in a form field is now always in the file, also when you save right after another change. Before, it could stay on screen only.
 
 From 3.1.0:

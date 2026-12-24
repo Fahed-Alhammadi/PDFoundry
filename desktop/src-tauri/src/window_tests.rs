@@ -394,3 +394,37 @@ fn the_window_may_load_only_the_apps_own_pages() {
         "not Linux's address"
     );
 }
+
+#[test]
+fn the_app_may_quit_at_once_only_when_nothing_would_be_lost() {
+    // Quit in the Dock's menu and logging out don't close the window (mac.rs).
+    let dir = tempfile::tempdir().unwrap();
+    let (state, file) = shared_state(dir.path());
+    set_document(&state, &json!(file), &json!(false), &json!(0));
+    assert!(may_quit(&state, true));
+    assert!(!may_quit(&state, false), "an edit may still be on its way");
+    set_document(&state, &json!(file), &json!(true), &json!(0));
+    assert!(!may_quit(&state, true), "unsaved changes");
+    set_document(&state, &json!(file), &json!(false), &json!(2));
+    assert!(!may_quit(&state, true), "redactions not applied");
+    close_now(&state);
+    assert!(may_quit(&state, false), "the user has answered");
+}
+
+#[test]
+fn the_queue_knows_when_it_has_nothing_left() {
+    let queue = Fifo::start("test-idle");
+    assert!(queue.idle());
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    queue.push(Job::task(move || {
+        let _ = wait.recv();
+        panic!("a job that fails counts as done too");
+    }));
+    assert!(!queue.idle());
+    go.send(()).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !queue.idle() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(queue.idle());
+}

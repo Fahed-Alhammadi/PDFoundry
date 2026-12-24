@@ -348,6 +348,11 @@ pub mod trace {
     pub(super) fn may_fail(_name: &'static str) -> std::io::Result<()> {
         #[cfg(test)]
         if FAIL.with(|fail| fail.get()) == Some(_name) {
+            // The answer of a network drive that can't empty the disk's cache.
+            #[cfg(target_os = "macos")]
+            if _name == "full flush" {
+                return Err(std::io::Error::from_raw_os_error(libc::ENOTSUP));
+            }
             return Err(std::io::Error::other(format!("{_name} failed")));
         }
         Ok(())
@@ -407,7 +412,8 @@ fn write_private(file: &Path, bytes: &[u8]) -> Result<(), String> {
 fn write_durably(file: &Path, bytes: &[u8], new_mode: u32) -> io::Result<Stamp> {
     let target = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf()); // a new file: as it is
     let folder = target.parent().map(Path::to_path_buf).unwrap_or_default();
-    let partial = folder.join(format!(".{}.{}.part", base_name(&target), uuid::Uuid::new_v4()));
+    // Not with the file's own name in it: a long one would no longer fit (Linux: 255 bytes).
+    let partial = folder.join(format!(".pdfoundry-{}.part", uuid::Uuid::new_v4()));
     write_file_at(&target, &partial, bytes, new_mode)
 }
 
@@ -487,6 +493,32 @@ fn copy_attributes(old: &File, new: &File) {
     }
 }
 
+/// Flushes a file to the disk. On a Mac this asks the disk itself to empty its cache, which some network drives refuse;
+/// then the plain flush has to do, as in other apps.
+fn flush(file: &File) -> io::Result<()> {
+    let flushed = trace::may_fail("full flush").and_then(|()| file.sync_all());
+    #[cfg(target_os = "macos")]
+    if let Err(e) = &flushed {
+        use std::os::fd::AsRawFd;
+        if matches!(
+            e.raw_os_error(),
+            Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::ENOTTY | libc::EINVAL)
+        ) {
+            loop {
+                // SAFETY: the file is open for the call.
+                if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+                    return Ok(());
+                }
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    flushed
+}
+
 /// `write_durably` with the temporary file's name given. A file already there under that name is never written into.
 pub(crate) fn write_file_at(target: &Path, partial: &Path, bytes: &[u8], new_mode: u32) -> io::Result<Stamp> {
     let old = replaced_file(target)?;
@@ -517,7 +549,7 @@ pub(crate) fn write_file_at(target: &Path, partial: &Path, bytes: &[u8], new_mod
         out.write_all(&bytes[..half])?;
         trace::may_fail("write")?; // the disk fills up half way through
         out.write_all(&bytes[half..])?;
-        out.sync_all()?;
+        flush(&out)?;
         trace::step("fsync");
         let meta = out.metadata()?;
         drop(out);

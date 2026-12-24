@@ -233,6 +233,13 @@ pub fn decide_close(state: &AppState) -> Option<CloseQuestion> {
     question
 }
 
+/// May the app end at once, without closing the window first? Not while the window may still have something to say
+/// (`idle`: the queue has nothing left) or there is a question to ask.
+pub fn may_quit(state: &AppState, idle: bool) -> bool {
+    state.closing()
+        || (idle && !state.asking.load(Ordering::SeqCst) && close_question(&state.document(), false).is_none())
+}
+
 /// What an answer to the close question does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloseAction {

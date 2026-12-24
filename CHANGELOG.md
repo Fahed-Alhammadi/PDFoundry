@@ -2,6 +2,32 @@
 
 PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS), Android, and desktop (macOS, Windows and Linux). Newest first.
 
+## Desktop 3.1.2 (2026-12-25)
+
+**Check printed copies:** Print did not ask about redaction boxes that were not applied yet, and the text under them was printed. If you printed or made a PDF through Print while boxes were waiting, look at those copies. Files you saved are not affected: Save has always asked.
+
+**When you update (Mac):** this update is still restarted by the old version, so a second PDFoundry icon may appear in the Dock one last time. Quit PDFoundry and open it from your own icon.
+
+Mac
+
+- Fixed: **Restart to update** opened the new version under a second icon in the Dock, beside the one you keep there.
+- Fixed: Quit in the Dock's menu, logging out and shutting down closed the app without asking about unsaved changes.
+- A click on the Dock icon brings a minimized window back.
+- Saving to network drives that refuse one kind of disk flush should work now. This is tested with a simulated drive, not with a real one.
+
+Mac, Windows and Linux
+
+- **Print** asks about redaction boxes that are not applied yet.
+- Form fields: a field with a box for each answer, such as Yes and No, saves the box you ticked. Before, it could save the first one.
+- A form field that is on several pages shows its new value on all of them.
+- Text typed while another change was being applied is no longer lost, and **Undo** while typing takes back the typing only.
+- **Draw:** Remove last takes the strokes back in the order you drew them, also over several pages.
+- **Merge:** layers that are switched off in a document stay off in the merged file.
+- **Compress** no longer damages pictures that are stored in one unusual way.
+- Page numbers and watermarks are visible on scans with invisible text, and marks land in the right place on pages with an unusual crop.
+- Delete right after moving a mark works, and Enter on a comment's **Delete** button deletes it instead of opening it.
+- Linux: files with very long names can be saved.
+
 ## iOS 1.1.0 TestFlight build (2026-12-24, second build)
 
 iPhone and iPad

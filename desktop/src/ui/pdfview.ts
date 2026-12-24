@@ -129,8 +129,12 @@ export async function renderFormLayer(doc: PDFDocumentProxy, index: number, cont
     div: container, page, viewport, annotationCanvasMap: forms, annotationStorage: doc.annotationStorage,
     accessibilityManager: null, annotationEditorUIManager: null, structTreeLayer: null, commentManager: null, linkService: noLinks,
   } as unknown as ConstructorParameters<typeof pdfjs.AnnotationLayer>[0]);
+  // With these a field that is on several pages gets its value on all of them, also on pages not drawn yet.
+  // (pdf.js passes over those whose page the file doesn't name, though they may be on this one.)
+  const known = widgets.length ? await doc.getFieldObjects().catch(() => null) : null;
+  const fieldObjects = known && new Map([...known].map(([name, list]) => [name, list.map((field) => ({ ...field, page: Math.max(0, (field as { page?: number }).page ?? 0) }))]));
   await layer.render({
-    annotations, page, viewport, linkService: noLinks, renderForms: true, enableScripting: false, hasJSActions: false, fieldObjects: null,
+    annotations, page, viewport, linkService: noLinks, renderForms: true, enableScripting: false, hasJSActions: false, fieldObjects,
     imageResourcesPath: new URL('pdfjs/images/', location.href).toString(), downloadManager: null,
   } as unknown as Parameters<typeof layer.render>[0]);
   // Those marks are only pictures here: the reader selects and opens them itself (no pdf.js popups or clicks).

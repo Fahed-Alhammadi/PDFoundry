@@ -11,9 +11,19 @@ export type PagePoint = { x: number; y: number };
 /** A box in the page's own coordinates (points, from the bottom-left, unrotated). */
 export type UserBox = { x: number; y: number; width: number; height: number };
 
-/** The page's size as a reader shows it: its crop box, turned by its rotation. */
+/** The part of the page a reader shows: its crop box, as far as it lies in the media box (as pdf.js draws it). */
+export function visibleBox(page: PDFPage): UserBox {
+  const [crop, media] = [page.getCropBox(), page.getMediaBox()];
+  const x = Math.max(crop.x, media.x);
+  const y = Math.max(crop.y, media.y);
+  const width = Math.min(crop.x + crop.width, media.x + media.width) - x;
+  const height = Math.min(crop.y + crop.height, media.y + media.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : media;
+}
+
+/** The page's size as a reader shows it: its visible box, turned by its rotation. */
 export function displayedSize(page: PDFPage): { width: number; height: number } {
-  const box = page.getCropBox();
+  const box = visibleBox(page);
   return quarterTurns(page) % 2 ? { width: box.height, height: box.width } : { width: box.width, height: box.height };
 }
 
@@ -23,7 +33,7 @@ export function quarterTurns(page: PDFPage): number {
 
 /** A point of the displayed page (fractions) in the page's own coordinates. */
 export function userPoint(page: PDFPage, point: PagePoint): [number, number] {
-  const box = page.getCropBox();
+  const box = visibleBox(page);
   const turns = quarterTurns(page);
   const shown = displayedSize(page);
   const dx = point.x * shown.width;
@@ -34,7 +44,7 @@ export function userPoint(page: PDFPage, point: PagePoint): [number, number] {
 
 /** A point in the page's own coordinates as a point of the displayed page (fractions): the reverse of `userPoint`. */
 export function displayedPoint(page: PDFPage, px: number, py: number): PagePoint {
-  const crop = page.getCropBox();
+  const crop = visibleBox(page);
   const turns = quarterTurns(page);
   const shown = displayedSize(page);
   const [x, y] = [px - crop.x, py - crop.y];

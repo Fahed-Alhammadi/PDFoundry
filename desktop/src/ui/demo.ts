@@ -1,7 +1,7 @@
 // The self-test and the screenshots, bundled only for scripts/selftest.mjs (`npm run build:selftest`).
 //   PDFOUNDRY_SELFTEST=<result.json>  checks, in real pixels, that edits land where they were placed.
 //   PDFOUNDRY_SHOTS=<folder>          fills the library with sample documents and captures each screen.
-import { PDFDocument, PDFName, PDFString, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFString, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
 import { api } from './api.ts';
 import { bridge } from './bridge.ts';
 import type { AppInfo, Opened } from './api.ts';
@@ -403,6 +403,7 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await passwordTest(check, app);
   await saveSafetyTest(check, app);
   await overlapTest(check, app);
+  await unusualOrderTest(check, app);
   await typedTextTest(check, app);
   await longListsTest(check, app);
   await photoTest(check);
@@ -2679,6 +2680,162 @@ async function overlapTest(check: Check, app: App): Promise<void> {
   clickButton(lastDialog(), 'Done');
   await reader.save();
   await reader.close();
+}
+
+/** What once went wrong between two things done at the same time, or in an unusual order. */
+async function unusualOrderTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const el = document.querySelector('.reader') as HTMLElement;
+  const dock = el.querySelector('.dock')!;
+  const pageAt = (i: number) => el.querySelectorAll<HTMLElement>('.page')[i];
+  const field = <T extends HTMLElement = HTMLInputElement>(name: string, page = 0) => pageAt(page)?.querySelector<T>(`.annotationLayer [name="${name}"]`) ?? null;
+  const value = async (name: string) => (await pdf.fields(reader.data)).find((f) => f.name === name)?.value;
+  const heading = () => lastDialog()?.querySelector('h2')?.textContent ?? '';
+  const settled = () => until(() => !el.classList.contains('busy') && !!dock.querySelector('.tool'), 'the change to be applied');
+
+  // Undo in the bar while typing: only the typing is taken back, and Redo brings it back.
+  await reader.open(await dev.create('Typing and Undo', await formSample()));
+  await until(() => !!field('name'), 'the form fields');
+  typeInto(field('name')!, 'First', true);
+  await reader.settle();
+  typeInto(field('arabic')!, 'Second');
+  await reader.undo();
+  const undone = [await value('name'), await value('arabic')];
+  await reader.redo();
+  check('Undo while typing in a field takes back the typing only, and Redo brings it back', JSON.stringify([undone, await value('arabic')]) === '[["First",""],"Second"]',
+    JSON.stringify([undone, await value('arabic')]));
+
+  // Typing while another change is being applied: the text and the cursor go over to the page drawn afterwards.
+  await until(() => !!field('name') && !el.classList.contains('busy'), 'the form fields');
+  const before = field('name')!;
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  const change = reader.change(async (bytes) => {
+    await held;
+    return pdf.stamp(bytes, 0, await solid('#0000ff', 20, 20), { x: 0.7, y: 0.7, width: 0.1, height: 0.1 });
+  });
+  typeInto(before, 'Meanwhile');
+  go();
+  await change;
+  await until(() => !!field('name') && field('name') !== before, 'the page to be drawn again');
+  const goesOn = [field('name')!.value, document.activeElement === field('name')];
+  await reader.save();
+  check('text typed while a change is being applied stays, and is saved', JSON.stringify([...goesOn, await value('name')]) === '["Meanwhile",true,"Meanwhile"]',
+    JSON.stringify([...goesOn, await value('name')]));
+  await reader.close();
+
+  // One field with a box for each answer; a text field and a list that are on two pages.
+  await reader.open(await dev.create('Repeated fields', await repeatedFields()));
+  await until(() => pageAt(0)?.querySelectorAll('.annotationLayer input[type="checkbox"]').length === 2, 'the two boxes');
+  const boxes = [...pageAt(0).querySelectorAll<HTMLInputElement>('.annotationLayer input[type="checkbox"]')];
+  boxes[1].click();
+  await reader.settle();
+  const answer = (await PDFDocument.load(reader.data)).getForm().getCheckBox('answer').acroField;
+  const states = answer.getWidgets().map((w) => w.getAppearanceState()?.decodeText());
+  check('the second box of a field with two answers is the one that is saved', JSON.stringify(states) === '["Off","No"]', JSON.stringify(states));
+  typeInto(field('client')!, 'Ada Lovelace', true);
+  const list = field<HTMLSelectElement>('plan')!;
+  list.value = 'Yearly';
+  for (const type of ['input', 'change']) list.dispatchEvent(new Event(type, { bubbles: true }));
+  await reader.settle();
+  await wait(100);
+  reader.scrollToPage(2);
+  await until(() => !!field('client', 2) && !!field('plan', 2), 'the fields on the last page');
+  const repeated = [field('client', 2)!.value, field<HTMLSelectElement>('plan', 2)!.value];
+  check('a field on two pages shows its value on both', JSON.stringify(repeated) === '["Ada Lovelace","Yearly"]', JSON.stringify(repeated));
+  await reader.save();
+  await reader.close();
+
+  // Print asks about boxes that are not applied yet.
+  await reader.open(await dev.create('Print redactions', await blank(612, 792, 3)));
+  await until(() => !!pageAt(1), 'the pages');
+  const system = window.print;
+  let printed = 0;
+  window.print = (() => { printed++; return Promise.resolve(); }) as never;
+  reader.setMode('markup');
+  clickButton(dock, 'Redact');
+  const area = pageAt(0).getBoundingClientRect();
+  for (const [type, x, y] of [['pointerdown', 0.1, 0.1], ['pointermove', 0.4, 0.15], ['pointerup', 0.4, 0.15]] as const) pointer(pageAt(0), type, area.left + area.width * x, area.top + area.height * y);
+  const printing = reader.print();
+  await until(() => /redaction/i.test(heading()), 'the question about the redactions');
+  clickButton(lastDialog(), 'Cancel');
+  await printing;
+  window.print = system;
+  check('Print asks about redactions that are not applied', printed === 0 && reader.pendingCount === 1, JSON.stringify({ printed, waiting: reader.pendingCount }));
+  const leaving = reader.requestMode('fillSign');
+  await until(() => /redaction/i.test(heading()), 'the question about the redactions');
+  clickButton(lastDialog(), 'Discard');
+  await leaving;
+
+  // Remove last takes the strokes back in the order they were drawn, whatever page they are on.
+  reader.setMode('markup');
+  clickButton(dock, 'Draw');
+  const stroke = async (index: number, y: number) => {
+    reader.scrollToPage(index);
+    await wait(150);
+    const box = pageAt(index).getBoundingClientRect();
+    for (const [type, x] of [['pointerdown', 0.2], ['pointermove', 0.6], ['pointerup', 0.6]] as const) pointer(pageAt(index), type, box.left + box.width * x, box.top + box.height * y);
+  };
+  await stroke(0, 0.2);
+  await stroke(1, 0.2);
+  await stroke(0, 0.3);
+  const drawnOn = () => [0, 1].map((i) => (pageAt(i).querySelector('canvas.ink') ? 1 : 0)).join('');
+  clickButton(dock, 'Remove last');
+  const afterOne = drawnOn();
+  clickButton(dock, 'Remove last');
+  check('Remove last takes back the strokes in the order they were drawn', `${afterOne}|${drawnOn()}` === '11|10', `${afterOne}|${drawnOn()}`);
+  clickButton(dock, 'Remove last');
+  clickButton(dock, 'Cancel');
+
+  // Delete right after a move; Enter on a comment's Delete button; no selection left after Organize Pages.
+  await reader.change(async (bytes) => pdf.stamp(bytes, 0, await solid('#0000ff', 20, 20), { x: 0.4, y: 0.4, width: 0.2, height: 0.1 }));
+  await settled();
+  const [mark] = await pdf.marks(reader.data, 0);
+  reader.select(0, mark);
+  const selection = () => document.querySelector<HTMLElement>('.mark-selection');
+  await reader.organize();
+  const deselected = !selection();
+  clickButton(lastDialog(), 'Done');
+  check('Organize Pages leaves no mark selected', deselected);
+  reader.select(0, (await pdf.marks(reader.data, 0))[0]);
+  const key = (name: string, on: HTMLElement) => on.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  key('ArrowRight', selection()!);
+  key('Delete', selection()!);
+  await wait(200);
+  await settled();
+  check('Delete right after moving a mark deletes it', (await pdf.marks(reader.data, 0)).length === 0 && !selection());
+  await reader.change((bytes) => pdf.comment(bytes, 0, { x: 0.5, y: 0.5 }, 'A note'));
+  await settled();
+  reader.select(0, (await pdf.marks(reader.data, 0))[0]);
+  const remove = findButton(selection()!, 'Delete')!;
+  check('Enter on the Delete button of a comment is left to the button', key('Enter', remove) && !document.querySelector('.dialog'));
+  reader.deselect();
+  await reader.save();
+  await reader.close();
+}
+
+/** Three pages: a field with the boxes Yes and No on the first, and a text field and a list on the first and the last. */
+async function repeatedFields(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const pages = [0, 1, 2].map(() => doc.addPage([612, 792]));
+  const form = doc.getForm();
+  const answer = form.createCheckBox('answer');
+  for (const y of [500, 460]) answer.addToPage(pages[0], { x: 72, y, width: 20, height: 20 });
+  answer.acroField.getWidgets().forEach((widget, i) => {
+    const normal = widget.dict.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'), PDFDict);
+    const [old] = normal.keys().filter((k) => k !== PDFName.of('Off'));
+    const drawing = normal.get(old)!;
+    normal.delete(old);
+    normal.set(PDFName.of(['Yes', 'No'][i]), drawing);
+  });
+  const client = form.createTextField('client');
+  const plan = form.createDropdown('plan');
+  plan.setOptions(['Monthly', 'Yearly']);
+  for (const page of [pages[0], pages[2]]) {
+    client.addToPage(page, { x: 72, y: 680, width: 300, height: 28 });
+    plan.addToPage(page, { x: 72, y: 620, width: 300, height: 28 });
+  }
+  return doc.save();
 }
 
 /** Text typed on a page: its real size whatever its length, several lines, and Edit. */
