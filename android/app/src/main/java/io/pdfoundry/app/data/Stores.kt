@@ -80,6 +80,9 @@ class Settings(context: Context) {
     /** The highlight colour used last, by its place among the colours. */
     var highlight by mutableStateOf(preferences.getInt("highlight", 0))
         private set
+    /** The colour shapes were drawn in last, by its place among the colours. */
+    var shapeColor by mutableStateOf(preferences.getInt("shapeColor", 0))
+        private set
     var sort by mutableStateOf(LibrarySort.entries.getOrElse(preferences.getInt("sort", 0)) { LibrarySort.Recent })
         private set
 
@@ -91,6 +94,11 @@ class Settings(context: Context) {
     fun updateHighlight(value: Int) {
         highlight = value
         preferences.edit().putInt("highlight", value).apply()
+    }
+
+    fun updateShapeColor(value: Int) {
+        shapeColor = value
+        preferences.edit().putInt("shapeColor", value).apply()
     }
 
     fun update(value: LibrarySort) {

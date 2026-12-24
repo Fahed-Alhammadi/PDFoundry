@@ -75,6 +75,8 @@ private struct SignatureSheetContent: View {
             }
         }
         .presentationDetents([.medium, .large])
+        // A low sheet is clear glass, and the page would show through behind the controls.
+        .presentationBackground(Color(.systemGroupedBackground))
     }
 
     private func use(_ image: UIImage) {

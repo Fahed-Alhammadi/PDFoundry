@@ -140,6 +140,7 @@ private struct SavedSignaturesView: View {
                     }
             }
             .presentationDetents([.medium, .large])
+            .presentationBackground(Color(.systemGroupedBackground))
         }
     }
 }

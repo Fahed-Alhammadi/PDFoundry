@@ -72,7 +72,6 @@ import io.pdfoundry.app.data.ShapeKind
 import androidx.compose.material.icons.automirrored.filled.ArrowRightAlt
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.HorizontalRule
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Circle
@@ -99,10 +98,8 @@ val MarkRed: Int = android.graphics.Color.rgb(255, 59, 48)
 
 /**
  * The reader's bottom bar. Reading: Markup, Fill & Sign, Pages, Undo and Redo. In a mode: close (×), that
- * mode's tools, and Undo and Redo, always at the right end. Markup shows all its eight tools with their names, on
- * two rows where one is too narrow. Fill & Sign: Signature, Initials, Text, Date, ✓, ✗;
- * where the bar is too narrow for all of them (most phones, or large text), ✓ and ✗ share one "Mark" menu, and on
- * the smallest phones Initials, Date, ✓ and ✗ share one "More" menu, so Signature and Text keep whole labels.
+ * mode's tools, and Undo and Redo, always at the right end. Markup shows all its eight tools and Fill & Sign its six
+ * with their names, on two rows where one is too narrow.
  */
 @Composable
 fun ModeBar(
@@ -123,18 +120,19 @@ fun ModeBar(
     onShape: (ShapeKind, Int) -> Unit = { _, _ -> },
     onComment: () -> Unit = {},
     onRedact: () -> Unit = {},
-    highlight: HighlightColor = HighlightColors.first()
+    highlight: HighlightColor = HighlightColors.first(),
+    shapeColor: HighlightColor = ShapeColors.first(),
+    onShapeColor: (HighlightColor) -> Unit = {}
 ) {
     Surface(tonalElevation = 3.dp) {
         BoxWithConstraints {
-            // With large text the tools go on two rows, so every one keeps its name; a wide window has room in one.
-            val twoRows = largeText() && maxWidth < 600.dp
-            val foldMarks = maxWidth < 480.dp || largeText()
-            // A 320 dp phone has room for six buttons with readable labels: ×, Signature, Text, More, Undo, Redo.
-            val foldFillSign = maxWidth < FillSignFoldWidth && !twoRows
-            // Markup has eight tools: two rows on a phone. Held sideways it has little height and room for one row.
+            // Two rows on a phone, so every tool has its name. Held sideways it has little height and room for one row.
             val low = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
-            val markupRows = mode == ToolMode.Markup && maxWidth < if (low) 600.dp else 720.dp
+            val rows = when (mode) {
+                ToolMode.None -> false
+                ToolMode.Markup -> maxWidth < if (low) 600.dp else 720.dp
+                ToolMode.FillSign -> maxWidth < if (low && !largeText()) 480.dp else 600.dp
+            }
             val undo: @Composable RowScope.() -> Unit = { ToolButton(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo) }
             val tools = buildList<@Composable RowScope.() -> Unit> {
                 when (mode) {
@@ -144,44 +142,36 @@ fun ModeBar(
                         add { ToolButton(Icons.Filled.GridView, "Pages", onClick = onPages) }
                     }
                     ToolMode.Markup -> {
-                        if (!markupRows) add { CloseButton("Close Markup", false) { onMode(ToolMode.None) } }
+                        if (!rows) add { CloseButton("Close Markup", false) { onMode(ToolMode.None) } }
                         // Its colours are in the tool, which starts with the one used last.
                         add { ToolButton(Icons.Outlined.BorderColor, "Highlight") { onTextMark(TextMark.Highlight, highlight.argb) } }
                         add { ToolButton(Icons.Filled.FormatUnderlined, "Underline") { onTextMark(TextMark.Underline, MarkRed) } }
                         add { ToolButton(Icons.Filled.FormatStrikethrough, "Strikethrough") { onTextMark(TextMark.Strikethrough, MarkRed) } }
                         add { ToolButton(Icons.Filled.TextFields, "Text", onClick = onText) }
                         // Undo ends the first row, Redo the second.
-                        if (markupRows) add(undo)
+                        if (rows) add(undo)
                         add { ToolButton(Icons.Filled.Draw, "Draw", onClick = onDraw) }
-                        add { ShapesButton(onShape) }
+                        add { ShapesButton(shapeColor, onShapeColor, onShape) }
                         add { ToolButton(Icons.Outlined.ChatBubbleOutline, "Comment", onClick = onComment) }
                         add { ToolButton(Icons.Filled.FormatColorFill, "Redact", onClick = onRedact) }
                     }
                     ToolMode.FillSign -> {
-                        add { CloseButton("Close Fill & Sign", twoRows) { onMode(ToolMode.None) } }
+                        if (!rows) add { CloseButton("Close Fill & Sign", false) { onMode(ToolMode.None) } }
                         add { ToolButton(SignatureIcon, "Signature", onClick = onSignature) }
-                        if (foldFillSign) {
-                            add { ToolButton(Icons.Filled.TextFields, "Text", onClick = onText) }
-                            add { MoreFillSignButton(onInitials = onInitials, onDate = onDate, onMark = onMark) }
-                        } else {
-                            add { ToolButton(Icons.Filled.Abc, "Initials", onClick = onInitials) }
-                            add { ToolButton(Icons.Filled.TextFields, "Text", onClick = onText) }
-                            add { ToolButton(Icons.Filled.CalendarToday, "Date", onClick = onDate) }
-                            if (foldMarks) {
-                                add { MarkButton(onMark) }
-                            } else {
-                                add { ToolButton(Icons.Filled.Check, Mark.Check.label) { onMark(Mark.Check) } }
-                                add { ToolButton(Icons.Filled.Close, Mark.Cross.label) { onMark(Mark.Cross) } }
-                            }
-                        }
+                        add { ToolButton(Icons.Filled.Abc, "Initials", onClick = onInitials) }
+                        add { ToolButton(Icons.Filled.TextFields, "Text", onClick = onText) }
+                        if (rows) add(undo)
+                        add { ToolButton(Icons.Filled.CalendarToday, "Date", onClick = onDate) }
+                        add { ToolButton(Icons.Filled.Check, Mark.Check.label) { onMark(Mark.Check) } }
+                        add { ToolButton(Icons.Filled.Close, Mark.Cross.label) { onMark(Mark.Cross) } }
                     }
                 }
-                if (!markupRows) add(undo)
+                if (!rows) add(undo)
                 add { ToolButton(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo) }
             }
             // Reading has five buttons: enough room in one row at any text size, on two lines each if needed.
-            if (markupRows) ToolRows(tools, true) { CloseButton("Close Markup", false) { onMode(ToolMode.None) } }
-            else ToolRows(tools, twoRows && mode == ToolMode.FillSign)
+            if (rows) ToolRows(tools, true) { CloseButton(if (mode == ToolMode.Markup) "Close Markup" else "Close Fill & Sign", false) { onMode(ToolMode.None) } }
+            else ToolRows(tools, false)
         }
     }
 }
@@ -228,11 +218,10 @@ internal fun ToolRows(tools: List<@Composable RowScope.() -> Unit>, two: Boolean
     }
 }
 
-/** Shapes▾: Rectangle, Ellipse, Line, Arrow, and the colour they are drawn in (graphite to start with). */
+/** Shapes▾: Rectangle, Ellipse, Line, Arrow, and the [color] they are drawn in: the one used last. */
 @Composable
-private fun RowScope.ShapesButton(onPick: (ShapeKind, Int) -> Unit) {
+private fun RowScope.ShapesButton(color: HighlightColor, onColor: (HighlightColor) -> Unit, onPick: (ShapeKind, Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    var color by remember { mutableStateOf(ShapeColors.first()) }
     Box(Modifier.weight(1f)) {
         Row { ToolButton(Icons.Outlined.Category, "Shapes", trailing = Icons.Filled.ArrowDropDown) { open = true } }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -250,7 +239,7 @@ private fun RowScope.ShapesButton(onPick: (ShapeKind, Int) -> Unit) {
                     leadingIcon = { Box(Modifier.size(22.dp).clip(CircleShape).background(Color(option.argb)).semantics { role = Role.Image }) },
                     trailingIcon = { if (option == color) Icon(Icons.Filled.Check, "Selected") },
                     // Picking a colour keeps the menu open, so a shape can be picked next.
-                    onClick = { color = option }
+                    onClick = { onColor(option) }
                 )
             }
         }
@@ -262,37 +251,6 @@ private fun ShapeKind.icon(): ImageVector = when (this) {
     ShapeKind.Ellipse -> Icons.Outlined.Circle
     ShapeKind.Line -> Icons.Filled.HorizontalRule
     ShapeKind.Arrow -> Icons.AutoMirrored.Filled.ArrowRightAlt
-}
-
-/** Below this width Fill & Sign keeps Signature and Text and puts Initials, Date, ✓ and ✗ under More. */
-val FillSignFoldWidth = 400.dp
-
-/** Fill & Sign's less used tools on the smallest phones. */
-@Composable
-private fun RowScope.MoreFillSignButton(onInitials: () -> Unit, onDate: () -> Unit, onMark: (Mark) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box(Modifier.weight(1f)) {
-        Row { ToolButton(Icons.Filled.MoreHoriz, "More", trailing = Icons.Filled.ArrowDropDown) { open = true } }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Initials") }, leadingIcon = { Icon(Icons.Filled.Abc, null) }, onClick = { open = false; onInitials() })
-            DropdownMenuItem(text = { Text("Date") }, leadingIcon = { Icon(Icons.Filled.CalendarToday, null) }, onClick = { open = false; onDate() })
-            DropdownMenuItem(text = { Text(Mark.Check.label) }, leadingIcon = { Icon(Icons.Filled.Check, null) }, onClick = { open = false; onMark(Mark.Check) })
-            DropdownMenuItem(text = { Text(Mark.Cross.label) }, leadingIcon = { Icon(Icons.Filled.Close, null) }, onClick = { open = false; onMark(Mark.Cross) })
-        }
-    }
-}
-
-/** ✓ and ✗ under one button, for a narrow bar. */
-@Composable
-private fun RowScope.MarkButton(onPick: (Mark) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box(Modifier.weight(1f)) {
-        Row { ToolButton(Icons.Filled.Check, "Mark", trailing = Icons.Filled.ArrowDropDown) { open = true } }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text(Mark.Check.label) }, leadingIcon = { Icon(Icons.Filled.Check, null) }, onClick = { open = false; onPick(Mark.Check) })
-            DropdownMenuItem(text = { Text(Mark.Cross.label) }, leadingIcon = { Icon(Icons.Filled.Close, null) }, onClick = { open = false; onPick(Mark.Cross) })
-        }
-    }
 }
 
 /** Accessibility text sizes. */

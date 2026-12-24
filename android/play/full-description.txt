@@ -12,7 +12,7 @@ MERGE
 • Put the files in the order you want before merging
 
 EDIT
-• Highlight in four colours, underline or strike through text
+• Highlight in four colors, underline or strike through text
 • Type text anywhere on a page
 • Draw with your finger or a stylus
 • Reorder, rotate, duplicate, extract and delete pages
@@ -36,7 +36,7 @@ SIGN
 • Drag the signature onto the line, resize it, and place it
 • Signed documents look the same in every PDF reader
 
-ORGANISE
+ORGANIZE
 • Rename, duplicate, share, print and delete documents
 • Sort and search your library
 

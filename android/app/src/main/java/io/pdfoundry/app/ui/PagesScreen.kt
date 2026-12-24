@@ -229,7 +229,10 @@ internal fun PagesScreen(state: ReaderState, page: Int, snackbar: SnackbarHostSt
                     Text(if (chosen.size == count) "None" else "All")
                 }
             }
-            Box(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Held sideways the screen is low: the pages are smaller there, so a whole row fits with its numbers.
+                val number = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() } + 4.dp
+                val pageHeight = (maxHeight - GridPadding * 2 - number).coerceIn(80.dp, 150.dp)
                 var drag by remember { mutableStateOf<PageDrag?>(null) }
                 // The version of the document [drag] is about: once the pages are saved, they lie that way themselves.
                 var dragged by remember { mutableIntStateOf(-1) }
@@ -327,7 +330,7 @@ internal fun PagesScreen(state: ReaderState, page: Int, snackbar: SnackbarHostSt
                                     )
                                 }
                         ) {
-                            Box(Modifier.height(150.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.height(pageHeight), contentAlignment = Alignment.Center) {
                                 Box(
                                     Modifier.aspectRatio(size.width.toFloat() / size.height).background(Color.White)
                                         .border(if (selected || lifted) 3.dp else 1.dp, if (selected || lifted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)

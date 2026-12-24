@@ -27,6 +27,7 @@ import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageXYZDestination
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import io.pdfoundry.app.data.PdfEngine
+import io.pdfoundry.app.data.Settings
 import io.pdfoundry.app.ui.ModeBar
 import io.pdfoundry.app.ui.ReaderScreen
 import io.pdfoundry.app.ui.ToolMode
@@ -321,15 +322,16 @@ class ReadingScreenTest {
         assertTrue(card("Bbb select test").let { it.isCheckable && !it.isChecked })
     }
 
-    /** Markup's bar, [width] wide and with text [scale] times the standard size. */
-    private fun markupBar(width: Dp, scale: Float) = Screen {
+    /** The bar of [mode], [width] wide and with text [scale] times the standard size. */
+    private fun bar(mode: ToolMode, width: Dp, scale: Float) = Screen {
         val density = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
-            Box(Modifier.requiredWidth(width)) { ModeBar(ToolMode.Markup, canUndo = true, canRedo = true, onMode = { }, onPages = { }, onUndo = { }, onTextMark = { _, _ -> }, onText = { }, onDraw = { }, onSignature = { }) }
+            Box(Modifier.requiredWidth(width)) { ModeBar(mode, canUndo = true, canRedo = true, onMode = { }, onPages = { }, onUndo = { }, onTextMark = { _, _ -> }, onText = { }, onDraw = { }, onSignature = { }) }
         }
     }.also { screen = it }
 
     private val markupTools = listOf("Highlight", "Underline", "Strikethrough", "Text", "Draw", "Shapes", "Comment", "Redact", "Undo", "Redo")
+    private val fillTools = listOf("Signature", "Initials", "Text", "Date", "Check", "Cross", "Undo", "Redo")
     private val pageTools = listOf("Rotate Left", "Rotate Right", "Move to…", "Crop", "Duplicate", "Extract", "Delete")
 
     /** The names of [tools] on each row of the bar, from the top. Every one is shown as text, not only read out. */
@@ -338,7 +340,7 @@ class ReadingScreenTest {
 
     @Test
     fun everyMarkupToolIsOnScreen() {
-        val screen = markupBar(360.dp, 1f)
+        val screen = bar(ToolMode.Markup, 360.dp, 1f)
 
         assertEquals(listOf(listOf("Highlight", "Underline", "Strikethrough", "Text", "Undo"), listOf("Draw", "Shapes", "Comment", "Redact", "Redo")), screen.rows(markupTools))
         assertNotNull(screen.find("Close Markup", wait = 1000))
@@ -347,7 +349,44 @@ class ReadingScreenTest {
 
     @Test
     fun largeTextKeepsTheNamesOfTheTools() {
-        assertEquals(2, markupBar(360.dp, 2f).rows(markupTools).size)
+        assertEquals(2, bar(ToolMode.Markup, 360.dp, 2f).rows(markupTools).size)
+    }
+
+    @Test
+    fun everyFillAndSignToolIsOnScreen() {
+        val screen = bar(ToolMode.FillSign, 320.dp, 1f)
+
+        assertEquals(listOf(listOf("Signature", "Initials", "Text", "Undo"), listOf("Date", "Check", "Cross", "Redo")), screen.rows(fillTools))
+        assertNotNull(screen.find("Close Fill & Sign", wait = 1000))
+        assertTrue(screen.gone("More"))
+    }
+
+    @Test
+    fun largeTextKeepsTheNamesOfTheFillAndSignTools() {
+        assertEquals(2, bar(ToolMode.FillSign, 360.dp, 2f).rows(fillTools).size)
+    }
+
+    @Test
+    fun shapesKeepTheirColor() {
+        val settings = context.app.settings
+        val before = settings.shapeColor
+        try {
+            settings.updateShapeColor(0)
+            val screen = reader(document("Shape color test", 1))
+            screen.tap("Markup")
+            screen.tap("Shapes")
+            screen.tap("Blue")
+            screen.tap("Rectangle")
+            screen.tap("Done")
+            screen.tap("Shapes")
+
+            assertNotNull(screen.find("Blue"))
+            val mark = screen.bounds("Selected").centerY()
+            assertTrue("Blue is still the chosen color", mark in screen.bounds("Blue").let { it.top..it.bottom })
+            assertEquals("and after the app is closed", 4, Settings(context).shapeColor)
+        } finally {
+            settings.updateShapeColor(before)
+        }
     }
 
     @Test
@@ -358,8 +397,14 @@ class ReadingScreenTest {
         screen.tap("Markup")
         assertEquals(1, screen.rows(markupTools).size)
         screen.tap("Close Markup")
+        screen.tap("Fill & Sign")
+        assertEquals(1, screen.rows(fillTools).size)
+        screen.tap("Close Fill & Sign")
         screen.tap("Pages")
         assertEquals(1, screen.rows(pageTools).size)
+        // A page is shown with its number: there is room between it and the bar.
+        val room = screen.bounds("Rotate Left").top - screen.bounds("Page 1").bottom
+        assertTrue("the page ends $room px above the tools", room >= 12 * context.resources.displayMetrics.density)
     }
 
     @Test
