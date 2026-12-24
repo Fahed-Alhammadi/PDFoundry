@@ -8,6 +8,9 @@ Please try:
 • Tools tab: Scan, Create from Photos, Merge, Split, Extract Pages, Compress, Export as Images, Protect with Password, Make Searchable, Page Numbers and Watermark.
 
 New in this build:
+• The sheets for signatures and initials have a solid background. Please open Fill & Sign > Signature and look at it.
+
+New since build 167:
 • Fixed on iOS 27: nothing could be chosen in the Highlight and Shapes menus. Please try a highlight color and a shape.
 • Tap the page counter to go to a page. A document opens again on the page you last read.
 • Text can have several lines, a size and a color. Tap it after placing it, then Edit.
