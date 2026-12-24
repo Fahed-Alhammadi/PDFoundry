@@ -317,6 +317,7 @@ test('layers, page order and a large outline survive', async () => {
   for (let i = 0; i < 300; i++) doc.addPage([100 + i, 100]);
   const layer = doc.context.register(doc.context.obj({ Type: 'OCG', Name: PDFString.of('Notes') }));
   doc.catalog.set(N('OCProperties'), doc.context.obj({ OCGs: [layer], D: { OFF: [layer] } }));
+  doc.getPages()[5].node.set(N('Resources'), doc.context.obj({ Properties: { L0: layer } }));
   const bytes = await addOutline(await save(doc), Array.from({ length: 300 }, (_, i) => ({ title: `Part ${i}`, page: i })));
   const out = await pdf.extract(bytes, [299, 5]);
   const back = await PDFDocument.load(out);
@@ -348,4 +349,42 @@ test('layers that are switched off stay off in a merged document', async () => {
   assert.equal(layers.lookup(N('OCGs'), PDFArray).size(), 4);
   assert.deepEqual(off, [used(1), used(2)], 'the same layers the pages use');
   assert.equal(layers.lookup(N('D'), PDFDict).has(N('BaseState')), false);
+});
+
+test('a layer of a left-out page leaves not even its name, and the others stay on or off as they were', async () => {
+  const doc = await PDFDocument.create();
+  const [plan, notes, salary] = ['Plan', 'Notes', 'Salary of A. Smith'].map((name) => doc.context.register(doc.context.obj({ Type: 'OCG', Name: PDFString.of(name) })));
+  for (const [i, layers] of [[plan, notes], [salary]].entries()) {
+    const page = doc.addPage([200 + i, 200]);
+    page.node.set(N('Resources'), doc.context.obj({ Properties: Object.fromEntries(layers.map((layer, n) => [`L${n}`, layer])) }));
+    page.node.set(N('Contents'), doc.context.register(doc.context.stream(layers.map((_, n) => `/OC /L${n} BDC 0 0 9 9 re f EMC`).join('\n'))));
+  }
+  const heading = (name: string) => PDFString.of(name);
+  doc.catalog.set(N('OCProperties'), doc.context.obj({
+    OCGs: [plan, notes, salary],
+    D: {
+      OFF: [notes, salary], Locked: [salary], RBGroups: [[plan, notes], [salary]],
+      Order: [[heading('drawing.pdf'), plan, [notes]], [heading('payroll.pdf'), salary]],
+      AS: [{ Event: 'View', Category: ['View'], OCGs: [notes, salary] }],
+    },
+    Configs: [{ Name: heading('payroll view'), ON: [salary] }],
+  }));
+  const bytes = await save(doc);
+  for (const out of [await pdf.extract(bytes, [0]), await pdf.deletePages(bytes, [1])]) {
+    const back = await PDFDocument.load(out);
+    const everything = back.context.enumerateIndirectObjects().map(([, object]) => object.toString()).join('\n');
+    assert.doesNotMatch(everything, /Salary|payroll/);
+    const properties = back.getPage(0).node.Resources()!.lookup(N('Properties'), PDFDict);
+    const [on, off] = [properties.get(N('L0')), properties.get(N('L1'))];
+    const layers = back.catalog.lookup(N('OCProperties'), PDFDict);
+    const config = layers.lookup(N('D'), PDFDict);
+    assert.deepEqual(layers.lookup(N('OCGs'), PDFArray).asArray(), [on, off]);
+    assert.deepEqual(config.lookup(N('OFF'), PDFArray).asArray(), [off]);
+    assert.equal(config.has(N('Locked')), false);
+    assert.equal(config.lookup(N('RBGroups'), PDFArray).size(), 1);
+    assert.match(config.lookup(N('Order'), PDFArray).toString(), /^\[ \[ \(drawing\.pdf\) \d+ 0 R \[ \d+ 0 R \] \] \]$/);
+    assert.equal(config.lookup(N('AS'), PDFArray).lookup(0, PDFDict).lookup(N('OCGs'), PDFArray).size(), 1);
+  }
+  const only = await PDFDocument.load(await pdf.extract(bytes, [1]));
+  assert.match(only.context.enumerateIndirectObjects().map(([, object]) => object.toString()).join('\n'), /Salary/);
 });
