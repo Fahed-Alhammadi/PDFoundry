@@ -3,47 +3,51 @@ PDFoundry is a simple, private PDF app. Open a document, do what you need, and s
 READ
 • Open PDFs from your files, email, browser or any app's share menu
 • Search the text of a document
-• Pinch to zoom
+• Go to a page by its number, follow links, and jump through the table of contents
+• Open a document again on the page you last read
 • Scan paper with the camera, or build a PDF from your photos
 • Make scanned pages searchable: text recognition reads English and Arabic, fully offline
 
-MERGE
-• Select two or more documents and join them into one
-• Put the files in the order you want before merging
+MERGE AND SPLIT
+• Select two or more documents and join them into one, in the order you want
+• Split a PDF into several, or extract pages into a new one
 
 EDIT
 • Highlight in four colors, underline or strike through text
-• Type text anywhere on a page
+• Type text anywhere on a page, choose its size and color, and change it later
 • Draw with your finger or a stylus
-• Reorder, rotate, duplicate, extract and delete pages
-• Add blank pages
 • Add rectangles, ellipses, lines and arrows, and leave comments as sticky notes
-• Every mark is a real PDF annotation that other PDF apps show. Tap it later, even after reopening the file, to move, resize or delete it
-• Undo your last changes
+• Marks are saved as standard PDF annotations. Tap one later, even after reopening the file: move, resize or delete text, drawings, shapes and signatures, or delete a highlight
+• Reorder, rotate, crop, duplicate, extract and delete pages, or add blank ones
+• Undo and redo, or revert to the document as it was when you opened it
+• Edit the title, author, subject and keywords
 • Add page numbers or a watermark
+
+FILL IN AND SIGN
+• Fill in PDF forms: tap a field and type, or tick a box
+• Draw your signature once and reuse it, or use a picture of it
+• Choose black or blue ink
+• Add your initials, the date, a check mark or a cross
+• Drag the signature onto the line, resize it, and place it
+• Signatures are saved in the PDF itself, so they go with the file
 
 REDACT
 • Draw boxes over anything, or select text, then Apply
 • Each redacted page becomes an image, so the hidden text is really gone from the file
 
-EXPORT AND COMPRESS
+PROTECT, EXPORT AND COMPRESS
+• Protect a PDF with a password, or remove one you know
 • Save pages as PNG or JPEG images, at screen or print quality
 • Make a smaller copy of a PDF; the text stays selectable
 
-SIGN
-• Draw your signature once and reuse it
-• Choose black or blue ink
-• Drag the signature onto the line, resize it, and place it
-• Signed documents look the same in every PDF reader
-
 ORGANIZE
-• Rename, duplicate, share, print and delete documents
+• Pin, rename, duplicate, share, print and delete documents
 • Sort and search your library
 
 PRIVATE BY DESIGN
 • No account and no sign-in
 • No ads and no analytics
-• Nothing is uploaded: your documents and signatures never leave your device
+• Nothing is uploaded: your documents and signatures never leave your device unless you share them
 • PDFoundry asks for no permissions
 
 PDFoundry is open source under the MIT License.
