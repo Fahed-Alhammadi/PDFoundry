@@ -179,7 +179,7 @@ class Copier {
     const copied = fields.map((field) => ({ field, ref: this.asRef(this.copy(field)) }));
     if (this.mode === 'delete') this.catalog();
     else if (this.mode === 'part') {
-      for (const key of ['Lang', 'ViewerPreferences', 'OCProperties'].map(N)) this.put(out.catalog, key, source.doc.catalog.get(key));
+      for (const key of ['Lang', 'ViewerPreferences'].map(N)) this.put(out.catalog, key, source.doc.catalog.get(key));
     }
     if (this.mode === 'merge') this.layers();
     this.drain();
@@ -189,6 +189,52 @@ class Copier {
     this.form(copied);
     this.outline(this.keptEntries(source.outline));
     this.drain();
+    if (this.mode !== 'merge') this.keptLayers();
+  }
+
+  /**
+   * The layers the copied pages use, and which of them are off. The others are left out: their names, and the headings
+   * they are listed under, can tell what was on the pages that are gone. After everything else is copied: only the
+   * layers something led to have a copy by then.
+   */
+  private keptLayers(): void {
+    const { source, out } = this;
+    const theirs = source.dict(source.doc.catalog.get(N('OCProperties')));
+    const groups = new Set(source.list(theirs?.get(N('OCGs'))));
+    const isKept = (entry: PDFObject) => entry instanceof PDFRef && groups.has(entry) && this.refs.has(entry);
+    const kept = [...groups].filter(isKept);
+    if (!kept.length) return;
+    /** A list without the other layers, also inside its lists; one with no layer left is dropped with its heading. */
+    const only = (list: PDFObject[], depth = 0): PDFObject[] => {
+      const found = list.flatMap((entry): PDFObject[] => {
+        if (isKept(entry)) return [this.copy(entry)!];
+        const value = source.lookup(entry);
+        if (value instanceof PDFArray && depth < 50) {
+          const inner = only(value.asArray(), depth + 1);
+          return inner.length ? [out.context.obj(inner)] : [];
+        }
+        return depth && text(value) !== null ? [this.copy(value!)!] : [];
+      });
+      return found.some((entry) => text(entry) === null) ? found : [];
+    };
+    const shown = source.dict(theirs?.get(N('D')));
+    const config = PDFDict.withContext(out.context);
+    for (const key of ['BaseState', 'ListMode', 'Intent'].map(N)) this.put(config, key, shown?.get(key));
+    for (const key of ['ON', 'OFF', 'Order', 'Locked', 'RBGroups'].map(N)) {
+      const list = only(source.list(shown?.get(key)));
+      if (list.length) config.set(key, out.context.obj(list));
+    }
+    const uses = source.list(shown?.get(N('AS'))).flatMap((entry) => {
+      const use = source.dict(entry);
+      const list = only(source.list(use?.get(N('OCGs'))));
+      if (!use || !list.length) return [];
+      const dict = PDFDict.withContext(out.context);
+      for (const key of ['Event', 'Category'].map(N)) this.put(dict, key, use.get(key));
+      dict.set(N('OCGs'), out.context.obj(list));
+      return [dict];
+    });
+    if (uses.length) config.set(N('AS'), out.context.obj(uses));
+    out.catalog.set(N('OCProperties'), out.context.obj({ OCGs: only(kept), D: config }));
   }
 
   /** The layers of a merged document are those of all its sources, so what was switched off stays off. */
@@ -437,7 +483,7 @@ class Copier {
   private catalog(): void {
     const { source, out } = this;
     const from = source.doc.catalog;
-    const apart = new Set(['Type', 'Pages', 'AcroForm', 'Outlines', 'Dests', 'Names', 'OpenAction', 'StructTreeRoot', 'MarkInfo', 'Threads'].map(N));
+    const apart = new Set(['Type', 'Pages', 'AcroForm', 'Outlines', 'Dests', 'Names', 'OpenAction', 'StructTreeRoot', 'MarkInfo', 'Threads', 'OCProperties'].map(N));
     for (const [key, value] of from.entries()) if (!apart.has(key) && !NEVER.has(key)) this.put(out.catalog, key, value);
     const open = from.get(N('OpenAction'));
     if (open) this.put(out.catalog, N('OpenAction'), source.lookup(open) instanceof PDFArray ? this.destination(open) ?? undefined : this.copy(open), false);

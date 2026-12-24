@@ -23,6 +23,7 @@ Mac, Windows and Linux
 - Text typed while another change was being applied is no longer lost, and **Undo** while typing takes back the typing only.
 - **Draw:** Remove last takes the strokes back in the order you drew them, also over several pages.
 - **Merge:** layers that are switched off in a document stay off in the merged file.
+- **Extract Pages**, **Split** and deleting pages no longer leave the names of layers from the left-out pages in the file. Only names were left, nothing of what was on those pages.
 - **Compress** no longer damages pictures that are stored in one unusual way.
 - Page numbers and watermarks are visible on scans with invisible text, and marks land in the right place on pages with an unusual crop.
 - Delete right after moving a mark works, and Enter on a comment's **Delete** button deletes it instead of opening it.
