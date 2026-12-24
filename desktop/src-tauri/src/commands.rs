@@ -599,7 +599,8 @@ impl Fifo {
         }
     }
 
-    /// Nothing is running or waiting.
+    /// Nothing is running or waiting (the Mac's quit question, mac.rs).
+    #[cfg(any(target_os = "macos", test))]
     pub fn idle(&self) -> bool {
         self.waiting.load(Ordering::SeqCst) == 0
     }
