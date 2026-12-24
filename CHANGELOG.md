@@ -2,7 +2,7 @@
 
 PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS), Android, and desktop (macOS, Windows and Linux). Newest first.
 
-## Unreleased
+## Desktop 3.1.1 (2026-12-24)
 
 Mac, Windows and Linux
 
