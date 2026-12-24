@@ -4,7 +4,9 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 ## Unreleased
 
-Nothing yet.
+Mac, Windows and Linux
+
+- Fixed: text typed in a form field right after another change, while the page was still being drawn again, was not in the file when you saved in that moment. It stayed on screen, and the document stayed marked as edited.
 
 ## Desktop 3.1.0, Android 1.4.0, iOS 1.1.0 TestFlight build (2026-12-24)
 
