@@ -88,6 +88,8 @@ internal suspend fun PointerInputScope.detectPinch(onPinch: (at: Offset, pan: Of
 internal class ReaderZoom(private val list: LazyListState, start: Int? = null, private val pageHeight: (index: Int, width: Float) -> Float) {
     /** The page gone to last, until the user scrolls: at the end of a document it may not reach the middle. */
     private var aimed by mutableStateOf(start)
+    /** Goes there again, for a window of another size. */
+    private var aim: () -> Unit = { start?.let { goTo(it) } }
 
     /** The page most of the screen is showing: edits go to this one. */
     val currentPage: Int by derivedStateOf {
@@ -116,14 +118,27 @@ internal class ReaderZoom(private val list: LazyListState, start: Int? = null, p
     /** The zoom at which all of page [index] is in the window; 1 when that is so at the window's width already. */
     private fun whole(index: Int) = if (width <= 0f || height <= 0f) 1f else (height / pageHeight(index, width)).coerceIn(MIN, 1f)
 
-    /** The room for pages is [to] wide and [tall] high now. */
+    /** The room for pages is [to] wide and [tall] high now. What was in the middle of the window stays there. */
     fun resize(to: Float, tall: Float = 0f) {
         if (to == width && tall == height) return
         val at = if (width > 0f) x * to / width else 0f
+        val before = width * zoom
+        val info = list.layoutInfo
+        val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
+        val item = info.visibleItemsInfo.lastOrNull { it.offset <= middle }
+        // At the very start, the start stays.
+        val moved = list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0
         width = to
         height = tall
         zoom = zoom.coerceAtLeast(whole(currentPage))
         x = placed(at)
+        // The list keeps its place in pixels, and the pages have another height now.
+        if (before == 0f || width * zoom == before) return
+        if (aimed != null) aim()
+        else if (item != null && moved) {
+            val down = ((middle - item.offset).toFloat() / item.size).coerceIn(0f, 1f)
+            list.requestScrollToItem(item.index, (down * pageHeight(item.index, width * zoom) - height / 2).roundToInt())
+        }
     }
 
     /** The user moved the pages. */
@@ -134,6 +149,7 @@ internal class ReaderZoom(private val list: LazyListState, start: Int? = null, p
     /** Goes to page [index], [y] (a fraction) down from its top. */
     fun goTo(index: Int, y: Float = 0f) {
         aimed = index
+        aim = { goTo(index, y) }
         list.requestScrollToItem(index, (y * pageHeight(index, width * zoom)).roundToInt())
     }
 
@@ -142,6 +158,7 @@ internal class ReaderZoom(private val list: LazyListState, start: Int? = null, p
         val page = width * zoom
         if (area.left * page < x || area.right * page > x + width) x = placed(area.centerX() * page - width / 2)
         aimed = index
+        aim = { show(index, area) }
         list.requestScrollToItem(index, (area.top * pageHeight(index, page) - height / 3).roundToInt())
     }
 

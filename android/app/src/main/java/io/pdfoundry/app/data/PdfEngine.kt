@@ -73,6 +73,23 @@ class PdfException(message: String) : IOException(message)
  */
 internal fun File.temporary(): File = File(parentFile, ".${java.util.UUID.randomUUID()}.tmp")
 
+/**
+ * Android's own renderer for [file], open as [descriptor]. Every use of it starts here: on Android 8, once it has been
+ * given a file it can't open (one with a password, say), it refuses every other file too until the app is started
+ * again. So there PdfBox has a look first. Throws SecurityException for a file with a password, as PdfRenderer does.
+ */
+internal fun pdfRenderer(file: File, descriptor: android.os.ParcelFileDescriptor): android.graphics.pdf.PdfRenderer {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+        val pages = try {
+            PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).use { it.numberOfPages }
+        } catch (e: InvalidPasswordException) {
+            throw SecurityException(e)
+        }
+        if (pages == 0) throw java.io.IOException("There are no pages in this file.")
+    }
+    return android.graphics.pdf.PdfRenderer(descriptor)
+}
+
 /** One entry of a document's outline; [depth] 0 is the top level. */
 data class OutlineEntry(val title: String, val page: Int?, val depth: Int)
 
@@ -1228,7 +1245,7 @@ object PdfEngine {
                 // Set directly, by widget: PdfBox's own setValue expects /Opt export values and appearance
                 // names to line up in ways real forms often don't.
                 val button = field as com.tom_roush.pdfbox.pdmodel.interactive.form.PDButton
-                setButton(button, widgetIndex, on = value.isNotEmpty() && value != "Off")
+                setButton(document, button, widgetIndex, on = value.isNotEmpty() && value != "Off")
             }
             is com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice -> {
                 // /V is always the option's export value; the box shows its label.
@@ -1249,6 +1266,9 @@ object PdfEngine {
             }
             else -> throw PdfException("This field can't be filled in here.")
         }
+        // A form may also hold its values as XFA, which Acrobat would show instead of the ones set here.
+        form.cosObject.removeItem(COSName.XFA)
+        document.documentCatalog.cosObject.removeItem(COSName.getPDFName("NeedsRendering"))
     }
 
     // endregion

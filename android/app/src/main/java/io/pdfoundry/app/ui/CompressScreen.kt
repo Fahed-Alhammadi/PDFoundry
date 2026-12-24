@@ -16,7 +16,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +66,7 @@ fun CompressSheet(document: PickedDocument, password: String?, onDismiss: () -> 
         value = file.length()
     }
 
-    ModalBottomSheet(onDismissRequest = { if (!working) { made?.let(onDone) ?: onDismiss() } }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = { if (!working) { made?.let(onDone) ?: onDismiss() } }, sheetState = rememberWorkingSheetState { working }, properties = workingSheetProperties(working)) {
         val result = made
         SheetBody(actions = {
             Spacer(Modifier.height(14.dp))

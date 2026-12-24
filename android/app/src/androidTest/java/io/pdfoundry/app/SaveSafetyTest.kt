@@ -11,6 +11,8 @@ import io.pdfoundry.app.data.PdfEngine
 import io.pdfoundry.app.data.PdfSource
 import io.pdfoundry.app.data.SaveHeldException
 import io.pdfoundry.app.ui.ReaderState
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -25,8 +27,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.io.IOException
 
 /** Section 1 and 2 of the save-safety spec: no save ever writes over a version made elsewhere. */
 @RunWith(AndroidJUnit4::class)
@@ -643,6 +643,78 @@ class SaveSafetyTest {
             state.idle()
             assertNull(state.held)
             assertEquals(2, pageCount(lease))
+        }
+    }
+
+    @Test
+    fun anEditWhoseSaveFailsAfterClosingIsKeptAndSavedNextTime() {
+        val lease = makePdf("Lease", 1)
+        val working = open(lease)
+        outside.writable = false
+        reader(working) { state -> state.edit { PdfEngine.addBlankPage(it, 0) } }
+
+        // Closed at once, as with Back right after a change: the list says so, and the change is still there.
+        val deadline = System.currentTimeMillis() + 15_000
+        while (!store.items.single().unsaved && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue("the list doesn't say that it is not saved", store.items.single().unsaved)
+        assertEquals(2, pageCount(working))
+        assertEquals(1, pageCount(lease))
+
+        outside.writable = true
+        reader(working) { state ->
+            state.idle()
+            assertNull(state.held)
+            assertEquals(2, state.pageCount)
+        }
+        assertEquals(2, pageCount(lease))
+    }
+
+    // Tools that read a file opened in place ------------------------------------------------------
+
+    @Test
+    fun mergeUsesTheFilesAsTheyAreNow() = runBlocking {
+        val lease = makePdf("Lease", 1)
+        open(lease)
+        open(makePdf("Annex", 1))
+        changeElsewhere(lease, pages = 3)
+
+        val merged = store.merge(store.items, "Both", deleteOriginals = false, unreached = store.fetch(store.items))
+
+        assertEquals(4, pageCount(merged))
+        assertNull(store.takeNotice(merged))
+    }
+
+    @Test
+    fun mergeSaysWhenAFileCouldNotBeReached() = runBlocking {
+        val lease = makePdf("Lease", 1)
+        open(lease)
+        open(makePdf("Annex", 1))
+        lease.delete()
+
+        val merged = store.merge(store.items, "Both", deleteOriginals = false, unreached = store.fetch(store.items))
+
+        assertEquals(2, pageCount(merged))
+        assertEquals("“Lease” can't be reached right now. It was used as last seen.", store.takeNotice(merged))
+    }
+
+    @Test
+    fun aHeldChangeWhoseSaveWasCutShortIsFinished() {
+        runBlocking {
+            val lease = makePdf("Lease", 1)
+            val working = open(lease)
+            PdfEngine.addBlankPage(working, 0)
+            outside.cutShort = true
+            assertThrows(IOException::class.java) { runBlocking { store.push(working) } }
+            store.hold(working)
+            outside.cutShort = false
+
+            val restarted = DocumentStore(context, outside, root)
+            restarted.start()
+
+            assertArrayEquals("the real file is still cut off", working.readBytes(), lease.readBytes())
+            assertEquals(2, pageCount(lease))
+            assertFalse(restarted.isHeld(working))
+            assertFalse("the list still says that it is not saved", restarted.items.single { it.inPlace }.unsaved)
         }
     }
 }

@@ -1,6 +1,8 @@
 package io.pdfoundry.app
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
+import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Build
@@ -9,6 +11,7 @@ import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.test.core.app.ActivityScenario
@@ -26,6 +29,7 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
     init {
         // As with a finger: after a key press, Android would give the first text field the focus.
         InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) automation.serviceInfo = automation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
         closeEmulatorMessage()
         if (content != null) scenario.onActivity { it.setContent { PDFoundryTheme(Appearance.Light, content) } }
         settle()
@@ -41,7 +45,10 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
     /** Everything on screen now. Android keeps a copy of what it read before, and on a slow emulator that copy can stay out of date. */
     private fun nodes(): List<AccessibilityNodeInfo> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) automation.clearCache()
-        return nodes(automation.rootInActiveWindow)
+        // Before Android 10 the active window is unknown for good once a dialog has closed: the topmost one with anything in it then.
+        val root = automation.rootInActiveWindow
+            ?: if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) automation.windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }?.root else null
+        return nodes(root)
     }
 
     private fun nodes(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> =
@@ -95,7 +102,12 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
         return last!!
     }
 
-    fun tap(text: String) = bounds(text).let { tap(it.exactCenterX(), it.exactCenterY()) }
+    /** Taps what says [text]; with [last], the last one that says exactly that: a dialog's button, after its title. */
+    fun tap(text: String, last: Boolean = false) {
+        if (last) assertTrue("“$text” is not on screen", find(text) != null)
+        val at = if (last) nodes().last { it.isVisibleToUser && it.text?.toString() == text }.let { node -> Rect().also { node.getBoundsInScreen(it) } } else bounds(text)
+        tap(at.exactCenterX(), at.exactCenterY())
+    }
 
     fun tap(x: Float, y: Float) {
         fingers(listOf(listOf(PointF(x, y))))
@@ -148,6 +160,15 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
         SystemClock.sleep(1500)
         settle()
     }
+
+    /** Something about the app's window that can't be seen as text. */
+    fun <T> read(what: (MainActivity) -> T): T {
+        var answer: Result<T>? = null
+        scenario.onActivity { activity -> answer = runCatching { what(activity) } }
+        return answer!!.getOrThrow()
+    }
+
+    fun picture(): Bitmap = automation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
 
     /** The paths of one or more fingers, which come down one after the other and move together. */
     private fun fingers(paths: List<List<PointF>>) {

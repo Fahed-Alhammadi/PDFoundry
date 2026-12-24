@@ -31,6 +31,7 @@ import io.pdfoundry.app.data.Settings
 import io.pdfoundry.app.ui.ModeBar
 import io.pdfoundry.app.ui.ReaderScreen
 import io.pdfoundry.app.ui.ToolMode
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -39,7 +40,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 /** Finding one's way in the app and in a document, with real touches. */
 @RunWith(AndroidJUnit4::class)
@@ -505,4 +505,48 @@ class ReadingScreenTest {
         screen.drag(drop, view.x - harbour.x, 0f)
         assertNotNull(screen.find("Selected text: View\nFinish"))
     }
+
+    @Test
+    fun turningThePhoneKeepsThePlace() {
+        val screen = reader(document("Turning test", 6))
+        screen.rotate(UiAutomation.ROTATION_FREEZE_90)
+        // To the lower half of page 3.
+        fun page() = Rect().also { bounds -> screen.find("Page 3", wait = 300)?.getBoundsInScreen(bounds) }
+        val window = context.resources.displayMetrics
+        val middle = PointF(maxOf(window.widthPixels, window.heightPixels) / 2f, minOf(window.widthPixels, window.heightPixels) * 0.7f)
+        var tries = 0
+        while (tries++ < 60) {
+            val counter = screen.find("3 of 6", wait = 0)
+            // What is left of page 3 on screen ends near the bottom: its lower part is in the middle.
+            if (counter != null && screen.find("Page 4", wait = 0) != null) break
+            screen.drag(middle, 0f, -200f)
+        }
+        assertNotNull(screen.find("3 of 6"))
+        assertTrue(page().height() > 0)
+
+        screen.rotate(UiAutomation.ROTATION_FREEZE_0)
+        assertNotNull("upright it shows another page", screen.find("3 of 6"))
+        screen.rotate(UiAutomation.ROTATION_FREEZE_90)
+        assertNotNull("sideways again it shows another page", screen.find("3 of 6"))
+        // Still at the end of the page.
+        assertNotNull(screen.find("Page 4"))
+    }
+
+    @Test
+    fun aPageGoneToStaysWhenThePhoneTurns() {
+        val screen = reader(document("Turned to test", 8))
+        screen.tap("1 of 8")
+        screen.shell("input text 5")
+        screen.tap("Go")
+        assertNotNull(screen.find("5 of 8"))
+        val gap = screen.bounds("Page 5").top - screen.bounds("Search in document").bottom
+
+        screen.rotate(UiAutomation.ROTATION_FREEZE_90)
+
+        assertNotNull(screen.find("5 of 8"))
+        assertEquals("its top is no longer at the top", gap, screen.bounds("Page 5").top - screen.bounds("Search in document").bottom, 24)
+    }
+
+    private fun assertEquals(message: String, expected: Int, actual: Int, within: Int) =
+        assertTrue("$message: $actual, not $expected", kotlin.math.abs(expected - actual) <= within)
 }

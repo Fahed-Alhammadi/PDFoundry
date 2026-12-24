@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -236,7 +237,7 @@ fun PageEditor(
         },
         bottomBar = {
             Surface(tonalElevation = 3.dp) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                Row(Modifier.fillMaxWidth().windowInsetsPadding(bottomBarInsets()).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                     when (mode) {
                         is EditMode.Ink -> {
                             Pens.forEach { option -> PenSwatch(option, selected = option == pen) { pen = option } }
@@ -723,7 +724,11 @@ fun SignatureList(kind: SignatureKind = SignatureKind.Signature, modifier: Modif
  */
 @Composable
 fun SignaturePad(kind: SignatureKind = SignatureKind.Signature, action: String = kind.use, showSave: Boolean = true, onChooseImage: (() -> Unit)? = null, onUse: (Bitmap, keep: Boolean) -> Unit, error: String? = null) {
+    // Measured from the middle of the pad, which has another width when the phone is turned.
     val strokes = remember { mutableStateListOf<List<Offset>>() }
+    /** The widest pad they were drawn on. On a narrower one they are shown smaller, so all of them can be seen. */
+    var drawnOn by remember { mutableFloatStateOf(0f) }
+    fun shownAt(width: Float) = if (width < drawnOn) width / drawnOn else 1f
     var blue by remember { mutableStateOf(false) }
     var keep by remember { mutableStateOf(true) }
     val ink = if (blue) Color(0xFF0D3399) else Color.Black
@@ -746,19 +751,27 @@ fun SignaturePad(kind: SignatureKind = SignatureKind.Signature, action: String =
             }
             Canvas(
                 Modifier.fillMaxSize().pointerInput(Unit) {
+                    fun drawn(at: Offset): Offset {
+                        val middle = Offset(size.width / 2f, size.height / 2f)
+                        return (Offset(at.x.coerceIn(0f, size.width.toFloat()), at.y.coerceIn(0f, size.height.toFloat())) - middle) / shownAt(size.width.toFloat())
+                    }
                     detectStrokes(
-                        onStart = { strokes.add(listOf(it)) },
-                        onMove = { to -> strokes.lastOrNull()?.let { strokes[strokes.lastIndex] = it + Offset(to.x.coerceIn(0f, size.width.toFloat()), to.y.coerceIn(0f, size.height.toFloat())) } },
+                        onStart = {
+                            drawnOn = if (strokes.isEmpty()) size.width.toFloat() else maxOf(drawnOn, size.width.toFloat())
+                            strokes.add(listOf(drawn(it)))
+                        },
+                        onMove = { to -> strokes.lastOrNull()?.let { strokes[strokes.lastIndex] = it + drawn(to) } },
                         onDrop = { strokes.removeLastOrNull() }
                     )
                 }.semantics { contentDescription = if (kind == SignatureKind.Initials) "Initials pad" else "Signature pad" }
             ) {
+                val shown = shownAt(size.width)
                 for (points in strokes) {
                     val path = Path().apply {
-                        points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
-                        points.singleOrNull()?.let { lineTo(it.x + 0.5f, it.y) }
+                        points.map { center + it * shown }.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
+                        points.singleOrNull()?.let { center + it * shown }?.let { lineTo(it.x + 0.5f, it.y) }
                     }
-                    drawPath(path, ink, style = Stroke(7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(path, ink, style = Stroke(7f * shown, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
         }

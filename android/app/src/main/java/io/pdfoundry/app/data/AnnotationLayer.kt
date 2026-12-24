@@ -2,14 +2,25 @@ package io.pdfoundry.app.data
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDResources
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.common.PDStream
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import com.tom_roush.pdfbox.rendering.ImageType
 import com.tom_roush.pdfbox.rendering.PDFRenderer
 import java.io.Closeable
@@ -21,7 +32,8 @@ import java.io.File
  * PdfRenderer draws page content only, never annotations (checked on API 35; see AnnotationTest), so
  * the marks are rendered here with PdfBox from their appearance streams: once for marks drawn normally,
  * once for marks that multiply (highlights), which are blended onto the page pixel by pixel so the text
- * under them stays dark. Form-field widgets, links and popups are left to the reader as before.
+ * under them stays dark. Links and popups are left to the reader. So are form fields where PdfRenderer draws them
+ * ([rendererDrawsFields]); elsewhere, or with [widgets], they are drawn here too.
  *
  * The document is loaded once, read-only; its pages' content is emptied in memory so only the marks are
  * drawn. Nothing is ever written back.
@@ -46,7 +58,7 @@ class AnnotationLayer(file: File, private val widgets: Boolean = false, private 
 
     /** True when the page has marks to draw. */
     private fun marksOn(document: PDDocument, pageIndex: Int): List<PDAnnotation> =
-        runCatching { document.getPage(pageIndex).annotations }.getOrDefault(emptyList()).filter { drawn(it) || (widgets && it.subtype == "Widget" && !it.isHidden && !it.isNoView && it.normalAppearanceStream != null) }
+        runCatching { document.getPage(pageIndex).annotations }.getOrDefault(emptyList()).filter { drawn(it) || (it.subtype == "Widget" && !it.isHidden && !it.isNoView && it.normalAppearanceStream != null && (widgets || !rendererDrawsFields)) }
 
     /** Paints the marks of [pageIndex] onto [page], a rendering of the displayed page at any size. */
     fun draw(pageIndex: Int, page: Bitmap) {
@@ -91,6 +103,43 @@ class AnnotationLayer(file: File, private val widgets: Boolean = false, private 
 
     companion object {
         private val skipped = setOf("Widget", "Link", "Popup")
+
+        /**
+         * Whether this phone's PdfRenderer shows what is filled in: it does on Android 15 and not on Android 10. Which
+         * versions do is not documented, so it is tried once, with a black field on a small page.
+         */
+        private val rendererDrawsFields: Boolean by lazy {
+            val file = File.createTempFile("fields", ".pdf")
+            try {
+                PDDocument().use { document ->
+                    val page = PDPage(PDRectangle(20f, 20f))
+                    document.addPage(page)
+                    val form = PDAcroForm(document)
+                    document.documentCatalog.acroForm = form
+                    val field = PDTextField(form).apply { partialName = "black" }
+                    val look = PDAppearanceStream(document).apply { bBox = PDRectangle(20f, 20f); resources = PDResources() }
+                    PDPageContentStream(document, look).use { it.addRect(0f, 0f, 20f, 20f); it.fill() }
+                    field.widgets.first().apply {
+                        rectangle = PDRectangle(20f, 20f)
+                        this.page = page
+                        appearance = PDAppearanceDictionary().apply { setNormalAppearance(look) }
+                        page.annotations = listOf(this)
+                    }
+                    form.fields = listOf(field)
+                    document.save(file)
+                }
+                val shown = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                    PdfRenderer(descriptor).use { renderer -> renderer.openPage(0).use { it.render(shown, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) } }
+                }
+                Color.red(shown.getPixel(10, 10)) < 100
+            } catch (e: Exception) {
+                // Drawn twice looks the same; not drawn would hide what was filled in.
+                false
+            } finally {
+                file.delete()
+            }
+        }
 
         /** Tests only: makes drawing a page's marks fail, as a damaged appearance would. */
         @androidx.annotation.VisibleForTesting

@@ -26,6 +26,7 @@ import io.pdfoundry.app.ui.ReaderState
 import io.pdfoundry.app.ui.ReaderZoom
 import io.pdfoundry.app.ui.SignaturePad
 import io.pdfoundry.app.ui.ViewStart
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -37,7 +38,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 /** Zooming in the reader and in the tools, and the dialogs that must stay whole on a small screen. */
 @RunWith(AndroidJUnit4::class)
@@ -282,5 +282,69 @@ class EditorZoomTest {
         store.undoDelete()
         assertTrue(store.signatures.isEmpty())
         assertTrue("nothing is left on the device", File(folder, "saved").listFiles()!!.isEmpty())
+    }
+
+    /** The line under "Alpha" is drawn upright, and the phone turned before Done. */
+    @Test
+    fun aDrawingStaysInPlaceWhenThePhoneTurns() {
+        val state = open()
+        val mode = EditMode.Ink(highlighter = false)
+        onMain { state.begin(mode, 0) }
+        var inked: List<InkStroke>? = null
+        val screen = Screen { PageEditor(state, 0, mode, onCancel = { }, onInk = { inked = it }, onPlace = { _, _ -> }) }.also { screen = it }
+        val page = screen.bounds("Page. Draw")
+        screen.drag(PointF(page.left + page.width() * 0.2f, page.top + page.height() * 0.3f), page.width() * 0.4f, 0f)
+
+        screen.rotate(android.app.UiAutomation.ROTATION_FREEZE_90)
+        val sideways = screen.bounds("Page. Draw")
+        screen.drag(PointF(sideways.left + sideways.width() * 0.2f, sideways.top + sideways.height() * 0.5f), sideways.width() * 0.4f, 0f)
+        screen.tap("Done")
+
+        inked!!.zip(listOf(0.3f, 0.5f)).forEach { (stroke, y) ->
+            assertEquals(0.2f, stroke.points.first().x, 0.02f)
+            assertEquals(0.6f, stroke.points.last().x, 0.02f)
+            assertEquals(y, stroke.points.first().y, 0.02f)
+        }
+        assertEquals(2, inked!!.size)
+    }
+
+    @Test
+    fun aPlacedItemStaysInPlaceWhenThePhoneTurns() {
+        val state = open()
+        val mode = EditMode.Place(Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }, "signature", width = 0.3f)
+        onMain { state.begin(mode, 0) }
+        var placed: android.graphics.RectF? = null
+        val screen = Screen { PageEditor(state, 0, mode, onCancel = { }, onInk = { }, onPlace = { _, rect -> placed = rect }) }.also { screen = it }
+        val item = screen.bounds("Item to place")
+        screen.drag(PointF(item.exactCenterX(), item.exactCenterY()), 150f, 300f)
+        val page = item.width() / 0.3f
+        val at = screen.bounds("Item to place").let { (it.exactCenterX() - item.exactCenterX()) / page to (it.exactCenterY() - item.exactCenterY()) / (page * 800 / 600) }
+
+        screen.rotate(android.app.UiAutomation.ROTATION_FREEZE_90)
+        screen.tap("Place")
+
+        assertEquals(0.5f + at.first, placed!!.centerX(), 0.02f)
+        assertEquals(0.5f + at.second, placed!!.centerY(), 0.02f)
+        assertEquals(0.3f, placed!!.width(), 0.001f)
+    }
+
+    @Test
+    fun aSignatureDrawnSidewaysIsWholeUpright() {
+        val screen = Screen { SignaturePad(onUse = { _, _ -> }) }.also { screen = it }
+        screen.rotate(android.app.UiAutomation.ROTATION_FREEZE_90)
+        val wide = screen.bounds("Signature pad")
+        screen.drag(PointF(wide.left + 40f, wide.exactCenterY()), wide.width() - 80f, 0f)
+
+        screen.rotate(android.app.UiAutomation.ROTATION_FREEZE_0)
+
+        val pad = screen.bounds("Signature pad")
+        assertTrue("the pad is no narrower", pad.width() < wide.width() * 0.8f)
+        val shown = screen.picture()
+        val ink = (pad.left until pad.right).filter { x -> Color.red(shown.getPixel(x, pad.centerY())) < 60 }
+        assertTrue("nothing is shown", ink.isNotEmpty())
+        // The line did not reach the edges of the pad, and doesn't now.
+        assertTrue("cut off at the left: ${ink.first()} in $pad", ink.first() > pad.left + 5)
+        assertTrue("cut off at the right: ${ink.last()} in $pad", ink.last() < pad.right - 5)
+        assertTrue(ink.last() - ink.first() > pad.width() * 0.8f)
     }
 }

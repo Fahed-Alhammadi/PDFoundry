@@ -56,7 +56,7 @@ object ExportImages {
             if (password != null && PdfEngine.unlock(source, password, unlocked!!) == UnlockResult.Wrong) throw PdfException("That password didn't work.")
             val file = unlocked ?: source
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                PdfRenderer(descriptor).use { renderer ->
+                pdfRenderer(file, descriptor).use { renderer ->
                     AnnotationLayer(file, widgets = true).use { marks ->
                         val count = renderer.pageCount
                         val wanted = pages.filter { it in 0 until count }.distinct().sorted()

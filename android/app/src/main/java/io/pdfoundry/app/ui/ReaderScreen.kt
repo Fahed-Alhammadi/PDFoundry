@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -457,7 +458,8 @@ class ReaderState(
 
     /**
      * Writes [file] back to where it lives, unless changes are being held. A real file changed elsewhere
-     * (or out of reach) is not written: the change stays in [file] and the user is asked.
+     * (or out of reach) is not written: the change stays in [file] and the user is asked. When writing fails after
+     * the document was closed there is nobody to tell: the change stays too, and is saved the next time it is opened.
      */
     private suspend fun push() {
         if (held != null) return
@@ -465,6 +467,9 @@ class ReaderState(
             store.push(file)
         } catch (e: SaveHeldException) {
             holdBack(e.reason)
+        } catch (e: java.io.IOException) {
+            if (!closed) throw e
+            store.hold(file)
         }
     }
 
@@ -502,12 +507,14 @@ class ReaderState(
                 clear(redoStack)
                 runCatching { file.copyTo(original, overwrite = true) }
                 val password = password
-                if (password != null && PdfEngine.unlock(file, password, unlockedCopy) != UnlockResult.Full) {
+                if (password != null && (!PdfEngine.isProtected(file) || PdfEngine.unlock(file, password, unlockedCopy) != UnlockResult.Full)) {
                     // The other version has another password (or none): it is opened afresh.
                     this@ReaderState.password = null
                     showsUnlocked = false
                     unlockedCopy.delete()
                 }
+                // Revert goes back to this version now, and to its password.
+                originalPassword = this@ReaderState.password
             }
             canUndo = false
             canRedo = false
@@ -1076,6 +1083,8 @@ class ReaderState(
                     undoFolder.deleteRecursively()
                     unlockedCopy.delete()
                 }
+                // The list was read when the document closed: before its last change was saved, or could not be.
+                if (store.location(file) != null) runCatching { store.refresh() }
             }
         }
     }
@@ -1366,7 +1375,7 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                     )
                 } else if (state.readOnly) {
                     Surface(tonalElevation = 3.dp) {
-                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Row(Modifier.fillMaxWidth().windowInsetsPadding(bottomBarInsets()).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                             Icon(Icons.Filled.Lock, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.width(8.dp))
                             Text(state.notice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

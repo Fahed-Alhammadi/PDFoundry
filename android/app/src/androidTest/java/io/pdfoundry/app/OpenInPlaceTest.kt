@@ -51,6 +51,8 @@ internal class FolderFiles(context: Context) : OutsideFiles(context) {
     var writes = 0
     /** Copying the file fails (a cloud app hiccup), although its hash could be read. */
     var failReads = false
+    /** Plays an app that does not answer: reading a file waits for this. */
+    @Volatile var answers: java.util.concurrent.CountDownLatch? = null
 
     override fun keep(uri: Uri): Boolean = !handover && kept.add(uri)
     override fun release(uri: Uri) { kept.remove(uri) }
@@ -67,7 +69,10 @@ internal class FolderFiles(context: Context) : OutsideFiles(context) {
         writes++
         if (failAfterWrite) throw IOException("This file couldn't be saved where it is.")
     }
-    override fun read(uri: Uri, destination: File): Boolean = !failReads && super.read(uri, destination)
+    override fun read(uri: Uri, destination: File): Boolean {
+        answers?.await()
+        return !failReads && super.read(uri, destination)
+    }
     override fun location(uri: Uri): String = "On this device › ${File(uri.path!!).parentFile!!.name}"
 }
 

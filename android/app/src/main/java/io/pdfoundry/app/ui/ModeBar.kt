@@ -196,12 +196,14 @@ internal fun SelectionBar(onClose: () -> Unit, onCopy: () -> Unit, onShare: () -
     }
 }
 
+/** What a bottom bar keeps clear of: on a phone held sideways the navigation buttons or the camera's cutout are at its ends. */
+@Composable
+internal fun bottomBarInsets(): WindowInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+
 /** The [tools] of a bottom bar on one or [two] rows, beside [close] if there is one. A shorter second row lies in the middle. */
 @Composable
 internal fun ToolRows(tools: List<@Composable RowScope.() -> Unit>, two: Boolean, close: (@Composable RowScope.() -> Unit)? = null) {
-    // On a phone held sideways the camera's cutout is at one end of the bar.
-    val insets = WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-    Row(Modifier.fillMaxWidth().windowInsetsPadding(insets).heightIn(min = 72.dp).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().windowInsetsPadding(bottomBarInsets()).heightIn(min = 72.dp).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         close?.invoke(this)
         Column(Modifier.weight(1f)) {
             val columns = if (two) (tools.size + 1) / 2 else tools.size

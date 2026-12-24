@@ -13,8 +13,11 @@ import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
@@ -41,8 +44,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.IntentCompat
+import androidx.core.view.WindowCompat
 import io.pdfoundry.app.data.DocumentStore
 import io.pdfoundry.app.data.PdfEngine
 import io.pdfoundry.app.data.PdfItem
@@ -57,6 +62,7 @@ import io.pdfoundry.app.ui.PhotosProgress
 import io.pdfoundry.app.ui.ReaderScreen
 import io.pdfoundry.app.ui.SettingsScreen
 import io.pdfoundry.app.ui.ToolsScreen
+import io.pdfoundry.app.ui.rememberLatest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,7 +106,8 @@ class MainActivity : ComponentActivity() {
     private var incoming by mutableStateOf<Incoming?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // Behind the system bars, with the bars' colours in the theme: enableEdgeToEdge() sets them with calls that Android 15 deprecated.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) incoming = Incoming.passedOn(intent)
         setContent {
@@ -200,6 +207,7 @@ private fun AppRoot(incoming: Incoming?, onIncomingHandled: () -> Unit) {
     var mergeOffer by remember { mutableStateOf<List<PdfItem>>(emptyList()) }
     /** How many documents are being merged right now; 0 for none. */
     var merging by remember { mutableIntStateOf(0) }
+    val latest = rememberLatest(store)
 
     /** The open document has a drawing or redaction boxes that are not on the page yet. */
     var unfinished by remember { mutableStateOf(false) }
@@ -272,14 +280,16 @@ private fun AppRoot(incoming: Incoming?, onIncomingHandled: () -> Unit) {
     if (mergeOffer.isNotEmpty() && problem == null) {
         MergeDialog(mergeOffer, onDismiss = { mergeOffer = emptyList() }) { ordered, name, deleteOriginals ->
             mergeOffer = emptyList()
-            merging = ordered.size
-            context.app.scope.launch {
-                try {
-                    show(store.merge(ordered, name, deleteOriginals))
-                } catch (e: Exception) {
-                    problem = e.message ?: "Something went wrong."
-                } finally {
-                    merging = 0
+            latest.fetch(ordered) { unreached ->
+                merging = ordered.size
+                context.app.scope.launch {
+                    try {
+                        show(store.merge(ordered, name, deleteOriginals, unreached))
+                    } catch (e: Exception) {
+                        problem = e.message ?: "Something went wrong."
+                    } finally {
+                        merging = 0
+                    }
                 }
             }
         }
@@ -317,7 +327,10 @@ private fun AppRoot(incoming: Incoming?, onIncomingHandled: () -> Unit) {
             }
         }
     ) { padding ->
-        Box(Modifier.padding(bottom = padding.calculateBottomPadding())) {
+        val direction = LocalLayoutDirection.current
+        // Not the top: each tab has its own bar there. On a phone held sideways the navigation buttons and the camera are at the sides.
+        val room = PaddingValues(start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction), bottom = padding.calculateBottomPadding())
+        Box(Modifier.padding(room).consumeWindowInsets(room)) {
             tabs.SaveableStateProvider(tab) {
                 when (tab) {
                     0 -> LibraryScreen(onOpen = { openDocument = it.file.path })

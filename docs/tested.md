@@ -18,12 +18,13 @@ They run in GitHub Actions on every change to the app they belong to.
   Dark Mode, Reduce Motion and Increase Contrast, for opening, searching, highlighting, signing, reordering pages, a tool and sharing.
   The tool bars were rebuilt after that and have not been checked again on a real device.
 - **Updates of the computer app:** on a Mac from 2.0.1 to 3.0.0 and from 3.0.0 to 3.0.1, on Windows from 3.0.0 to 3.0.1, from 3.0.1 to 3.0.2,
-  from 3.0.2 to 3.1.0 and from 3.1.0 to 3.1.1, with the
+  from 3.0.2 to 3.1.0, from 3.1.0 to 3.1.1 and from 3.1.1 to 3.1.2, with the
   settings kept. The new way to restart on the Mac was tried with a separate test app that updated itself: one icon in the Dock all the time.
 - **Quitting on the Mac with unsaved changes**, with the same test app: Quit asks, Cancel keeps the document open, Don't Save ends the app.
 
 - **Printing from the computer app**, on 23 December 2026: a document with upright and wide pages, through the system's own dialog to a
   PDF, on Windows and Linux. Not on paper, and not yet from the Mac app.
+- **Android versions:** the tests of version 1.4.2 also ran on emulators with Android 8, 9, 10 and 16, before release. Not on Android 8.1 and 11 to 14.
 - **Speed on Android**, on an emulator: saving one change takes about 0.3 to 0.5 seconds in a text document of 500 pages, and 1.6 to 4.5
   seconds in a 100 MB file of pictures. A real phone can be slower.
 

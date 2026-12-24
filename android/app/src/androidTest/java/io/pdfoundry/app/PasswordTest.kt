@@ -13,8 +13,11 @@ import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import io.pdfoundry.app.data.DocumentStore
 import io.pdfoundry.app.data.PdfEngine
+import io.pdfoundry.app.data.PdfSource
 import io.pdfoundry.app.data.UnlockResult
 import io.pdfoundry.app.ui.ReaderState
+import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -23,13 +26,12 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.security.MessageDigest
 
 /** Password-protected files: what a password opens, and that every save keeps the password. */
 @RunWith(AndroidJUnit4::class)
@@ -301,5 +303,75 @@ class PasswordTest {
         assertTrue(store.items.single().locked)
         assertThrows(Exception::class.java) { runBlocking { store.protect(working, "other") } }
         assertEquals(UnlockResult.Full, PdfEngine.access(real, "pw"))
+    }
+
+    /** [state]'s file gets the contents of [other] in another app; an edit then finds out, and Reload is chosen. */
+    private fun reloaded(state: ReaderState, real: File, other: File) {
+        val modified = real.lastModified()
+        other.copyTo(real, overwrite = true)
+        real.setLastModified(modified + 5_000)
+        state.stamp()
+        assertEquals(io.pdfoundry.app.data.Held.Changed, state.held)
+        state.reloadHeld()
+        idle(state)
+    }
+
+    @Test
+    fun aVersionWithoutThePasswordStaysWithoutIt() = runBlocking {
+        val real = makeProtected("Lease", into = outsideFolder)
+        val working = store.open(listOf(Uri.fromFile(real))).single()
+        val state = unlocked(working)
+
+        reloaded(state, real, makePdf("Open"))
+        assertFalse(state.hasPassword)
+        state.stamp()
+
+        assertFalse("the password is back", PdfEngine.isProtected(real))
+        state.revertToOriginal()
+        idle(state)
+        assertFalse(PdfEngine.isProtected(real))
+    }
+
+    @Test
+    fun revertAfterReloadUsesTheOtherVersionsPassword() = runBlocking {
+        val real = makeProtected("Lease", into = outsideFolder)
+        val working = store.open(listOf(Uri.fromFile(real))).single()
+        val state = unlocked(working)
+        val other = File(folder, "Other.pdf").also { PdfEngine.protect(makePdf("Open"), "second", it) }
+        val theirs = md5(other)
+
+        reloaded(state, real, other)
+        assertTrue(state.locked)
+        state.unlock("second") { }
+        val deadline = System.currentTimeMillis() + 15_000
+        while (state.locked && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        idle(state)
+        state.stamp()
+        state.message = null
+        state.revertToOriginal()
+        idle(state)
+
+        assertNull(state.message)
+        assertEquals(theirs, md5(real))
+        assertEquals(UnlockResult.Full, PdfEngine.access(real, "second"))
+    }
+
+    /** On Android 8, PdfRenderer opens nothing any more after a file it can't open. */
+    @Test
+    fun aFileThatCannotBeOpenedDoesNotStopTheOthers() = runBlocking {
+        val good = makePdf("Good", into = store.directory)
+        val open = PdfSource(good)
+        for (bad in listOf(makeProtected("Secret"), File(folder, "Broken.pdf").apply { writeText("%PDF-1.4 and nothing else") })) {
+            assertThrows(Exception::class.java) { PdfSource(bad) }
+
+            assertNotNull("after ${bad.name}", PdfSource(good).use { it.render(0, 100) })
+        }
+        // One that was open before is closed without an error.
+        open.close()
+        // And the list, which looks into every file.
+        makeProtected("Secret in the list", into = store.directory)
+        store.refresh()
+        assertEquals(mapOf("Good" to false, "Secret in the list" to true), store.items.associate { it.name to it.locked })
+        assertEquals(1, store.items.single { it.name == "Good" }.pages)
     }
 }

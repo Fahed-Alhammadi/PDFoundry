@@ -38,12 +38,20 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.activity.compose.LocalActivity
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import io.pdfoundry.app.data.Appearance
 import java.io.File
 
@@ -91,6 +99,14 @@ fun PDFoundryTheme(appearance: Appearance, content: @Composable () -> Unit) {
         Appearance.System -> isSystemInDarkTheme()
         Appearance.Light -> false
         Appearance.Dark -> true
+    }
+    val window = LocalActivity.current?.window
+    // The clock and the navigation buttons follow the app's colours, which need not be the system's.
+    if (window != null) SideEffect {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
     }
     MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, content = content)
 }
@@ -229,6 +245,19 @@ fun KeyboardSafeAlertDialog(
         }
     }
 }
+
+/**
+ * For a tool's sheet that stays while it is [working]: a tap beside it, a swipe or Back would otherwise hide the sheet, and
+ * with it the progress and the result, while its window still covered the screen. Needs [workingSheetProperties] too.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberWorkingSheetState(working: () -> Boolean): SheetState =
+    rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || !working() })
+
+/** Back is not even started while the sheet is [working]: its gesture makes the sheet smaller, and it would stay so. */
+@OptIn(ExperimentalMaterial3Api::class)
+fun workingSheetProperties(working: Boolean) = ModalBottomSheetProperties(shouldDismissOnBackPress = !working)
 
 /**
  * What a tool's sheet holds: [content] scrolls when the window is low or the text large, and the [actions] stay
