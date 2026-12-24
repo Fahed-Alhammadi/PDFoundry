@@ -22,8 +22,8 @@ internal fun ownAttributes(page: COSDictionary) {
 }
 
 /**
- * Copies pages into a new document: all they show, their marks and their form fields, and nothing of the
- * other pages. Every object is copied, so the new document can be saved without the source, and a link to
+ * Copies pages into a new document: all they show, their marks, their form fields and which layers are off,
+ * and nothing of the other pages. Every object is copied, so the new document can be saved without the source, and a link to
  * a page that is not copied is left out.
  */
 internal class PageCopier(private val source: PDDocument, pages: List<Int>, private val target: PDDocument) {
@@ -48,6 +48,44 @@ internal class PageCopier(private val source: PDDocument, pages: List<Int>, priv
             }
         }
         PageResources.prune(target, identitySet<COSDictionary>().apply { left.content.forEach { content -> (copies[content] as? COSDictionary)?.let { add(it) } } })
+        layers()
+    }
+
+    /**
+     * Which of the layers on the copied pages are off: without it they would all be shown. The other layers of the
+     * document stay behind with their names, and so do the headings its list of layers may have.
+     */
+    private fun layers() {
+        val name = COSName.getPDFName("OCProperties")
+        val all = source.documentCatalog.cosObject.getDictionaryObject(name) as? COSDictionary ?: return
+        val used = identitySet<COSBase>()
+        val waiting = ArrayDeque<COSBase>(target.pages.map { it.cosObject } + listOfNotNull(target.documentCatalog.cosObject.getDictionaryObject(COSName.ACRO_FORM)))
+        while (waiting.isNotEmpty()) {
+            val value = waiting.removeLast()
+            if ((value !is COSDictionary && value !is COSArray) || !used.add(value)) continue
+            waiting += if (value is COSDictionary) value.keySet().mapNotNull { value.getDictionaryObject(it) } else value.items().filterNotNull()
+        }
+        fun COSDictionary.entry(key: String) = getDictionaryObject(COSName.getPDFName(key))
+        fun kept(groups: COSBase?) = COSArray().apply { groups.items().forEach { group -> copies[group]?.takeIf { it in used }?.let { add(it) } } }
+        val groups = kept(all.entry("OCGs"))
+        if (groups.size() == 0) return
+        val shown = COSDictionary()
+        (all.entry("D") as? COSDictionary)?.let { from ->
+            from.entry("BaseState")?.let { shown.setItem("BaseState", it) }
+            for (key in listOf("ON", "OFF", "Locked")) kept(from.entry(key)).takeIf { it.size() > 0 }?.let { shown.setItem(key, it) }
+            // Layers of which only one is on at a time.
+            val either = COSArray().apply { from.entry("RBGroups").items().map { kept(it) }.filter { it.size() > 0 }.forEach { add(it) } }
+            if (either.size() > 0) shown.setItem("RBGroups", either)
+            // Layers that change by themselves, for printing say.
+            val automatic = COSArray()
+            for (rule in from.entry("AS").items()) if (rule is COSDictionary) {
+                val its = kept(rule.entry("OCGs"))
+                if (its.size() > 0) automatic.add(COSDictionary().apply { setItem("OCGs", its); for (key in listOf("Event", "Category")) copy(rule.entry(key))?.let { setItem(key, it) } })
+            }
+            if (automatic.size() > 0) shown.setItem("AS", automatic)
+        }
+        shown.setItem("Order", kept(all.entry("OCGs")))
+        target.documentCatalog.cosObject.setItem(name, COSDictionary().apply { setItem("OCGs", groups); setItem("D", shown) })
     }
 
     private fun fill(original: COSDictionary, copy: COSDictionary) {

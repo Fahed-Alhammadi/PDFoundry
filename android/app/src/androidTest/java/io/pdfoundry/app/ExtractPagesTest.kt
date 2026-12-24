@@ -5,9 +5,18 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
+import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentProperties
 import io.pdfoundry.app.data.DocumentStore
 import io.pdfoundry.app.data.PdfEngine
 import io.pdfoundry.app.data.PdfSource
+import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -17,8 +26,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.security.MessageDigest
 
 /** Extract Pages from the Tools tab: a new document with the chosen pages; the source is never changed. */
 @RunWith(AndroidJUnit4::class)
@@ -211,5 +218,86 @@ class ExtractPagesTest {
         assertEquals(2, pageCount(extracted))
         assertEquals("Report (pages)", extracted.nameWithoutExtension)
         assertEquals(listOf(0), PdfEngine.search(extracted, "Report page 2").map { it.page })
+    }
+
+    @Test
+    fun aLayerThatIsOffStaysOff() = runBlocking {
+        val plan = File(store.directory, "Plan.pdf")
+        PDDocument().use { document ->
+            val draft = PDOptionalContentGroup("Draft")
+            document.documentCatalog.ocProperties = PDOptionalContentProperties().apply { addGroup(draft); setGroupEnabled("Draft", false) }
+            repeat(2) {
+                val page = PDPage(PDRectangle.LETTER)
+                document.addPage(page)
+                PDPageContentStream(document, page).use { content ->
+                    content.beginMarkedContent(COSName.OC, draft)
+                    content.addRect(100f, 100f, 300f, 300f)
+                    content.fill()
+                    content.endMarkedContent()
+                }
+            }
+            document.save(plan)
+        }
+
+        for (made in listOf(store.extractPages(plan, listOf(1))) + store.split(plan, listOf(listOf(0), listOf(1)), null)) {
+            PDDocument.load(made).use { document ->
+                val layers = document.documentCatalog.ocProperties
+                assertTrue("nothing says that the layer is off", layers != null && !layers.isGroupEnabled("Draft"))
+                val used = document.getPage(0).resources.let { it.getProperties(it.propertiesNames.single()) }
+                assertTrue("the page uses another copy of the layer", layers.getGroup("Draft").cosObject === used.cosObject)
+            }
+            val shown = PdfSource(made).use { it.render(0, 612) }!!
+            assertEquals("the hidden layer shows", android.graphics.Color.WHITE, shown.getPixel(250, 542))
+        }
+    }
+
+    @Test
+    fun layersOfOtherPagesStayBehind() = runBlocking {
+        val plan = File(store.directory, "Plan.pdf")
+        PDDocument().use { document ->
+            val groups = listOf("Electricity", "Offer Smith", "Print only").map { PDOptionalContentGroup(it) }
+            val properties = PDOptionalContentProperties().apply { groups.forEach { addGroup(it) } }
+            properties.setGroupEnabled("Electricity", false)
+            properties.setGroupEnabled("Offer Smith", false)
+            val shown = properties.cosObject.getDictionaryObject(COSName.D) as com.tom_roush.pdfbox.cos.COSDictionary
+            fun list(vararg items: com.tom_roush.pdfbox.cos.COSBase) = com.tom_roush.pdfbox.cos.COSArray().apply { items.forEach { add(it) } }
+            shown.setItem("Order", list(com.tom_roush.pdfbox.cos.COSString("Heading of the plan"), list(*groups.map { it.cosObject }.toTypedArray())))
+            shown.setItem("RBGroups", list(list(groups[0].cosObject, groups[1].cosObject)))
+            shown.setItem("AS", list(com.tom_roush.pdfbox.cos.COSDictionary().apply { setName("Event", "Print"); setItem("Category", list(COSName.getPDFName("Print"))); setItem("OCGs", list(groups[1].cosObject, groups[2].cosObject)) }))
+            properties.cosObject.setItem("Configs", list(com.tom_roush.pdfbox.cos.COSDictionary().apply { setString("Name", "Set for the bank") }))
+            document.documentCatalog.ocProperties = properties
+            // One list of resources for all pages, as many programs write it.
+            val shared = com.tom_roush.pdfbox.pdmodel.PDResources()
+            for (group in listOf(groups[0], groups[1], null)) {
+                val page = PDPage(PDRectangle.LETTER).apply { resources = shared }
+                document.addPage(page)
+                PDPageContentStream(document, page).use { content ->
+                    group?.let { content.beginMarkedContent(COSName.OC, it) }
+                    content.addRect(100f, 100f, 300f, 300f)
+                    content.fill()
+                    group?.let { content.endMarkedContent() }
+                }
+            }
+            // A mark on the first page is on a layer too.
+            document.getPage(0).annotations = listOf(com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink().apply { rectangle = PDRectangle(10f, 10f, 50f, 50f); cosObject.setItem(COSName.OC, groups[2]) })
+            document.save(plan)
+        }
+        fun raw(file: File) = PDDocument.load(file).use { document ->
+            java.io.ByteArrayOutputStream().also { document.save(it) }.toString("ISO-8859-1")
+        }
+        for (label in listOf("Offer Smith", "Heading of the plan", "Set for the bank")) assertTrue("the test must see $label", raw(plan).contains(label))
+
+        val first = store.extractPages(plan, listOf(0))
+        for (label in listOf("Offer Smith", "Heading of the plan", "Set for the bank")) assertTrue("$label went along", !raw(first).contains(label))
+        PDDocument.load(first).use { document ->
+            val layers = document.documentCatalog.ocProperties
+            assertEquals(setOf("Electricity", "Print only"), layers.groupNames.toSet())
+            assertTrue(!layers.isGroupEnabled("Electricity"))
+            assertTrue(layers.isGroupEnabled("Print only"))
+        }
+        assertEquals("the hidden layer shows", android.graphics.Color.WHITE, PdfSource(first).use { it.render(0, 612) }!!.getPixel(250, 542))
+        // A page without layers says nothing about any.
+        val last = store.split(plan, listOf(listOf(2)), null).single()
+        PDDocument.load(last).use { assertTrue(it.documentCatalog.cosObject.getDictionaryObject("OCProperties") == null) }
     }
 }

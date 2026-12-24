@@ -20,7 +20,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -169,7 +168,7 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
 
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree -> if (tree != null) export(ExportTarget.Folder, tree) }
 
-    ModalBottomSheet(onDismissRequest = { if (progress == null) onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = { if (progress == null) onDismiss() }, sheetState = rememberWorkingSheetState { progress != null }, properties = workingSheetProperties(progress != null)) {
         SheetBody(actions = {
             Spacer(Modifier.height(14.dp))
             val running = progress

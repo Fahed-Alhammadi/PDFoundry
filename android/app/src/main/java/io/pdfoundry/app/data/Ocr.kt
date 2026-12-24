@@ -79,7 +79,7 @@ object Ocr {
                 if (!api.init(dataPath(context), LANGUAGES, TessBaseAPI.OEM_LSTM_ONLY)) throw PdfException("Text recognition could not start.")
                 api.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                    PdfRenderer(descriptor).use { renderer ->
+                    pdfRenderer(file, descriptor).use { renderer ->
                         pages.filter { it in 0 until renderer.pageCount }.forEachIndexed { done, index ->
                             if (isCancelled()) throw CancellationException()
                             progress(done, pages.size)

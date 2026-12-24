@@ -5,7 +5,9 @@ import android.graphics.Color
 import android.graphics.RectF
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.tom_roush.pdfbox.cos.COSArray
 import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSFloat
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -27,8 +29,10 @@ import io.pdfoundry.app.data.DocumentStore
 import io.pdfoundry.app.data.FieldKind
 import io.pdfoundry.app.data.PdfEngine
 import io.pdfoundry.app.data.PdfSource
+import io.pdfoundry.app.ui.ReaderScreen
 import io.pdfoundry.app.ui.ReaderState
 import io.pdfoundry.app.ui.fitted
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -40,7 +44,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 /**
  * A one-page form like a paper one: name (text), address (multi-line), agree (checkbox), size (radio:
@@ -285,5 +288,123 @@ class FormFieldTest {
         val image = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
         PdfEngine.stamp(form, 0, image, rect)
         assertEquals(7, PDDocument.load(form).use { it.documentCatalog.acroForm.fields.size })
+    }
+
+    /** The form as some programs write it: its boxes and buttons have no look for "on", only [change] of what they had. */
+    private fun withoutOnStates(change: (PDDocument, PDAnnotationWidget) -> Unit) {
+        val changed = PDDocument.load(form).use { document ->
+            val acro = document.documentCatalog.acroForm
+            for (name in listOf("agree", "size")) acro.getField(name).widgets.forEach { widget ->
+                widget.cosObject.removeItem(COSName.AS)
+                change(document, widget)
+                widget.cosObject.setItem(COSName.MK, COSDictionary().apply { setItem(COSName.BC, COSArray().apply { add(COSFloat(0f)) }) })
+            }
+            java.io.ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+        }
+        form.writeBytes(changed)
+    }
+
+    /** Dark pixels in the middle of a box, away from its border. */
+    private fun inked(field: io.pdfoundry.app.data.FormField): Int {
+        val page = PdfSource(form).use { source -> runBlocking { source.render(0, 1224) }!! }
+        val box = RectF(field.rect).apply { inset(width() * 0.28f, height() * 0.28f) }
+        val xs = (box.left * page.width).toInt() until (box.right * page.width).toInt()
+        val ys = (box.top * page.height).toInt() until (box.bottom * page.height).toInt()
+        return xs.sumOf { x -> ys.count { y -> Color.red(page.getPixel(x, y)) < 100 } }
+    }
+
+    private fun ticksWithoutOnStates() {
+        assertEquals(0, inked(field("agree")))
+        PdfEngine.setField(form, "agree", "Yes")
+        assertTrue("not ticked", field("agree").isOn)
+        assertTrue("the tick can't be seen", inked(field("agree")) > 20)
+        PdfEngine.setField(form, "agree", "Off")
+        assertTrue(!field("agree").isOn)
+        assertEquals(0, inked(field("agree")))
+
+        // Each button of the group turns on alone.
+        for (chosen in listOf(1, 0, 1)) {
+            PdfEngine.setField(form, "size", "Yes", widgetIndex = chosen)
+            assertEquals(listOf(chosen == 0, chosen == 1), listOf(field("size", 0).isOn, field("size", 1).isOn))
+            assertTrue("the dot can't be seen", inked(field("size", chosen)) > 20)
+            assertEquals(0, inked(field("size", 1 - chosen)))
+        }
+    }
+
+    @Test
+    fun boxesWithoutAnyLookCanBeTicked() {
+        withoutOnStates { _, widget -> widget.cosObject.removeItem(COSName.AP) }
+        ticksWithoutOnStates()
+    }
+
+    @Test
+    fun boxesWithOnlyALookForOffCanBeTicked() {
+        withoutOnStates { _, widget -> (widget.appearance.cosObject.getDictionaryObject(COSName.N) as COSDictionary).let { states -> states.keySet().filter { it != COSName.Off }.forEach { states.removeItem(it) } } }
+        ticksWithoutOnStates()
+    }
+
+    @Test
+    fun boxesWithOneLookForBothCanBeTicked() {
+        withoutOnStates { _, widget -> widget.appearance.cosObject.apply { setItem(COSName.N, (getDictionaryObject(COSName.N) as COSDictionary).getDictionaryObject(COSName.Off)) } }
+        ticksWithoutOnStates()
+    }
+
+    @Test
+    fun aFilledFieldLeavesNoOtherValuesInTheForm() {
+        val changed = PDDocument.load(form).use { document ->
+            document.documentCatalog.acroForm.cosObject.setString(COSName.XFA, "<xfa/>")
+            document.documentCatalog.cosObject.setBoolean(COSName.getPDFName("NeedsRendering"), true)
+            java.io.ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+        }
+        form.writeBytes(changed)
+
+        PdfEngine.setField(form, "name", "Jane")
+
+        assertEquals("Jane", field("name").value)
+        PDDocument.load(form).use { document ->
+            assertTrue(!document.documentCatalog.acroForm.cosObject.containsKey(COSName.XFA))
+            assertTrue(!document.documentCatalog.cosObject.containsKey(COSName.getPDFName("NeedsRendering")))
+        }
+    }
+
+    @Test
+    fun aButtonWithoutAnyLookIsChosenWithATap() {
+        withoutOnStates { _, widget -> widget.cosObject.removeItem(COSName.AP) }
+        Screen { ReaderScreen(form, onBack = { }) }.use { screen ->
+            screen.tap("Option size, 2 of 2")
+            val deadline = System.currentTimeMillis() + 10_000
+            while (!field("size", 1).isOn && System.currentTimeMillis() < deadline) Thread.sleep(100)
+
+            assertTrue("a tap did nothing", field("size", 1).isOn)
+            assertTrue(!field("size", 0).isOn)
+        }
+    }
+
+    @Test
+    fun buttonsThatShareOneLookTurnOnAlone() {
+        var shared: COSDictionary? = null
+        withoutOnStates { _, widget ->
+            val look = shared ?: widget.appearance.cosObject.also { ap -> (ap.getDictionaryObject(COSName.N) as COSDictionary).let { states -> states.keySet().filter { it != COSName.Off }.forEach { states.removeItem(it) } } }
+            // The two buttons, not the box before them.
+            if (widget.rectangle.lowerLeftY < 520f) {
+                shared = look
+                widget.cosObject.setItem(COSName.AP, look)
+            }
+        }
+        PDDocument.load(form).use { document ->
+            val (small, large) = document.documentCatalog.acroForm.getField("size").widgets
+            assertTrue("the test needs one look for both", small.cosObject.getDictionaryObject(COSName.AP) === large.cosObject.getDictionaryObject(COSName.AP))
+        }
+        ticksWithoutOnStates()
+    }
+
+    @Test
+    fun aLookWithoutASizeIsNotUsed() {
+        withoutOnStates { _, widget ->
+            val states = widget.appearance.cosObject.getDictionaryObject(COSName.N) as COSDictionary
+            states.keySet().filter { it != COSName.Off }.forEach { states.removeItem(it) }
+            (states.getDictionaryObject(COSName.Off) as COSDictionary).setItem(COSName.BBOX, PDRectangle(0f, 0f).cosArray)
+        }
+        ticksWithoutOnStates()
     }
 }

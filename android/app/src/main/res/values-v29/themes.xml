@@ -1,0 +1,11 @@
+<resources>
+    <!-- As in values-v28; Android puts a see-through strip behind the three navigation buttons where they need it. -->
+    <style name="Theme.PDFoundry" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">true</item>
+    </style>
+</resources>

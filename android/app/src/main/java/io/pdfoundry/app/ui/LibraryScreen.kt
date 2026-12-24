@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,6 +74,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -114,9 +116,13 @@ import io.pdfoundry.app.data.LibrarySort
 import io.pdfoundry.app.data.PdfItem
 import io.pdfoundry.app.data.Skipped
 import io.pdfoundry.app.data.Thumbnails
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.io.File
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -178,16 +184,25 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
         }
     }
 
-    /** Set while Share waits for a change that is still being saved. */
-    var sharing by remember { mutableStateOf<Job?>(null) }
+    val latest = rememberLatest(store)
 
-    /** Shares [items] once their last changes are saved, so none goes out without them. */
-    fun share(items: List<PdfItem>) {
-        sharing?.cancel()
-        sharing = scope.launch {
-            items.forEach { store.saved(it.file) }
-            context.sharePdfs(items.map { it.file })
-            sharing = null
+    /** Shares [items] once their last changes are saved, and as they are now if another app changed them. */
+    fun share(items: List<PdfItem>) = latest.fetch(items) { unreached ->
+        // A file that is gone would leave the list, and its last copy with it, before it is shared.
+        if (unreached.isEmpty() && items.any { it.inPlace }) store.refresh()
+        // Long: the share sheet lies over it at first.
+        if (unreached.isNotEmpty()) scope.launch { snackbar.showSnackbar(DocumentStore.lastSeenMessage(unreached.map { it.name }), withDismissAction = true, duration = SnackbarDuration.Long) }
+        context.sharePdfs(items.map { it.file })
+    }
+
+    fun saveCopy(item: PdfItem) = latest.fetch(listOf(item)) { unreached ->
+        // In the app's scope: the copy is made even if this screen goes.
+        context.app.scope.launch {
+            val saved = runCatching { store.saveCopy(item.file) }
+            perform {
+                saved.getOrThrow()
+                if (unreached.isNotEmpty()) snackbar.showSnackbar(DocumentStore.lastSeenMessage(listOf(item.name)))
+            }
         }
     }
 
@@ -268,7 +283,8 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
             }
         }
     ) { padding ->
-        Column(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize()) {
+        // The keyboard doesn't make the window smaller: without its padding the last results can't be scrolled above it.
+        Column(Modifier.padding(top = padding.calculateTopPadding()).imePadding().fillMaxSize()) {
             if (searching && !selecting) {
                 OutlinedTextField(
                     value = query,
@@ -318,7 +334,7 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                             ),
                             onRename = { renameTarget = item },
                             onDuplicate = { perform { store.duplicate(item) } },
-                            onSaveCopy = { perform { store.saved(item.file); store.saveCopy(item.file) } },
+                            onSaveCopy = { saveCopy(item) },
                             onShare = { share(listOf(item)) },
                             onDelete = { deleteTargets = listOf(item) },
                             pinned = item in pinnedItems,
@@ -396,28 +412,22 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
     mergeTargets?.let { targets ->
         MergeDialog(targets, onDismiss = { mergeTargets = null }) { ordered, name, deleteOriginals ->
             mergeTargets = null
-            merging = ordered.size
-            // In the app's scope: the merge finishes even if this screen goes.
-            context.app.scope.launch {
-                val merged = runCatching { store.merge(ordered, name, deleteOriginals) }
-                perform {
-                    merging = 0
-                    val file = merged.getOrThrow()
-                    endSelection()
-                    store.items.firstOrNull { it.file == file }?.let(onOpen)
+            latest.fetch(ordered) { unreached ->
+                merging = ordered.size
+                // In the app's scope: the merge finishes even if this screen goes.
+                context.app.scope.launch {
+                    val merged = runCatching { store.merge(ordered, name, deleteOriginals, unreached) }
+                    perform {
+                        merging = 0
+                        val file = merged.getOrThrow()
+                        endSelection()
+                        store.items.firstOrNull { it.file == file }?.let(onOpen)
+                    }
                 }
             }
         }
     }
     if (merging > 0) MergeProgress(merging)
-    sharing?.let { waiting ->
-        AlertDialog(
-            onDismissRequest = { waiting.cancel(); sharing = null },
-            title = { Text("Saving your last change") },
-            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
-            confirmButton = { TextButton(onClick = { waiting.cancel(); sharing = null }) { Text("Cancel") } }
-        )
-    }
 }
 
 @Composable
@@ -533,6 +543,63 @@ internal fun PhotosProgress(done: Int, count: Int) {
         },
         confirmButton = { }
     )
+}
+
+/**
+ * Brings documents up to date before they are shared, copied or merged: waits for their last changes to be saved, and reads
+ * files opened in place again. That can take long, or for ever, so it shows a dialog that can be cancelled.
+ */
+internal class Latest(private val store: DocumentStore, private val scope: CoroutineScope) {
+    var waiting by mutableStateOf<Job?>(null)
+        private set
+    /** Past the changes still being saved. */
+    var reading by mutableStateOf(false)
+        private set
+    private var given: () -> Unit = { }
+
+    /** [then] gets the documents that could not be reached; [onCancel] is called instead when the user cancels or leaves. */
+    fun fetch(items: List<PdfItem>, onCancel: () -> Unit = { }, then: suspend (unreached: List<PdfItem>) -> Unit) {
+        cancel()
+        reading = false
+        given = onCancel
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            items.forEach { store.saved(it.file) }
+            reading = true
+            val unreached = store.fetch(items)
+            ensureActive()
+            given = { }
+            try {
+                then(unreached)
+            } finally {
+                if (waiting === coroutineContext[Job]) waiting = null
+            }
+        }
+        waiting = job
+        job.start()
+    }
+
+    /** At once: a read that hangs is left behind, and nothing comes of it. */
+    fun cancel() {
+        waiting?.cancel()
+        waiting = null
+        given()
+        given = { }
+    }
+}
+
+/** A [Latest] for this screen, with its dialog. */
+@Composable
+internal fun rememberLatest(store: DocumentStore): Latest {
+    val scope = rememberCoroutineScope()
+    val latest = remember(store) { Latest(store, scope) }
+    DisposableEffect(latest) { onDispose { latest.cancel() } }
+    if (latest.waiting != null) AlertDialog(
+        onDismissRequest = { latest.cancel() },
+        title = { Text(if (latest.reading) "Getting the latest version" else "Saving your last change") },
+        text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+        confirmButton = { TextButton(onClick = { latest.cancel() }) { Text("Cancel") } }
+    )
+    return latest
 }
 
 /** Shown while documents are merged. */

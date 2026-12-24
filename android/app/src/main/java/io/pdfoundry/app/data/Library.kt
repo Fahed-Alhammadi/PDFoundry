@@ -170,7 +170,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     // Files the app could only copy, and what to say when one is opened: edits don't reach the file the user picked.
     private val copyNotices = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    /** What to tell the user on opening [file], once: that it is a copy of the file they picked. */
+    /** What to tell the user on opening [file], once: that it is a copy of the file they picked, or was merged from files as last seen. */
     fun takeNotice(file: File): String? = copyNotices.remove(file.path)
 
     /** Once per run of the app: the clean-up must not touch what another screen is using. */
@@ -188,7 +188,13 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         refresh()
         // Files opened in place may have been changed by another app since the last run.
         val changed = withContext(Dispatchers.IO) {
-            gate.withLock { links.map { link -> workingFile(link).lastModified().let { before -> update(link); workingFile(link).lastModified() != before } } }
+            gate.withLock {
+                links.map { link ->
+                    val before = workingFile(link).lastModified() to link.held
+                    update(link)
+                    workingFile(link).lastModified() to link.held != before
+                }
+            }
         }
         if (changed.any { it }) refresh()
     }
@@ -292,17 +298,19 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     private fun describe(file: File, location: String?, unsaved: Boolean = false): PdfItem {
         val modified = file.lastModified()
         val size = file.length()
-        described[file.path]?.takeIf { it.modified == modified && it.size == size && it.pages > 0 }?.let { return PdfItem(file, it.pages, size, modified, it.locked, location, unsaved) }
+        described[file.path]?.takeIf { it.modified == modified && it.size == size && (it.pages > 0 || it.locked) }?.let { return PdfItem(file, it.pages, size, modified, it.locked, location, unsaved) }
         var pages = 0
         var locked = false
         try {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                PdfRenderer(descriptor).use { pages = it.pageCount }
+                pdfRenderer(file, descriptor).use { pages = it.pageCount }
             }
         } catch (e: SecurityException) {
             locked = true
         } catch (e: Exception) {
             pages = 0
+        } catch (e: OutOfMemoryError) {
+            pages = 0 // one file must not keep the list from showing the others
         }
         described[file.path] = Described(modified, size, pages, locked)
         return PdfItem(file, pages, size, modified, locked, location, unsaved)
@@ -570,17 +578,15 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         val stamp = outside.stamp(link.uri) ?: return false
         val file = workingFile(link)
         // Changes not yet written are never replaced from here: the reader asks the user what to do.
-        if (link.held && file.exists()) return true
+        // Only a file that our own save left cut off is finished, or it would stay unreadable until then.
+        if (link.held && file.exists()) {
+            if (!link.pushing || link.after == null || interrupted(link) != Interrupted.HalfWritten) return true
+            return finishSave(link, file)
+        }
         if (link.pushing && file.exists()) {
             if (link.after == null) {
                 // Left by an older version, which kept no hashes: finish the save from the working copy.
-                return try {
-                    outside.write(file, link.uri)
-                    written(link, sha256(file))
-                    true
-                } catch (e: Exception) {
-                    false
-                }
+                return finishSave(link, file)
             }
             when (interrupted(link)) {
                 Interrupted.Finished -> {
@@ -592,13 +598,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                     return true
                 }
                 // The write never reached the file, or left it half-written: write the working copy.
-                Interrupted.NeverStarted, Interrupted.HalfWritten -> return try {
-                    outside.write(file, link.uri)
-                    written(link, sha256(file))
-                    true
-                } catch (e: Exception) {
-                    false
-                }
+                Interrupted.NeverStarted, Interrupted.HalfWritten -> return finishSave(link, file)
                 // Another app wrote its own version meanwhile: keep the working copy, write nothing.
                 Interrupted.Changed -> {
                     link.pushing = false
@@ -621,6 +621,31 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         }
         // A file whose app reports no date is copied again every time, to be safe.
         return replaceWorkingCopy(link, stamp)
+    }
+
+    /**
+     * Writes the working copy over a file that our own save did not finish. Noted step by step, as [push] does: when
+     * this write is cut short too, what is there is still known as ours, never taken for another app's version.
+     */
+    private fun finishSave(link: Link, file: File): Boolean {
+        val draft = file.temporary()
+        return try {
+            link.before = outside.hash(link.uri) ?: return false
+            saveLinks()
+            val after = sha256(file)
+            file.copyTo(draft, overwrite = true)
+            if (!draft.renameTo(pushingCopy(link))) return false
+            link.after = after
+            link.pushing = true
+            saveLinks()
+            outside.write(file, link.uri)
+            written(link, after)
+            true
+        } catch (e: Exception) {
+            false
+        } finally {
+            draft.delete()
+        }
     }
 
     /** The working copy is replaced only by a whole PDF. */
@@ -815,7 +840,19 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         return result
     }
 
-    suspend fun merge(sources: List<PdfItem>, name: String, deleteOriginals: Boolean): File {
+    /** Brings [items] up to date with [syncForReading], which may take long; returns those that could not be reached. */
+    suspend fun fetch(items: List<PdfItem>): List<PdfItem> = items.filterNot { item ->
+        try {
+            syncForReading(item.file)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Merges [sources] as [fetch] left them: the merged document says, once, which of them were [unreached]. */
+    suspend fun merge(sources: List<PdfItem>, name: String, deleteOriginals: Boolean, unreached: List<PdfItem> = emptyList()): File {
         sources.forEach { saved(it.file) }
         val destination = withContext(Dispatchers.IO) {
             uniqueFile(name).also { target ->
@@ -824,6 +861,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                 if (deleteOriginals) sources.filter { !it.inPlace }.forEach { it.file.delete() }
             }
         }
+        if (unreached.isNotEmpty()) copyNotices[destination.path] = lastSeenMessage(unreached.map { it.name })
         refresh()
         return destination
     }
@@ -1051,6 +1089,10 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     }
 
     companion object {
+        /** After [syncForReading] could not reach the files called [names]: what was used instead. */
+        fun lastSeenMessage(names: List<String>): String =
+            if (names.size == 1) "“${names.first()}” can't be reached right now. It was used as last seen." else "${names.size} files can't be reached right now. They were used as last seen."
+
         /** The words for a save that was held, also used as the conflict dialog's title. */
         fun heldMessage(name: String, reason: Held): String = when (reason) {
             Held.Changed -> "“$name” was changed outside PDFoundry"
@@ -1100,7 +1142,7 @@ class PdfSource(file: File, known: List<Size>? = null) : Closeable {
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     // A file that can't be opened (password-protected, damaged) must not leave its descriptor open.
     private val renderer = try {
-        PdfRenderer(descriptor)
+        pdfRenderer(file, descriptor)
     } catch (e: Throwable) {
         descriptor.close()
         throw e

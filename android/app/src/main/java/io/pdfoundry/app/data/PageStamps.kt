@@ -145,7 +145,7 @@ object PageStamps {
                 document.save(temp)
             }
             return android.os.ParcelFileDescriptor.open(temp, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                android.graphics.pdf.PdfRenderer(descriptor).use { renderer ->
+                pdfRenderer(temp, descriptor).use { renderer ->
                     renderer.openPage(0).use { page ->
                         val height = (widthPx.toLong() * page.height / page.width).toInt().coerceAtLeast(1)
                         android.graphics.Bitmap.createBitmap(widthPx, height, android.graphics.Bitmap.Config.ARGB_8888).also {

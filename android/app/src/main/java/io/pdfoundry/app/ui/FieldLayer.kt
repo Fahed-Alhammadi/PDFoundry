@@ -73,7 +73,7 @@ fun FieldLayer(fields: List<FormField>, enabled: Boolean, onText: (FormField) ->
                         when (field.kind) {
                             FieldKind.Text, FieldKind.MultilineText -> onText(field)
                             FieldKind.Checkbox -> onSet(field, if (field.isOn) "Off" else field.onValue ?: "Yes")
-                            FieldKind.Radio -> if (!field.isOn) field.onValue?.let { onSet(field, it) }
+                            FieldKind.Radio -> if (!field.isOn) onSet(field, field.onValue ?: "Yes")
                             FieldKind.Choice -> choosing = true
                             FieldKind.Signature -> onSign(field)
                         }

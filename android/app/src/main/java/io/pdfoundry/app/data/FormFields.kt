@@ -105,11 +105,19 @@ internal fun checkedOf(widget: PDAnnotationWidget): Boolean = widget.appearanceS
 /**
  * Ticks the widget [index] of a checkbox or radio field (or clears the field with "Off"): every widget
  * standing for the same value is shown on, the others off, and /V names the on state, as Acrobat does.
+ * A widget that has no look for "on" (its author left that to the viewer) gets one first.
  */
-internal fun setButton(field: com.tom_roush.pdfbox.pdmodel.interactive.form.PDButton, index: Int, on: Boolean) {
+internal fun setButton(document: PDDocument, field: com.tom_roush.pdfbox.pdmodel.interactive.form.PDButton, index: Int, on: Boolean) {
     val widgets = field.widgets
     val exports = runCatching { field.exportValues }.getOrNull().orEmpty()
     val chosen = if (on) widgets.getOrNull(index) else null
+    if (chosen != null && onStateOf(chosen) == null) {
+        val radio = field is PDRadioButton
+        // The buttons of a group need a name each, or two would turn on together; boxes of one field stand for the same.
+        val used = widgets.mapNotNull { onStateOf(it) }
+        val name = if (radio) generateSequence(index) { it + widgets.size }.map { it.toString() }.first { it !in used } else "Yes"
+        for (widget in if (radio) listOf(chosen) else widgets.filter { onStateOf(it) == null }) giveOnState(document, widget, name, radio)
+    }
     val chosenValue = chosen?.let { if (exports.isNotEmpty()) exports.getOrNull(index) else onStateOf(it) }
     widgets.forEachIndexed { position, widget ->
         val value = if (exports.isNotEmpty()) exports.getOrNull(position) else onStateOf(widget)
@@ -117,6 +125,83 @@ internal fun setButton(field: com.tom_roush.pdfbox.pdmodel.interactive.form.PDBu
         widget.setAppearanceState(state ?: COSName.Off.name)
     }
     field.cosObject.setItem(COSName.V, COSName.getPDFName(chosen?.let { onStateOf(it) } ?: COSName.Off.name))
+}
+
+/**
+ * Gives a checkbox or radio [widget] that can't show it is ticked an appearance for [name]: how it looks when it is
+ * off (its own look, else the border and background it asks for in /MK) with a tick or, for a [radio] button, a dot.
+ */
+private fun giveOnState(document: PDDocument, widget: PDAnnotationWidget, name: String, radio: Boolean) {
+    val rect = widget.rectangle?.takeIf { it.width > 0f && it.height > 0f } ?: return
+    val look = runCatching { widget.appearanceCharacteristics }.getOrNull()
+    val normal = widget.appearance?.normalAppearance
+    val own = if (normal?.isSubDictionary == true) normal.subDictionary[COSName.Off] else normal?.takeIf { it.isStream }?.appearanceStream
+    // Where a look is drawn, turned as it says itself; null when it has no size and shows nothing.
+    fun place(of: PDAppearanceStream) = of.bBox?.let { box -> RectF().also { box.transform(of.matrix).computeBounds(it, true) } }?.takeIf { !it.isEmpty }
+    val off = own?.takeIf { place(it) != null } ?: PDAppearanceStream(document).apply {
+        bBox = PDRectangle(rect.width, rect.height)
+        resources = PDResources()
+        PDPageContentStream(document, this).use { content ->
+            val line = widget.borderStyle?.width ?: 1f
+            look?.background?.let {
+                content.setNonStrokingColor(it)
+                content.outline(rect.width, rect.height, 0f, radio)
+                content.fill()
+            }
+            look?.borderColour?.takeIf { line > 0f }?.let {
+                content.setStrokingColor(it)
+                content.setLineWidth(line)
+                content.outline(rect.width, rect.height, line / 2, radio)
+                content.stroke()
+            }
+        }
+    }
+    val box = place(off) ?: RectF(0f, 0f, rect.width, rect.height)
+    val on = PDAppearanceStream(document).apply {
+        bBox = PDRectangle(box.left, box.top, box.width(), box.height())
+        resources = PDResources()
+        PDPageContentStream(document, this).use { content ->
+            content.drawForm(off)
+            val side = minOf(box.width(), box.height())
+            // Upright for the reader when the widget is turned (/MK /R).
+            content.transform(com.tom_roush.pdfbox.util.Matrix.getRotateInstance(Math.toRadians((look?.rotation ?: 0).toDouble()), box.centerX(), box.centerY()))
+            if (radio) {
+                content.setNonStrokingColor(0f, 0f, 0f)
+                content.circle(side / 4, side / 4)
+                content.fill()
+            } else {
+                content.setStrokingColor(0f, 0f, 0f)
+                content.setLineWidth(side * 0.12f)
+                content.moveTo(-side * 0.28f, 0f)
+                content.lineTo(-side * 0.08f, -side * 0.22f)
+                content.lineTo(side * 0.28f, side * 0.24f)
+                content.stroke()
+            }
+        }
+    }
+    val states = COSDictionary().apply {
+        setItem(COSName.Off, off)
+        setItem(COSName.getPDFName(name), on)
+    }
+    // A dictionary of its own: the buttons of a group may share one, and would all turn on.
+    widget.appearance = PDAppearanceDictionary(COSDictionary().apply { widget.appearance?.let { addAll(it.cosObject) }; setItem(COSName.N, states) })
+}
+
+/** The edge of a checkbox, or of a [round] radio button, [inset] from the edge of its box. */
+private fun PDPageContentStream.outline(width: Float, height: Float, inset: Float, round: Boolean) {
+    if (!round) return addRect(inset, inset, width - inset * 2, height - inset * 2)
+    circle(minOf(width, height) / 2 - inset, minOf(width, height) / 2 - inset, width / 2, height / 2)
+}
+
+/** An ellipse around ([x], [y]). */
+private fun PDPageContentStream.circle(rx: Float, ry: Float, x: Float = 0f, y: Float = 0f) {
+    val k = 0.5523f
+    moveTo(x + rx, y)
+    curveTo(x + rx, y + k * ry, x + k * rx, y + ry, x, y + ry)
+    curveTo(x - k * rx, y + ry, x - rx, y + k * ry, x - rx, y)
+    curveTo(x - rx, y - k * ry, x - k * rx, y - ry, x, y - ry)
+    curveTo(x + k * rx, y - ry, x + rx, y - k * ry, x + rx, y)
+    closePath()
 }
 
 internal fun valueOf(field: PDField): String = when (field) {

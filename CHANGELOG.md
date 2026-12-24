@@ -2,6 +2,20 @@
 
 PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS), Android, and desktop (macOS, Windows and Linux). Newest first.
 
+## Android 1.4.2 (2026-12-25)
+
+- **Android 8:** one password-protected or damaged PDF no longer keeps all other documents from opening.
+- **Older Android versions** (seen on Android 10): what you fill into a form can be seen in the reader. The answers were always saved.
+- **Extract Pages** and **Split** keep hidden layers hidden. Before, a layer that was switched off was visible in the new file. If you shared such a file, look at it once more. The names of layers from the left-out pages are not in the new file.
+- **Merge**, and **Share** and **Save a copy** in the document list, use the newest version of a file that another app changed. You can cancel while a file is being fetched.
+- A change is no longer lost when saving fails just after you close a document. The list says **Not saved**, and the document is saved when you open it again.
+- Checkboxes and options that could not be ticked in some forms work now. Some official forms keep a second copy of the answers; it no longer hides what you filled in.
+- **Reload** after another app changed or removed the password uses the new one.
+- **Compress**, **Split**, **Export as Images** and **Make Searchable** stay on the screen until they finish.
+- Turning the phone keeps your place in the document, and a signature drawn sideways stays whole.
+- On a phone held sideways, nothing lies under the navigation buttons or the camera.
+- The clock and the system's icons can be read in light and dark appearance, the read-only message is above the navigation buttons, and the last search results can be scrolled above the keyboard.
+
 ## Desktop 3.1.2 (2026-12-25)
 
 **Check printed copies:** Print did not ask about redaction boxes that were not applied yet, and the text under them was printed. If you printed or made a PDF through Print while boxes were waiting, look at those copies. Files you saved are not affected: Save has always asked.

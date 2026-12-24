@@ -10,11 +10,14 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import io.pdfoundry.app.data.DocumentStore
 import io.pdfoundry.app.data.PdfEngine
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 import org.junit.After
@@ -25,7 +28,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 /** Going from PDFoundry to other apps and back, with the whole app on screen. */
 @RunWith(AndroidJUnit4::class)
@@ -180,6 +182,8 @@ class SwitchingTest {
         assertEquals(1, screens())
     }
 
+    /** The shell's rights, which it needs, can be lent to a test since Android 10. */
+    @SdkSuppress(minSdkVersion = 29)
     @Test
     fun comingBackFromRecentAppsDoesNotOpenTheFileAgain() {
         val screen = app()
@@ -243,5 +247,165 @@ class SwitchingTest {
         screen.tap("Leave")
         assertNotNull(screen.find("Arrives now"))
         assertTrue(screen.gone("Apply (1)"))
+    }
+
+    /** The app with one document opened where it lives, Lease, which [block] can change or take away in another app. */
+    private fun openedInPlace(outside: FolderFiles = FolderFiles(context), block: (screen: Screen, real: File, store: DocumentStore) -> Unit) {
+        val field = PdfApp::class.java.getDeclaredField("store").apply { isAccessible = true }
+        val before = store
+        val own = DocumentStore(context, outside, context.filesDir)
+        val real = write(File(arrivals, "Lease.pdf"))
+        field.set(context.app, own)
+        try {
+            runBlocking { own.open(listOf(Uri.fromFile(real))) }
+            block(app(), real, own)
+        } finally {
+            screen?.close()
+            screen = null
+            runBlocking { own.delete(own.items.filter { it.inPlace }) }
+            field.set(context.app, before)
+        }
+    }
+
+    /** Another app adds two pages. */
+    private fun changeElsewhere(real: File) {
+        val modified = real.lastModified()
+        PdfEngine.addBlankPage(real, 0)
+        PdfEngine.addBlankPage(real, 0)
+        real.setLastModified(modified + 5_000)
+    }
+
+    private fun pages(file: File) = PDDocument.load(file).use { it.numberOfPages }
+
+    @Test
+    fun shareSendsAFileAsItIsNow() = openedInPlace { screen, real, own ->
+        changeElsewhere(real)
+        shares { count ->
+            screen.tap("More actions for Lease")
+            screen.tap("Share")
+            val deadline = System.currentTimeMillis() + 10_000
+            while (count() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(50)
+            assertEquals(1, count())
+            assertEquals("the old version went out", 3, pages(own.items.single { it.inPlace }.file))
+            assertNotNull("the list shows the old one", screen.find("Lease, 3 pages"))
+
+            real.delete()
+            screen.tap("More actions for Lease")
+            screen.tap("Share")
+            assertNotNull(screen.find("“Lease” can't be reached right now. It was used as last seen."))
+            assertEquals(2, count())
+        }
+    }
+
+    @Test
+    fun aSavedCopyIsTheFileAsItIsNow() = openedInPlace { screen, real, own ->
+        val copy = own.file("Lease").also { made += it }
+        changeElsewhere(real)
+        screen.tap("More actions for Lease")
+        screen.tap("Save a copy in PDFoundry")
+        val deadline = System.currentTimeMillis() + 10_000
+        while (own.items.none { it.file == copy } && System.currentTimeMillis() < deadline) Thread.sleep(50)
+
+        assertEquals(3, pages(copy))
+        assertTrue("it is no longer listed", own.items.any { it.inPlace })
+    }
+
+    @Test
+    fun aFileThatIsGoneIsStillShared() {
+        val outside = FolderFiles(context)
+        openedInPlace(outside) { screen, real, own ->
+            val working = own.items.single { it.inPlace }.file
+            real.delete()
+            outside.kept.clear()
+            shares { count ->
+                screen.tap("More actions for Lease")
+                screen.tap("Share")
+                screen.settle()
+
+                assertEquals(1, count())
+                assertTrue("what was shared is gone", working.exists())
+            }
+        }
+    }
+
+    /** An app that does not answer, until [block] is done. */
+    private fun hanging(outside: FolderFiles, block: (answer: () -> Unit) -> Unit) {
+        val answers = java.util.concurrent.CountDownLatch(1)
+        outside.answers = answers
+        try {
+            block { answers.countDown() }
+        } finally {
+            answers.countDown()
+        }
+    }
+
+    @Test
+    fun savingACopyCanBeCancelledAndIsDoneOnce() {
+        val outside = FolderFiles(context)
+        openedInPlace(outside) { screen, real, own ->
+            val before = own.directory.listFiles()!!.toSet()
+            fun copies() = (own.directory.listFiles()!!.toSet() - before).onEach { if (it !in made) made += it }
+            changeElsewhere(real)
+            hanging(outside) { answer ->
+                screen.tap("More actions for Lease")
+                screen.tap("Save a copy in PDFoundry")
+                assertNotNull(screen.find("Getting the latest version"))
+                screen.tap("Cancel")
+                assertTrue("Cancel waits for the other app", screen.gone("Getting the latest version"))
+                answer()
+                screen.settle()
+                assertEquals("it was cancelled", 0, copies().size)
+            }
+            changeElsewhere(real)
+            hanging(outside) { answer ->
+                screen.tap("More actions for Lease")
+                screen.tap("Save a copy in PDFoundry")
+                assertNotNull(screen.find("Getting the latest version"))
+                answer()
+                assertTrue(screen.gone("Getting the latest version"))
+                screen.settle()
+                assertEquals(1, copies().size)
+                assertEquals(5, pages(copies().single()))
+            }
+        }
+    }
+
+    @Test
+    fun aMergeWaitingForAnotherAppCanBeCancelled() {
+        val outside = FolderFiles(context)
+        document("Annex")
+        openedInPlace(outside) { screen, real, own ->
+            fun merged() = own.file("Merged Document").exists()
+            made += own.file("Merged Document")
+            changeElsewhere(real)
+            hanging(outside) {
+                // From the list.
+                val card = Rect().also { screen.find("Lease, ")!!.getBoundsInScreen(it) }
+                screen.hold(PointF(card.exactCenterX(), card.top + 60f))
+                screen.tap("Annex, ")
+                screen.tap("Merge")
+                screen.tap("Merge", last = true)
+                assertNotNull(screen.find("Getting the latest version"))
+                screen.tap("Cancel")
+                assertTrue("Cancel waits for the other app", screen.gone("Getting the latest version"))
+                assertTrue(screen.gone("Merging"))
+                screen.tap("Cancel selection")
+
+                // And from Tools.
+                screen.tap("Tools")
+                screen.tap("Merge PDFs")
+                screen.tap("Lease")
+                screen.tap("Annex")
+                screen.tap("Continue with 2")
+                screen.tap("Merge", last = true)
+                assertNotNull(screen.find("Getting the latest version"))
+                screen.tap("Cancel")
+                assertTrue("Cancel waits for the other app", screen.gone("Getting the latest version"))
+                screen.tap("Documents")
+                assertNotNull("the app does not answer", screen.find("Add a document"))
+            }
+            screen.settle()
+            assertTrue("it was cancelled", !merged())
+        }
     }
 }

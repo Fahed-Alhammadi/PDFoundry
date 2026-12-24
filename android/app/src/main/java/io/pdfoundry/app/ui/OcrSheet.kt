@@ -11,7 +11,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -20,7 +19,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Make Searchable: says how many pages have no text (only those are processed), then recognises them
- * with progress and Cancel. Cancel changes nothing; the sheet can't be swiped away while it runs.
+ * with progress and Cancel. Cancel changes nothing; the sheet can't be closed while it runs.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -30,7 +29,8 @@ fun OcrSheet(state: ReaderState, onDismiss: () -> Unit) {
     val progress = state.ocrProgress
     ModalBottomSheet(
         onDismissRequest = { if (state.ocrProgress == null) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { state.ocrProgress == null })
+        sheetState = rememberWorkingSheetState { state.ocrProgress != null },
+        properties = workingSheetProperties(state.ocrProgress != null)
     ) {
         SheetBody(actions = {
             Spacer(Modifier.height(16.dp))

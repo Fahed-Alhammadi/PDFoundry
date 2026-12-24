@@ -154,6 +154,7 @@ fun ToolsScreen(onOpen: (PdfItem) -> Unit, onOpenWith: (PdfItem, ReaderStart) ->
 
     /** How many documents are being merged right now; 0 for none. */
     var merging by remember { mutableIntStateOf(0) }
+    val latest = rememberLatest(store)
 
     // Leaving the tab (or a document arriving from another app) with the merge sheet open.
     val waitingMerge by rememberUpdatedState(mergeTargets)
@@ -302,19 +303,21 @@ fun ToolsScreen(onOpen: (PdfItem) -> Unit, onOpenWith: (PdfItem, ReaderStart) ->
 
     mergeTargets?.let { targets ->
         MergeDialog(targets.map { it.item }, onDismiss = { store.release(targets); mergeTargets = null }, canDeleteOriginals = targets.none { it.temporary }) { ordered, name, deleteOriginals ->
-            // The merge now owns the documents: it finishes, and cleans up, even if this screen goes.
+            // Once they are up to date the merge owns the documents: it finishes, and cleans up, even if this screen goes.
             mergeTargets = null
-            merging = ordered.size
-            context.app.scope.launch {
-                val merged = try {
-                    runCatching { store.merge(ordered, name, deleteOriginals) }
-                } finally {
-                    store.release(targets)
-                }
-                scope.launch {
-                    merging = 0
-                    merged.onSuccess { file -> store.items.firstOrNull { it.file == file }?.let(onOpen) }
-                        .onFailure { snackbar.showSnackbar(it.message ?: "Something went wrong.") }
+            latest.fetch(ordered, onCancel = { store.release(targets) }) { unreached ->
+                merging = ordered.size
+                context.app.scope.launch {
+                    val merged = try {
+                        runCatching { store.merge(ordered, name, deleteOriginals, unreached) }
+                    } finally {
+                        store.release(targets)
+                    }
+                    scope.launch {
+                        merging = 0
+                        merged.onSuccess { file -> store.items.firstOrNull { it.file == file }?.let(onOpen) }
+                            .onFailure { snackbar.showSnackbar(it.message ?: "Something went wrong.") }
+                    }
                 }
             }
         }

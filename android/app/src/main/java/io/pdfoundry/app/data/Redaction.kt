@@ -38,7 +38,7 @@ object Redaction {
         // fields on top), one page at a time: each is drawn, written into the new file and freed before
         // the next, so only one page picture is ever in memory.
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-            PdfRenderer(descriptor).use { renderer ->
+            pdfRenderer(file, descriptor).use { renderer ->
                 // Strict: a mark or field that can't be drawn fails the redaction, rather than being deleted unseen.
                 AnnotationLayer(file, widgets = true, strict = true).use { marks ->
                     PdfEngine.edit(file) { document ->
