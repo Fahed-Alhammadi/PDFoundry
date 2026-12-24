@@ -1,5 +1,5 @@
 Easier to find and easier to use:
-• Every Markup, Fill & Sign and Pages tool is on screen with its name.
+• Every Markup, Fill & Sign and Pages tool is on screen with its name, and each document has a … button.
 • In Pages, move several pages at once, undo changes, and add pages from another PDF, photos or a scan.
 • Text you add can have several lines, a size and a color, and you can edit it after placing it.
 • Tap the page counter to go to a page. A document opens again on the page you last read.

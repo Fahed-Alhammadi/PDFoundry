@@ -76,14 +76,26 @@ struct FindableFeatureTests {
         let document = try guide()
         let fields = FormFields.widgets(in: document)
         #expect(fields.compactMap(\.fieldName) == ["Full name", "City", "I have tried the form"])
-        #expect(FormFields.set(try #require(fields.first), value: .text("Ada")))
-        #expect(FormFields.set(try #require(fields.last), value: .on(true)))
+        #expect(FormFields.set(fields[0], value: .text("Ada")))
+        #expect(FormFields.set(fields[2], value: .on(true)))
         let data = try #require(document.dataRepresentation())
         let again = try #require(PDFDocument(data: data))
         FormFields.repair(again)
         let saved = FormFields.widgets(in: again)
         #expect(saved.first.flatMap(FormFields.value(of:)) == .text("Ada"))
-        #expect(saved.last.flatMap(FormFields.value(of:)) == .on(true))
+        #expect(FormFields.value(of: saved[2]) == .on(true))
+        let signature = again.page(at: 2)?.annotations.filter(FormFields.isSignatureField) ?? []
+        #expect(signature.count == 1 && signature.first?.isReadOnly == false)
+    }
+
+    /// The review notes say that links can be tried on the sample.
+    @Test func theGuideHasALinkToAPageAndOneToTheWeb() throws {
+        let document = try guide()
+        let links = try #require(document.page(at: 2)).annotations.filter { $0.type == "Link" }
+        #expect(links.count == 2)
+        let pages = links.compactMap { ($0.destination ?? ($0.action as? PDFActionGoTo)?.destination)?.page.map(document.index(for:)) }
+        #expect(pages == [0])
+        #expect(links.compactMap { $0.url ?? ($0.action as? PDFActionURL)?.url } == [AppInfo.website])
     }
 
     @Test func onlyTheScannedPageNeedsMakeSearchable() throws {

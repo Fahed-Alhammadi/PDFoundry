@@ -11,6 +11,7 @@ enum WelcomeGuide {
 
     private static let page = CGRect(x: 0, y: 0, width: 612, height: 792)
     private static let ink = UIColor(red: 0.07, green: 0.08, blue: 0.11, alpha: 1)
+    private static let fieldColor = UIColor(red: 0.93, green: 0.95, blue: 0.99, alpha: 1)
     private static let ember = UIColor(red: 0.886, green: 0.318, blue: 0.106, alpha: 1)
 
     static func data() throws -> Data {
@@ -33,7 +34,7 @@ enum WelcomeGuide {
         }
         document.documentAttributes = [PDFDocumentAttribute.titleAttribute: "Welcome to PDFoundry",
                                        PDFDocumentAttribute.subjectAttribute: "A short guide to try things on"]
-        if let page = document.page(at: 2) { fields.forEach(page.addAnnotation) }
+        if let page = document.page(at: 2) { (fields + links(to: document.page(at: 0))).forEach(page.addAnnotation) }
         document.outlineRoot = outline(of: document)
         guard let data = document.dataRepresentation() else { throw PDFoundryError.nothingToSave }
         return data
@@ -50,7 +51,7 @@ enum WelcomeGuide {
         draw("Read, merge, edit and sign PDF documents.", size: 17, color: UIColor(white: 1, alpha: 0.8), y: 112, height: 30)
 
         let sections: [(String, String)] = [
-            ("Open", "In Documents, tap + for Open from Files, Scan Document or Create from Photos. Press and hold a document to pin, rename, duplicate, share or delete it."),
+            ("Open", "In Documents, tap + for Open from Files, Scan Document or Create from Photos. Tap … on a document to pin, rename, duplicate, share or delete it."),
             ("Read", "Tap the magnifying glass to search, or the page counter to go to a page. The … menu has Contents, Document Info, Make Searchable, Page Numbers, Watermark, Protect with Password and Revert to Original."),
             ("Markup", "Highlight, underline or strike through text, type, draw, add shapes and comments, or redact."),
             ("Fill & Sign", "Add a signature, initials, text, the date, a check or a cross. Tap a form field to fill it in."),
@@ -95,8 +96,20 @@ enum WelcomeGuide {
         line(x: 56, width: 280)
         draw("Signature", size: 12, color: .darkGray, y: 520, height: 18)
         line(x: 376, width: 180)
+        // PDFKit draws nothing for an empty signature field.
+        fieldColor.setFill()
+        UIRectFill(CGRect(x: 56, y: signatureTop, width: 280, height: signatureHeight))
+        draw("A signature field: tap it to sign.", size: 12, color: .darkGray, y: signatureTop - 20, height: 18)
         draw("Date", size: 12, color: .darkGray, x: 376, y: 520, height: 18)
+        draw("Links", size: 18, weight: .semibold, color: ember, y: linksTop - 32, height: 24)
+        for (index, title) in linkTitles.enumerated() {
+            draw(title, size: 16, color: UIColor(red: 0.05, green: 0.2, blue: 0.62, alpha: 1), y: linksTop + CGFloat(index) * linkHeight, height: 24)
+        }
     }
+
+    private static let signatureTop: CGFloat = 420, signatureHeight: CGFloat = 90
+    private static let linksTop: CGFloat = 620, linkHeight: CGFloat = 32
+    private static let linkTitles = ["Go to the first page", "Open the PDFoundry website"]
 
     /// A picture of a page, as a scanner makes it: its words are not text until Make Searchable has read them.
     private static func scan() {
@@ -121,7 +134,7 @@ enum WelcomeGuide {
             let annotation = PDFAnnotation(bounds: bounds, forType: .widget, withProperties: nil)
             annotation.widgetFieldType = type
             annotation.fieldName = name
-            annotation.backgroundColor = UIColor(red: 0.93, green: 0.95, blue: 0.99, alpha: 1)
+            annotation.backgroundColor = fieldColor
             let border = PDFBorder()
             border.lineWidth = 1
             annotation.border = border
@@ -139,7 +152,22 @@ enum WelcomeGuide {
         tried.widgetControlType = .checkBoxControl
         tried.buttonWidgetStateString = "Yes"
         tried.buttonWidgetState = .offState
-        return [name, city, tried]
+        let signature = field("Signature", .signature, x: 56, top: signatureTop, width: 280, height: signatureHeight)
+        return [name, city, tried, signature]
+    }
+
+    /// One link to a page of the guide, one to the web.
+    private static func links(to first: PDFPage?) -> [PDFAnnotation] {
+        linkTitles.indices.map { index in
+            let bounds = CGRect(x: 56, y: page.height - linksTop - CGFloat(index) * linkHeight - 26, width: 260, height: linkHeight - 2)
+            let link = PDFAnnotation(bounds: bounds, forType: .link, withProperties: nil)
+            if index == 0, let first {
+                link.action = PDFActionGoTo(destination: PDFDestination(page: first, at: CGPoint(x: 0, y: page.height)))
+            } else {
+                link.url = AppInfo.website
+            }
+            return link
+        }
     }
 
     private static func outline(of document: PDFDocument) -> PDFOutline {

@@ -224,45 +224,65 @@ struct LibraryView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            if !isSelecting {
-                Button("Open", systemImage: "doc.text") { store.path.append(item.url) }
-                if store.isPinned(item) {
-                    Button("Unpin", systemImage: "pin.slash") { store.unpin(item) }
-                } else {
-                    Button("Pin", systemImage: "pin") { store.pin(item) }
-                }
-                if item.isExternal {
-                    // A file that lives elsewhere: it is renamed, shared and deleted in the Files app.
-                    Button("Save a Copy in PDFoundry", systemImage: "square.and.arrow.down") {
-                        perform { try await store.saveCopy(of: item) }
-                    }
-                } else {
-                    Button("Rename", systemImage: "pencil") {
-                        renameText = item.name
-                        renameTarget = item
-                    }
-                    Button("Duplicate", systemImage: "plus.square.on.square") {
-                        perform { try await store.duplicate(item) }
-                    }
-                }
-                Button("Merge with Others", systemImage: "arrow.triangle.merge") {
-                    isSelecting = true
-                    selection = [item.url]
-                }
-                if item.isExternal {
-                    Divider()
-                    Button("Remove from PDFoundry", systemImage: "minus.circle") {
-                        Task { await store.forget([item]) }
-                    }
-                } else {
-                    ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
-                    Divider()
-                    Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = [item] }
-                }
-            }
+            if !isSelecting { actions(for: item) }
         }
         .accessibilityLabel([item.name, store.isPinned(item) ? "Pinned" : nil, item.detail, item.place].compactMap(\.self).joined(separator: ", "))
         .accessibilityAddTraits(selection.contains(item.url) ? .isSelected : [])
+        .overlay(alignment: .bottomTrailing) {
+            // Beside the document, not in its button, so each takes its own taps.
+            if !isSelecting {
+                Menu {
+                    actions(for: item)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 17, weight: .semibold))
+                        .padding(6)
+                        .frame(width: DocumentCell.menuWidth, height: 44, alignment: .bottomTrailing)
+                        .contentShape(.rect)
+                }
+                .tint(.primary)
+                .accessibilityLabel("Actions for \(item.name)")
+            }
+        }
+    }
+
+    /// What can be done with a document: in the menu of its ... button, and when it is pressed and held.
+    @ViewBuilder
+    private func actions(for item: PDFItem) -> some View {
+        Button("Open", systemImage: "doc.text") { store.path.append(item.url) }
+        if store.isPinned(item) {
+            Button("Unpin", systemImage: "pin.slash") { store.unpin(item) }
+        } else {
+            Button("Pin", systemImage: "pin") { store.pin(item) }
+        }
+        if item.isExternal {
+            // A file that lives elsewhere: it is renamed, shared and deleted in the Files app.
+            Button("Save a Copy in PDFoundry", systemImage: "square.and.arrow.down") {
+                perform { try await store.saveCopy(of: item) }
+            }
+        } else {
+            Button("Rename", systemImage: "pencil") {
+                renameText = item.name
+                renameTarget = item
+            }
+            Button("Duplicate", systemImage: "plus.square.on.square") {
+                perform { try await store.duplicate(item) }
+            }
+        }
+        Button("Merge with Others", systemImage: "arrow.triangle.merge") {
+            isSelecting = true
+            selection = [item.url]
+        }
+        if item.isExternal {
+            Divider()
+            Button("Remove from PDFoundry", systemImage: "minus.circle") {
+                Task { await store.forget([item]) }
+            }
+        } else {
+            ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = [item] }
+        }
     }
 
     // MARK: Toolbar
@@ -398,6 +418,9 @@ struct DocumentCell: View {
     let isSelected: Bool
     var isPinned = false
 
+    /// Kept free at the bottom right for the ... button.
+    static let menuWidth: CGFloat = 44
+
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -457,14 +480,16 @@ struct DocumentCell: View {
             Text(item.detail)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .padding(.trailing, isSelecting ? 0 : Self.menuWidth)
             if let location = item.place {
                 Label(location, systemImage: "folder")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                    .padding(.trailing, isSelecting ? 0 : Self.menuWidth)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 }
 

@@ -80,22 +80,26 @@ struct SelectionOverlay: View {
     private func menu(for selected: AnnotationSelection) -> some View {
         HStack(spacing: 0) {
             if selected.isComment {
-                Button("Open") { onOpenComment(selected.annotation) }
-                    .padding(.horizontal, 14)
+                Button { onOpenComment(selected.annotation) } label: { title("Open") }
                 Divider().frame(height: 22)
             }
             if selected.typed != nil {
-                Button("Edit") { onEditText(selected) }
-                    .padding(.horizontal, 14)
+                Button { onEditText(selected) } label: { title("Edit") }
                 Divider().frame(height: 22)
             }
-            Button("Delete", role: .destructive) { model.deleteSelectedAnnotation() }
+            Button(role: .destructive) { model.deleteSelectedAnnotation() } label: { title("Delete") }
                 .keyboardShortcut(.delete, modifiers: [])
-                .padding(.horizontal, 14)
         }
-        .font(.subheadline.weight(.medium))
-        .padding(.vertical, 9)
         .glassEffect(.regular, in: .capsule)
+    }
+
+    /// The whole part of the capsule reacts, not only the word.
+    private func title(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
     }
 
     private func point(of corner: Corner, in rect: CGRect) -> CGPoint {

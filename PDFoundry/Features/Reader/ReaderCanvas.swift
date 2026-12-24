@@ -348,7 +348,7 @@ struct DrawingCanvas: UIViewRepresentable {
         canvas.overrideUserInterfaceStyle = .light
         canvas.tool = PKInkingTool(.pen, color: .black, width: 3)
         canvas.delegate = context.coordinator
-        canvas.onFirstLayout = { [weak coordinator = context.coordinator] in coordinator?.attach($0) }
+        canvas.onNewSize = { [weak coordinator = context.coordinator] in coordinator?.sizeChanged(of: $0) }
         model.strokeUndo = canvas.strokes
 
         let picker = context.coordinator.toolPicker
@@ -371,15 +371,17 @@ struct DrawingCanvas: UIViewRepresentable {
     /// A canvas with its own Undo history, which ends with it.
     final class StrokeCanvas: PKCanvasView {
         let strokes = UndoManager()
-        var onFirstLayout: ((StrokeCanvas) -> Void)?
+        /// Told after the first layout, and after each one that changed the size (the phone was turned, a window resized).
+        var onNewSize: ((StrokeCanvas) -> Void)?
+        private var size = CGSize.zero
 
         override var undoManager: UndoManager? { strokes }
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            guard !bounds.isEmpty, let attach = onFirstLayout else { return }
-            onFirstLayout = nil
-            attach(self)
+            guard !bounds.isEmpty, bounds.size != size else { return }
+            size = bounds.size
+            onNewSize?(self)
         }
     }
 
@@ -399,12 +401,54 @@ struct DrawingCanvas: UIViewRepresentable {
 
         private var start: Start?
         private var isFollowing = false
+        /// Set once the size has changed: from then on the page view may fit the page to its width again.
+        private weak var canvas: StrokeCanvas?
 
         init(model: ReaderModel) {
             self.model = model
         }
 
-        func attach(_ canvas: StrokeCanvas) {
+        func sizeChanged(of canvas: StrokeCanvas) {
+            guard start != nil else {
+                attach(canvas)
+                NotificationCenter.default.addObserver(self, selector: #selector(pageViewScaled), name: .PDFViewScaleChanged, object: model.pdfView)
+                return
+            }
+            self.canvas = canvas
+            // After this layout pass, when the page view has its new size too.
+            DispatchQueue.main.async { [self] in align(canvas) }
+        }
+
+        /// The page view fits the page to its new width in a layout pass of its own.
+        @objc private func pageViewScaled() {
+            guard !isFollowing, let canvas else { return }
+            // Not under the fingers: `settle` follows when they are lifted.
+            DispatchQueue.main.async { [self] in if !canvas.isTracking, !canvas.isZooming { align(canvas) } }
+        }
+
+        /// The strokes go where the page view, laid out anew, has the page. `start` stays: it says where the page is among the
+        /// strokes, which nothing changes.
+        private func align(_ canvas: UIScrollView) {
+            guard !isFollowing, let start, let view = model.pdfView, let scroll = PDFKitView.Coordinator.scrollView(in: view) else { return }
+            isFollowing = true
+            defer { isFollowing = false }
+            view.layoutIfNeeded()
+            let zoom = view.scaleFactor / start.scale
+            canvas.minimumZoomScale = min(1, zoom, view.scaleFactorForSizeToFit / start.scale)
+            canvas.maximumZoomScale = max(1, zoom, view.maxScaleFactor / start.scale)
+            canvas.zoomScale = zoom
+            canvas.contentSize = scroll.contentSize
+            let now = view.convert(start.pagePoint, from: start.page)
+            let offset = CGPoint(x: start.canvasPoint.x * zoom - now.x, y: start.canvasPoint.y * zoom - now.y)
+            // The margins beside the pages have changed, so the canvas scrolls from and to other places than the page view.
+            let shift = CGPoint(x: offset.x - scroll.contentOffset.x, y: offset.y - scroll.contentOffset.y)
+            let inset = scroll.adjustedContentInset
+            canvas.contentInset = UIEdgeInsets(top: inset.top - shift.y, left: inset.left - shift.x, bottom: inset.bottom + shift.y, right: inset.right + shift.x)
+            canvas.contentOffset = offset
+            updateTransform(canvas)
+        }
+
+        private func attach(_ canvas: StrokeCanvas) {
             guard let view = model.pdfView, let scroll = PDFKitView.Coordinator.scrollView(in: view), let page = view.currentPage else { return }
             let point = page.bounds(for: .cropBox).origin
             let shown = view.convert(point, from: page)
@@ -628,11 +672,16 @@ struct PlacementOverlay: View {
                 }
             }
             .coordinateSpace(.named(Self.space))
-            .onAppear {
-                // The bars cover the top and bottom of the screen.
-                model.layPlacement(in: proxy.size, insets: UIEdgeInsets(top: min(120, proxy.size.height * 0.15), left: 0, bottom: min(60, proxy.size.height * 0.1), right: 0))
+            .onAppear { model.layPlacement(in: proxy.size, insets: Self.insets(proxy.size)) }
+            .onChange(of: proxy.size) { _, size in
+                model.keepPlacement(inside: CGRect(origin: .zero, size: size).inset(by: Self.insets(size)))
             }
         }
+    }
+
+    /// The bars cover the top and bottom of the screen.
+    private static func insets(_ size: CGSize) -> UIEdgeInsets {
+        UIEdgeInsets(top: min(120, size.height * 0.15), left: 0, bottom: min(60, size.height * 0.1), right: 0)
     }
 
     private var spokenName: String {
@@ -661,6 +710,7 @@ struct PlacementOverlay: View {
         DragGesture(coordinateSpace: .named(Self.space))
             .onChanged { value in
                 let start = dragStart ?? placement.rect
+                if dragStart == nil { model.placementMovedByHand() }
                 dragStart = start
                 var rect = start.offsetBy(dx: value.translation.width, dy: value.translation.height)
                 rect.origin.x = min(max(rect.origin.x, 0), max(0, size.width - rect.width))
@@ -674,6 +724,7 @@ struct PlacementOverlay: View {
         DragGesture(coordinateSpace: .named(Self.space))
             .onChanged { value in
                 let start = resizeStart ?? placement.rect
+                if resizeStart == nil { model.placementMovedByHand() }
                 resizeStart = start
                 let smallest = min(start.width, max(6, 6 * placement.aspect))
                 let width = min(max(smallest, start.width + value.translation.width), max(smallest, size.width - start.minX))

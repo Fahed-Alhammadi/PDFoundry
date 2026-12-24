@@ -327,12 +327,15 @@ struct ReaderView: View {
         store.stay()
     }
 
+    /// Whether the document can be changed; if not, the reader says why.
+    private func mayChange() -> Bool {
+        if !model.canEdit { model.show(hint: "This document's owner doesn't allow changes, so it's read-only.", for: .seconds(4)) }
+        return model.canEdit
+    }
+
     /// Opens a tool on the document. A document that can't be changed shows the read-only notice instead.
     private func open(_ tool: ReaderTool) {
-        guard model.canEdit else {
-            model.show(hint: "This document's owner doesn't allow changes, so it's read-only.", for: .seconds(4))
-            return
-        }
+        guard mayChange() else { return }
         if tool == .redact {
             model.beginRedaction()
         } else {
@@ -663,21 +666,24 @@ struct ReaderView: View {
                 }
                 Button("Contents", systemImage: "list.bullet.indent") { showContents = true }
                 Button("Document Info", systemImage: "info.circle") { showInfo = true }
-                if model.canEdit {
-                    Divider()
-                    Button("Make Searchable", systemImage: "text.viewfinder") { open(.makeSearchable) }
-                    Button("Page Numbers", systemImage: "number") { open(.pageNumbers) }
-                    Button("Watermark", systemImage: "seal") { open(.watermark) }
-                    Divider()
-                    if model.isProtected {
-                        Button("Remove Password", systemImage: "lock.open") { if !model.askAboutRedactions(before: .removePassword) { askToRemovePassword = true } }
-                    } else {
-                        Button("Protect with Password", systemImage: "lock") { showProtect = true }
+                // In a read-only document these stay listed, and say why they can't be used.
+                Divider()
+                Button("Make Searchable", systemImage: "text.viewfinder") { open(.makeSearchable) }
+                Button("Page Numbers", systemImage: "number") { open(.pageNumbers) }
+                Button("Watermark", systemImage: "seal") { open(.watermark) }
+                Divider()
+                if model.isProtected {
+                    Button("Remove Password", systemImage: "lock.open") {
+                        if mayChange(), !model.askAboutRedactions(before: .removePassword) { askToRemovePassword = true }
                     }
-                    Divider()
-                    Button("Revert to Original", systemImage: "arrow.uturn.backward.circle", role: .destructive) { if !model.askAboutRedactions(before: .revert) { askToRevert = true } }
-                        .disabled(!model.canRevert)
+                } else {
+                    Button("Protect with Password", systemImage: "lock") { if mayChange() { showProtect = true } }
                 }
+                Divider()
+                Button("Revert to Original", systemImage: "arrow.uturn.backward.circle", role: .destructive) {
+                    if mayChange(), !model.askAboutRedactions(before: .revert) { askToRevert = true }
+                }
+                .disabled(model.canEdit && !model.canRevert)
             }
         }
     }

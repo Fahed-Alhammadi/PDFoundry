@@ -2,6 +2,17 @@
 
 PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS), Android, and desktop (macOS, Windows and Linux). Newest first.
 
+## iOS 1.1.0 TestFlight build (2026-12-24, second build)
+
+iPhone and iPad
+
+- Fixed: when you turned the phone, or resized the window on an iPad, while drawing, the drawing was saved in the wrong place, even on another page. **Undo** removed it.
+- A signature, text or mark you are placing stays on the screen when you turn the phone.
+- Each document has a **…** button with Open, Pin, Rename, Duplicate, Merge with Others, Share and Delete. Until now they were only behind press and hold.
+- In a read-only PDF, the tools of the **…** menu stay listed and say why they can't be used.
+- The welcome document has a signature field and links to try. It is added once to installs that have the earlier one.
+- The warning about a forgotten password is easier to read, **Use Signature** fits on a phone held sideways, the buttons over a selected mark are larger, and VoiceOver reads the messages in **Pages**.
+
 ## Android 1.4.1, iOS 1.1.0 TestFlight build (2026-12-24)
 
 Android

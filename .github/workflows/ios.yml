@@ -58,6 +58,9 @@ jobs:
           brew install xcodegen
           xcodegen generate
       - name: Build and test
+        env:
+          # xcodebuild hands this to the tests as CI.
+          TEST_RUNNER_CI: "1"
         run: |
           xcodebuild test \
             -project PDFoundry.xcodeproj \

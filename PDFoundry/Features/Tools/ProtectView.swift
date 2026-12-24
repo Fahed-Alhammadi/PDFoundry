@@ -79,7 +79,7 @@ struct ProtectSheet: View {
                         Text(errorMessage).foregroundStyle(.red)
                     }
                     Label(ProtectForm.warning, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                 }
             }
         }
