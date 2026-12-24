@@ -28,6 +28,9 @@ final class QuickTests: XCTestCase {
         field.typeText("\(number)")
         tap("Go")
         XCTAssertTrue(app.buttons["Page \(number) of 4"].firstMatch.waitForExistence(timeout: 10))
+        // The sheet and its keyboard are still going away.
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+        sleep(1)
     }
 
     /// The sheet is only as high as its field and the line under it, which the keyboard doesn't cover.
@@ -119,5 +122,80 @@ final class QuickTests: XCTestCase {
         for _ in 0..<3 where link.frame.minY > window.frame.height * 0.75 { window.swipeUp(velocity: .slow) }
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2)).tap()
         XCTAssertTrue(app.buttons["Page 1 of 4"].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    /// The QUICK TEST of the review notes, in its order. A step that names a button which isn't there fails here first.
+    @MainActor func testTheReviewNotesStepByStep() throws {
+        let window = app.windows.firstMatch
+        func point(_ element: XCUIElement, _ dx: CGFloat, _ dy: CGFloat) -> XCUICoordinate {
+            window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: element.frame.minX + dx, dy: element.frame.midY + dy))
+        }
+        func text(_ start: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+        }
+        // 1. Make Searchable, then search, then close the search.
+        tap("More")
+        tap("Make Searchable")
+        tap("Start")
+        let added = app.staticTexts["Text was added to 1 page."].firstMatch
+        if !added.waitForExistence(timeout: 30) { throw XCTSkip("Text recognition does not run on this machine") }
+        tap("Done")
+        tap("Search")
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10) || app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        app.typeText("lighthouse")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '1 of 1'")).firstMatch.waitForExistence(timeout: 10)
+            || app.buttons["Next Result"].firstMatch.isEnabled)
+        tap("Close")
+
+        // 2. Page 2: highlight, then redact.
+        goToPage(2)
+        tap("Markup")
+        tap("Highlight")
+        tap("Yellow")
+        let sentence = text("Tap Markup, then Highlight")
+        XCTAssertTrue(sentence.waitForExistence(timeout: 10))
+        point(sentence, 5, 0).press(forDuration: 0.05, thenDragTo: point(sentence, 200, 0))
+        tap("Done")
+        tap("Redact")
+        let number = text("Made-up account number")
+        XCTAssertTrue(number.waitForExistence(timeout: 10))
+        point(number, -5, -12).press(forDuration: 0.05, thenDragTo: point(number, 200, 12))
+        tap("Apply (1)")
+        sleep(1)
+        app.alerts.buttons["Apply"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Apply (1)"].firstMatch.waitForNonExistence(timeout: 10))
+        tap("Done")
+
+        // 3. Page 3: fill in, sign, follow a link.
+        goToPage(3)
+        // The box to tick, not a text field: the test can't type into PDFKit's field editor.
+        let box = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'I have tried the form' AND value == '0'")).firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        box.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'I have tried the form' AND value == '1'")).firstMatch
+            .waitForExistence(timeout: 10))
+        tap("Fill & Sign")
+        tap("Signature")
+        let line = app.staticTexts["Sign above the line"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 10))
+        sleep(1)
+        point(line, -20, -70).press(forDuration: 0.05, thenDragTo: point(line, 110, -40))
+        tap("Use Signature")
+        tap("Place")
+        XCTAssertTrue(app.buttons["Undo"].firstMatch.waitForExistence(timeout: 10))
+        tap("Done")
+        let link = app.links["Go to the first page"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        link.tap()
+        XCTAssertTrue(app.buttons["Page 1 of 4"].firstMatch.waitForExistence(timeout: 10))
+
+        // 4. Duplicate the sample, then merge.
+        tap("Documents")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for Welcome to PDFoundry'")).firstMatch.tap()
+        tap("Duplicate")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Welcome to PDFoundry copy'")).firstMatch.waitForExistence(timeout: 10))
+        tap("Tools")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Merge PDFs'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Open from Files"].firstMatch.waitForExistence(timeout: 10))
     }
 }

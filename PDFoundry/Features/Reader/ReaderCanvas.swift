@@ -422,7 +422,8 @@ struct DrawingCanvas: UIViewRepresentable {
         /// The page view fits the page to its new width in a layout pass of its own.
         @objc private func pageViewScaled() {
             guard !isFollowing, let canvas else { return }
-            DispatchQueue.main.async { [self] in align(canvas) }
+            // Not under the fingers: `settle` follows when they are lifted.
+            DispatchQueue.main.async { [self] in if !canvas.isTracking, !canvas.isZooming { align(canvas) } }
         }
 
         /// The strokes go where the page view, laid out anew, has the page. `start` stays: it says where the page is among the
@@ -709,6 +710,7 @@ struct PlacementOverlay: View {
         DragGesture(coordinateSpace: .named(Self.space))
             .onChanged { value in
                 let start = dragStart ?? placement.rect
+                if dragStart == nil { model.placementMovedByHand() }
                 dragStart = start
                 var rect = start.offsetBy(dx: value.translation.width, dy: value.translation.height)
                 rect.origin.x = min(max(rect.origin.x, 0), max(0, size.width - rect.width))
@@ -722,6 +724,7 @@ struct PlacementOverlay: View {
         DragGesture(coordinateSpace: .named(Self.space))
             .onChanged { value in
                 let start = resizeStart ?? placement.rect
+                if resizeStart == nil { model.placementMovedByHand() }
                 resizeStart = start
                 let smallest = min(start.width, max(6, 6 * placement.aspect))
                 let width = min(max(smallest, start.width + value.translation.width), max(smallest, size.width - start.minX))

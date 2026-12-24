@@ -92,4 +92,25 @@ struct RotationTests {
         model.keepPlacement(inside: area)
         #expect(model.placement?.rect == rect, "what is on the screen stays where it is")
     }
+
+    @Test func aLargeItemFitsTheTurnedScreenAndThenStaysWhereItIsPut() async throws {
+        let url = try MarkupFixture.write(MarkupFixture.textPDF(["One"]), named: "Large.pdf", in: folder)
+        let (model, view) = await MarkupFixture.open(url)
+        model.beginPlacing(signature: MarkupFixture.signature)
+        model.layPlacement(in: Self.portrait)
+        let aspect = try #require(model.placement?.aspect)
+        model.placement?.rect = CGRect(x: 20, y: 300, width: 800 * aspect, height: 800)
+        let area = CGRect(origin: .zero, size: Self.landscape).insetBy(dx: 0, dy: 60)
+        model.keepPlacement(inside: area)
+        let rect = try #require(model.placement?.rect)
+        #expect(area.insetBy(dx: -0.5, dy: -0.5).contains(rect) && abs(rect.width / rect.height - aspect) < 0.01, "\(rect)")
+
+        // Put at the very bottom by hand, then the page is zoomed: it stays around the same point.
+        model.placementMovedByHand()
+        model.placement?.rect.origin.y = 390
+        let middle = try #require(model.placement?.rect).midY
+        view.scaleFactor *= 1.2
+        model.viewportTick += 1
+        #expect(abs(try #require(model.placement?.rect).midY - middle) < 0.5)
+    }
 }

@@ -680,8 +680,10 @@ struct ReaderView: View {
                     Button("Protect with Password", systemImage: "lock") { if mayChange() { showProtect = true } }
                 }
                 Divider()
-                Button("Revert to Original", systemImage: "arrow.uturn.backward.circle", role: .destructive) { if !model.askAboutRedactions(before: .revert) { askToRevert = true } }
-                    .disabled(!model.canRevert)
+                Button("Revert to Original", systemImage: "arrow.uturn.backward.circle", role: .destructive) {
+                    if mayChange(), !model.askAboutRedactions(before: .revert) { askToRevert = true }
+                }
+                .disabled(model.canEdit && !model.canRevert)
             }
         }
     }

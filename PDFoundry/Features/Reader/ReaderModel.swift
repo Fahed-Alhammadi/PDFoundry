@@ -486,7 +486,7 @@ final class ReaderModel {
         (pdfView?.convert(CGRect(x: 0, y: 0, width: 100, height: 100), from: page).width ?? 100) / 100
     }
 
-    /// What the item to place is kept in, once the screen has turned while placing it.
+    /// What the item to place is kept in, from the moment the screen turns until the page was fitted to it.
     @ObservationIgnored private var placementArea: CGRect?
 
     /// Puts the item to place in the middle of what is seen of the page, beside the last one. `size` is the page view's.
@@ -508,12 +508,16 @@ final class ReaderModel {
         self.placement?.scale = scale
     }
 
-    /// The screen was turned or the window resized: an item that would be outside `area` moves into it, as large as it is.
+    /// The screen was turned or the window resized: an item that would be outside `area` moves into it, and one too large for it
+    /// gets smaller, so the handle that resizes it stays in reach.
     func keepPlacement(inside area: CGRect) {
         placementArea = area
         guard let rect = placement?.rect, !rect.isEmpty, !area.isEmpty else { return }
-        placement?.rect.origin = CGPoint(x: max(area.minX, min(rect.minX, area.maxX - rect.width)), y: max(area.minY, min(rect.minY, area.maxY - rect.height)))
+        placement?.rect = Self.kept(rect, inside: area, keepsShape: true)
     }
+
+    /// From here on the item stays where the user puts it, however the page is zoomed.
+    func placementMovedByHand() { placementArea = nil }
 
     /// The page view was zoomed: the item to place keeps its size on the page.
     private func rescalePlacement() {
@@ -524,7 +528,10 @@ final class ReaderModel {
         self.placement?.rect = CGRect(x: placement.rect.midX - size.width / 2, y: placement.rect.midY - size.height / 2, width: size.width, height: size.height)
         self.placement?.scale = now
         // The page view fits the page to a turned screen after the screen has turned.
-        if let placementArea { keepPlacement(inside: placementArea) }
+        if let placementArea {
+            keepPlacement(inside: placementArea)
+            self.placementArea = nil
+        }
     }
 
     /// Moves the item to place by `delta` screen points, or makes it `factor` times as large around its middle, within `size`.
