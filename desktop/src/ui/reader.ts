@@ -166,8 +166,9 @@ export class Reader {
   private pendingFields = 0;
   /** Opened with an owner password that is not the open password: the next save sets the open password to it. */
   private passwordNote = false;
-  /** The form widgets on each painted page, by pdf.js id. */
-  private widgets = new Map<string, Widget>();
+  // The field behind each input on screen, and the document it was drawn from. Kept with the input itself, so that
+  // typing also counts in the moment before a page is drawn again.
+  private readonly inputs = new WeakMap<Element, { widget: Widget; doc: PDFDocumentProxy }>();
   /** The document's signature fields (drawn over the page as "Sign here" boxes). */
   private signatureFields: Promise<FieldInfo[]> | null = null;
   /** A share of the page's size in points, or fitted: the widest page to the window's width, or the whole page. */
@@ -477,7 +478,6 @@ export class Reader {
     this.passwordNote = false;
     this.typing = false;
     this.stale = false;
-    this.widgets.clear();
     this.signatureFields = null;
     void this.doc?.loadingTask.destroy();
     this.doc = null;
@@ -1267,7 +1267,6 @@ export class Reader {
     this.sizes = sizes;
     this.stale = false;
     this.typing = false; // the inputs are drawn again from the bytes
-    this.widgets.clear();
     this.signatureFields = null;
     this.layout(true);
     this.drawPanel();
@@ -2355,7 +2354,10 @@ export class Reader {
     const signing = (await (this.signatureFields ??= pdf.fields(this.bytes).then((all) => all.filter((f) => f.kind === 'signature' && !f.readOnly)).catch(() => [])))
       .filter((f) => f.page === index);
     if (doc !== this.doc || !after.isConnected) return;
-    for (const widget of widgets) this.widgets.set(widget.id, widget);
+    for (const el of layer.querySelectorAll('[data-element-id]')) {
+      const widget = widgets.find((w) => w.id === el.getAttribute('data-element-id'));
+      if (widget) this.inputs.set(el, { widget, doc });
+    }
     const typed = this.typing && this.typingIn && page.contains(this.typingIn) ? this.typingIn : null;
     const focused = typed === document.activeElement;
     // Taking the field away counts as leaving it in some web views, which would end the typing.
@@ -2409,9 +2411,9 @@ export class Reader {
   /** A pdf.js form input changed: its value is written into the document's field (an Undo step; saved on Save). */
   private fieldChanged(target: EventTarget | null): void {
     const input = target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-    const id = input?.closest?.('.annotationLayer') ? input.getAttribute('data-element-id') : null;
-    const widget = id ? this.widgets.get(id) : undefined;
-    if (!widget || !this.editable || widget.readOnly) return;
+    const drawn = input?.closest?.('.annotationLayer') ? this.inputs.get(input) : undefined;
+    if (!drawn || !this.editable || drawn.widget.readOnly) return;
+    const { widget, doc } = drawn;
     let value: FieldValue;
     if (input instanceof HTMLSelectElement) {
       const chosen = [...input.selectedOptions].map((o) => o.value); // export values: what the form stores
@@ -2426,17 +2428,17 @@ export class Reader {
     this.typing = false;
     this.pendingFields++;
     this.report();
-    this.fieldWork = this.fieldWork.then(() => this.writeField(name, value, size, !!widget.multiLine)).finally(() => {
+    this.fieldWork = this.fieldWork.then(() => this.writeField(name, value, size, !!widget.multiLine, doc)).finally(() => {
       this.pendingFields--;
       this.report();
     });
   }
 
-  private async writeField(name: string, value: FieldValue, size: { width: number; height: number }, multiline: boolean): Promise<void> {
-    const [file, doc] = [this.file, this.doc];
+  private async writeField(name: string, value: FieldValue, size: { width: number; height: number }, multiline: boolean, doc: PDFDocumentProxy): Promise<void> {
+    const { file } = this;
     await this.idle(); // after any change under way
     if (!this.doc || file !== this.file) return; // closed meanwhile
-    // Redrawn meanwhile (another change came first): its inputs don't show this value, so redraw once it is written.
+    // Drawn from an older version (another change came first): the new inputs don't show this value, so redraw once it is written.
     const quiet = doc === this.doc;
     let written = false;
     if (this.busy) toast('That field couldn’t be changed because PDFoundry was busy. Please try again.', true);

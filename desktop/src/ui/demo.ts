@@ -1497,6 +1497,21 @@ async function fillSignTest(check: Check, app: App): Promise<void> {
   check('a typed form field is saved as a field with its value', saved.getForm().getTextField('name').getText() === 'Ada Lovelace' && !app.reader.dirty
     && JSON.stringify(kept) === '["agree","arabic","name"]', JSON.stringify({ kept, dirty: app.reader.dirty }));
 
+  // Typed in the moment after another change, while the page is still to be drawn again: saved, and shown.
+  const beforeUndo = app.reader.data;
+  const oldInput = input('name');
+  clickButton(dock, 'Undo');
+  while (app.reader.data === beforeUndo) await new Promise((r) => setTimeout(r, 0));
+  const inTheGap = oldInput.isConnected;
+  typeInto(oldInput, 'Grace Hopper', true);
+  await app.reader.save();
+  const gapSaved = (await PDFDocument.load(await dev.read(file))).getForm().getTextField('name').getText();
+  await until(() => input('name') !== oldInput && input('name')?.value === 'Grace Hopper', 'the field with the new text');
+  check('text typed before the page is drawn again is saved and shown', inTheGap && gapSaved === 'Grace Hopper' && !app.reader.dirty, JSON.stringify({ inTheGap, gapSaved, dirty: app.reader.dirty }));
+  typeInto(input('name'), 'Ada Lovelace', true);
+  await app.reader.settle();
+  await app.reader.save();
+
   // Arabic in a field: the value is the text itself, and the field shows it (drawn by the window).
   const arabic = 'مرحبا بالعالم';
   const box = await fieldRect('arabic');
