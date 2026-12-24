@@ -817,7 +817,7 @@ function checkBox(field: PDFCheckBox, value: string): void {
   let at = exports.length === widgets.length ? exports.findIndex((e) => e.decodeText() === value) : -1;
   if (at < 0) at = states.findIndex((state) => state?.decodeText() === value);
   const chosen = states[at];
-  if (!chosen) return field.check();
+  if (!chosen) return value === 'false' ? field.uncheck() : field.check(); // no box is called that: just on or off
   field.acroField.dict.set(PDFName.of('V'), chosen);
   widgets.forEach((widget, i) => widget.setAppearanceState(states[i] === chosen ? chosen : PDFName.of('Off')));
 }
@@ -851,8 +851,8 @@ export async function fillFields(bytes: Uint8Array, values: Record<string, Field
         if (images[name] && text !== '') field.setImage(await doc.embedPng(images[name]));
         else if (text !== '' && !canEncode(text)) throw new PdfError('This text needs to be drawn by the window first.');
       } else if (field instanceof PDFCheckBox) {
-        if (value === true || value === 'true') field.check();
-        else if (value === false || value === '' || value === 'false') field.uncheck();
+        if (value === true) field.check();
+        else if (value === false || value === '') field.uncheck();
         else checkBox(field, String(value));
       } else if (field instanceof PDFRadioGroup) {
         if (value === '' || value === false) field.clear();

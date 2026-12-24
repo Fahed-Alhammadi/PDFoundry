@@ -17,7 +17,7 @@ import { HIGHLIGHT_COLOURS, MARK_RED, SHAPE_COLOURS, SHAPE_NAMES, modeBar } from
 import type { ShapeTool, TextTool, ToolMode } from './modebar.ts';
 import { organizer } from './organizer.ts';
 import { alreadyProtected, passwordTitle, protectSheet } from './protect.ts';
-import { PasswordNeeded, annotationAt, linkTarget, openPdf, pageLinks, pageSizes, renderFormLayer, renderPage, renderTextLayer, search, searchPage, within } from './pdfview.ts';
+import { PasswordNeeded, annotationAt, linkTarget, openPdf, pageLinks, pageSizes, renderFormLayer, renderPage, renderTextLayer, search, searchPage, within, sameRadio } from './pdfview.ts';
 import { infoSheet } from './info.ts';
 import { readOutline } from '../core/outline.ts';
 import type { OutlineEntry } from '../core/outline.ts';
@@ -2430,6 +2430,7 @@ export class Reader {
     else if (input instanceof HTMLInputElement && input.type === 'radio') {
       if (!input.checked) return; // the button that was turned off: the one turned on reports the choice
       value = widget.buttonValue ?? '';
+      if (widget.buttonValue != null) void sameRadio(doc, widget.fieldName, widget.buttonValue).catch(() => {});
     } else value = input.value;
     const name = widget.fieldName;
     const size = { width: Math.abs(widget.rect[2] - widget.rect[0]), height: Math.abs(widget.rect[3] - widget.rect[1]) };

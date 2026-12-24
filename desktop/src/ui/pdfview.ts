@@ -137,6 +137,9 @@ export async function renderFormLayer(doc: PDFDocumentProxy, index: number, cont
     annotations, page, viewport, linkService: noLinks, renderForms: true, enableScripting: false, hasJSActions: false, fieldObjects,
     imageResourcesPath: new URL('pdfjs/images/', location.href).toString(), downloadManager: null,
   } as unknown as Parameters<typeof layer.render>[0]);
+  for (const { radioButton, fieldName, buttonValue } of widgets as unknown as Widget[]) {
+    if (radioButton && buttonValue != null) await sameRadio(doc, fieldName, buttonValue).catch(() => {});
+  }
   // Those marks are only pictures here: the reader selects and opens them itself (no pdf.js popups or clicks).
   // (The layer takes the canvases it placed out of the map, so they were picked up before it ran.)
   for (const [mark, canvas] of pictures) {
@@ -271,6 +274,18 @@ function displayedBox(viewport: PageViewport, [x1, y1, x2, y2]: number[]): PageR
   const [ax, ay] = viewport.convertToViewportPoint(x1, y1);
   const [bx, by] = viewport.convertToViewportPoint(x2, y2);
   return { x: Math.min(ax, bx) / viewport.width, y: Math.min(ay, by) / viewport.height, width: Math.abs(ax - bx) / viewport.width, height: Math.abs(ay - by) / viewport.height };
+}
+
+/**
+ * The same choice of a radio field elsewhere in the document is on too. (pdf.js turns every other button of the field
+ * off, also one that stands for the same choice, as on a form that repeats its questions.)
+ */
+export async function sameRadio(doc: PDFDocumentProxy, fieldName: string, choice: string): Promise<void> {
+  const all = ((await doc.getFieldObjects())?.get(fieldName) ?? []) as { id: string; exportValues?: string }[];
+  const same = all.filter((button) => button.exportValues === choice);
+  const on = (id: string) => (doc.annotationStorage.getRawValue(id) as { value?: unknown } | undefined)?.value === true;
+  if (!same.some(({ id }) => on(id))) return;
+  for (const { id } of same) if (!on(id)) doc.annotationStorage.setValue(id, { value: true });
 }
 
 /** A link on a page: where it is, and its web or mail address, or its place in this document. */

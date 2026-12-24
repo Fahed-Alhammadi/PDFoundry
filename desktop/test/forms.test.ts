@@ -209,15 +209,16 @@ test('a choice with [export, display] options stores the export value', async ()
 });
 
 test('the ticked box of a field with a box for each answer is the one that is saved', async () => {
-  // Two boxes of one field, Yes and No. With /Opt pdf.js reports the texts "Agree" and "Disagree" instead.
-  for (const opt of [false, true]) {
+  // Two boxes of one field. With /Opt pdf.js reports the texts "Agree" and "Disagree" instead of the names. A box may
+  // also be called "true" or "false", which must not be taken for ticking and clearing.
+  for (const [opt, ...names] of [[false, 'Yes', 'No'], [true, '0', '1'], [false, 'true', 'false'], [false, 'false', 'true']] as const) {
     const doc = await PDFDocument.create();
     const page = doc.addPage([300, 300]);
     const field = doc.getForm().createCheckBox('smoker');
     field.addToPage(page, { x: 20, y: 200 });
     field.addToPage(page, { x: 20, y: 100 });
     const widgets = field.acroField.getWidgets();
-    for (const [i, state] of (opt ? ['0', '1'] : ['Yes', 'No']).entries()) {
+    for (const [i, state] of names.entries()) {
       const normal = widgets[i].dict.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'), PDFDict);
       const [old] = normal.keys().filter((key) => key !== PDFName.of('Off'));
       const drawing = normal.get(old)!;
@@ -229,10 +230,10 @@ test('the ticked box of a field with a box for each answer is the one that is sa
       const saved = (await PDFDocument.load(bytes)).getForm().getCheckBox('smoker').acroField;
       return [saved.dict.lookup(PDFName.of('V'))?.toString(), ...saved.getWidgets().map((w) => w.getAppearanceState()?.toString())];
     };
-    const [yes, no] = opt ? ['0', '1'] : ['Yes', 'No'];
-    const second = await pdf.fillFields(await doc.save(), { smoker: opt ? 'Disagree' : 'No' });
+    const [yes, no] = names;
+    const second = await pdf.fillFields(await doc.save(), { smoker: opt ? 'Disagree' : no });
     assert.deepEqual(await states(second), [`/${no}`, '/Off', `/${no}`]);
-    const first = await pdf.fillFields(second, { smoker: opt ? 'Agree' : 'Yes' });
+    const first = await pdf.fillFields(second, { smoker: opt ? 'Agree' : yes });
     assert.deepEqual(await states(first), [`/${yes}`, `/${yes}`, '/Off']);
     assert.deepEqual(await states(await pdf.fillFields(first, { smoker: false })), ['/Off', '/Off', '/Off']);
   }

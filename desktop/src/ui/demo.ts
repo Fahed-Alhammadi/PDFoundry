@@ -2738,11 +2738,16 @@ async function unusualOrderTest(check: Check, app: App): Promise<void> {
   list.value = 'Yearly';
   for (const type of ['input', 'change']) list.dispatchEvent(new Event(type, { bubbles: true }));
   await reader.settle();
+  // A question whose choices are on two pages: A and B on the first, A again on the last.
+  const choice = (page: number, n = 0) => pageAt(page).querySelectorAll<HTMLInputElement>('.annotationLayer input[name="size"]')[n];
+  choice(0).click();
+  await reader.settle();
   await wait(100);
   reader.scrollToPage(2);
   await until(() => !!field('client', 2) && !!field('plan', 2), 'the fields on the last page');
   const repeated = [field('client', 2)!.value, field<HTMLSelectElement>('plan', 2)!.value];
   check('a field on two pages shows its value on both', JSON.stringify(repeated) === '["Ada Lovelace","Yearly"]', JSON.stringify(repeated));
+  check('a choice that is on two pages is on in both', choice(2).checked && (await value('size')) === 'A', JSON.stringify([choice(2).checked, await value('size')]));
   await reader.save();
   await reader.close();
 
@@ -2827,6 +2832,16 @@ async function repeatedFields(): Promise<Uint8Array> {
     const drawing = normal.get(old)!;
     normal.delete(old);
     normal.set(PDFName.of(['Yes', 'No'][i]), drawing);
+  });
+  const size = form.createRadioGroup('size');
+  for (const [name, page, y] of [['A', 0, 560], ['B', 0, 530], ['C', 2, 560]] as const) size.addOptionToPage(name, pages[page], { x: 72, y, width: 18, height: 18 });
+  size.acroField.dict.delete(PDFName.of('Opt'));
+  size.acroField.getWidgets().forEach((widget, i) => {
+    const normal = widget.dict.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'), PDFDict);
+    const [old] = normal.keys().filter((k) => k !== PDFName.of('Off'));
+    const drawing = normal.get(old)!;
+    normal.delete(old);
+    normal.set(PDFName.of(['A', 'B', 'A'][i]), drawing);
   });
   const client = form.createTextField('client');
   const plan = form.createDropdown('plan');
