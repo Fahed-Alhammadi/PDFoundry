@@ -1,4 +1,3 @@
-• Fill & Sign shows every tool with its name. The Mark and More menus are gone.
-• If an older version made a PDF you shared with Extract Pages or Split, or after deleting pages, make it again: it could still hold the removed pages.
+• Check PDFs you made with Extract Pages or Split and shared: hidden layers could be visible in them. Older ones, and files saved after deleting pages, could also still hold the removed pages. Make them again.
 • Documents and signatures are no longer in Google's cloud backup. Use Share to keep copies.
 Bug fixes and performance improvements.

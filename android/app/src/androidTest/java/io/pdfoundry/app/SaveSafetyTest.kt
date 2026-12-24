@@ -717,4 +717,50 @@ class SaveSafetyTest {
             assertFalse("the list still says that it is not saved", restarted.items.single { it.inPlace }.unsaved)
         }
     }
+
+    @Test
+    fun aSaveCutShortAgainAtTheNextStartIsStillKnownAsOurs() {
+        runBlocking {
+            val lease = makePdf("Lease", 1)
+            val working = open(lease)
+            PdfEngine.addBlankPage(working, 0)
+            outside.cutShort = true
+            assertThrows(IOException::class.java) { runBlocking { store.push(working) } }
+            store.hold(working)
+            // Edited further while it could not be saved, then the app is started again and the disk is still full.
+            PdfEngine.addBlankPage(working, 0)
+            val again = DocumentStore(context, outside, root)
+            again.start()
+            assertNull("taken for another app's version", again.check(working))
+
+            outside.cutShort = false
+            val last = DocumentStore(context, outside, root)
+            last.start()
+            assertArrayEquals(working.readBytes(), lease.readBytes())
+            assertEquals(3, pageCount(lease))
+        }
+    }
+
+    @Test
+    fun runningOutOfMemoryStopsNeitherTheReaderNorTheList() {
+        val lease = makePdf("Lease", 1)
+        val working = open(lease)
+        try {
+            reader(working) { state ->
+                io.pdfoundry.app.data.noMemoryForTest = true
+                val version = state.version
+                state.edit { PdfEngine.addBlankPage(it, 0) }
+                state.settled(version)
+                assertTrue(state.unreadable)
+                assertEquals("There isn't enough memory to show this document.", state.message)
+
+                runBlocking { store.refresh() }
+                assertEquals("Lease", store.items.single().name)
+            }
+        } finally {
+            io.pdfoundry.app.data.noMemoryForTest = false
+        }
+        // The change was saved all the same.
+        assertEquals(2, pageCount(lease))
+    }
 }

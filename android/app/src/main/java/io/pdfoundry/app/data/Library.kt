@@ -298,7 +298,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     private fun describe(file: File, location: String?, unsaved: Boolean = false): PdfItem {
         val modified = file.lastModified()
         val size = file.length()
-        described[file.path]?.takeIf { it.modified == modified && it.size == size && it.pages > 0 }?.let { return PdfItem(file, it.pages, size, modified, it.locked, location, unsaved) }
+        described[file.path]?.takeIf { it.modified == modified && it.size == size && (it.pages > 0 || it.locked) }?.let { return PdfItem(file, it.pages, size, modified, it.locked, location, unsaved) }
         var pages = 0
         var locked = false
         try {
@@ -309,6 +309,8 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
             locked = true
         } catch (e: Exception) {
             pages = 0
+        } catch (e: OutOfMemoryError) {
+            pages = 0 // one file must not keep the list from showing the others
         }
         described[file.path] = Described(modified, size, pages, locked)
         return PdfItem(file, pages, size, modified, locked, location, unsaved)
@@ -579,24 +581,12 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         // Only a file that our own save left cut off is finished, or it would stay unreadable until then.
         if (link.held && file.exists()) {
             if (!link.pushing || link.after == null || interrupted(link) != Interrupted.HalfWritten) return true
-            return try {
-                outside.write(file, link.uri)
-                written(link, sha256(file))
-                true
-            } catch (e: Exception) {
-                false
-            }
+            return finishSave(link, file)
         }
         if (link.pushing && file.exists()) {
             if (link.after == null) {
                 // Left by an older version, which kept no hashes: finish the save from the working copy.
-                return try {
-                    outside.write(file, link.uri)
-                    written(link, sha256(file))
-                    true
-                } catch (e: Exception) {
-                    false
-                }
+                return finishSave(link, file)
             }
             when (interrupted(link)) {
                 Interrupted.Finished -> {
@@ -608,13 +598,7 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
                     return true
                 }
                 // The write never reached the file, or left it half-written: write the working copy.
-                Interrupted.NeverStarted, Interrupted.HalfWritten -> return try {
-                    outside.write(file, link.uri)
-                    written(link, sha256(file))
-                    true
-                } catch (e: Exception) {
-                    false
-                }
+                Interrupted.NeverStarted, Interrupted.HalfWritten -> return finishSave(link, file)
                 // Another app wrote its own version meanwhile: keep the working copy, write nothing.
                 Interrupted.Changed -> {
                     link.pushing = false
@@ -637,6 +621,31 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         }
         // A file whose app reports no date is copied again every time, to be safe.
         return replaceWorkingCopy(link, stamp)
+    }
+
+    /**
+     * Writes the working copy over a file that our own save did not finish. Noted step by step, as [push] does: when
+     * this write is cut short too, what is there is still known as ours, never taken for another app's version.
+     */
+    private fun finishSave(link: Link, file: File): Boolean {
+        val draft = file.temporary()
+        return try {
+            link.before = outside.hash(link.uri) ?: return false
+            saveLinks()
+            val after = sha256(file)
+            file.copyTo(draft, overwrite = true)
+            if (!draft.renameTo(pushingCopy(link))) return false
+            link.after = after
+            link.pushing = true
+            saveLinks()
+            outside.write(file, link.uri)
+            written(link, after)
+            true
+        } catch (e: Exception) {
+            false
+        } finally {
+            draft.delete()
+        }
     }
 
     /** The working copy is replaced only by a whole PDF. */

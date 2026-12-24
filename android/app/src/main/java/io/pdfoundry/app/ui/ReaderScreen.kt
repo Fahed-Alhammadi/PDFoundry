@@ -370,6 +370,11 @@ class ReaderState(
             } catch (e: Exception) {
                 unreadable = true
                 null
+            } catch (e: OutOfMemoryError) {
+                // What was changed is saved: only showing it did not work.
+                message = "There isn't enough memory to show this document."
+                unreadable = true
+                null
             }
         }
         // Opens without a password but carries restrictions set by its author: changes would remove them. Set

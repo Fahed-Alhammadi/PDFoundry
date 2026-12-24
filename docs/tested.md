@@ -24,7 +24,8 @@ They run in GitHub Actions on every change to the app they belong to.
 
 - **Printing from the computer app**, on 23 December 2026: a document with upright and wide pages, through the system's own dialog to a
   PDF, on Windows and Linux. Not on paper, and not yet from the Mac app.
-- **Android versions:** the tests of version 1.4.2 also ran on emulators with Android 8, 9, 10 and 16, before release. Not on Android 8.1 and 11 to 14.
+- **Android versions:** version 1.4.2 was tested on emulators with Android 15 and 16 (all tests), and with Android 8.0 and 9 (those of the
+  changed parts). On Android 10 all tests ran shortly before the last fixes. Not on Android 8.1 and 11 to 14.
 - **Speed on Android**, on an emulator: saving one change takes about 0.3 to 0.5 seconds in a text document of 500 pages, and 1.6 to 4.5
   seconds in a 100 MB file of pictures. A real phone can be slower.
 

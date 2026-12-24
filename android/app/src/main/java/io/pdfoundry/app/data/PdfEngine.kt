@@ -73,19 +73,32 @@ class PdfException(message: String) : IOException(message)
  */
 internal fun File.temporary(): File = File(parentFile, ".${java.util.UUID.randomUUID()}.tmp")
 
+/** Files [pdfRenderer] has looked at on Android 8, with their date and size, so that each is read once. */
+private val opensFine: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+/** Tests only: opening a file runs out of memory. */
+@androidx.annotation.VisibleForTesting
+@Volatile internal var noMemoryForTest = false
+
 /**
  * Android's own renderer for [file], open as [descriptor]. Every use of it starts here: on Android 8, once it has been
  * given a file it can't open (one with a password, say), it refuses every other file too until the app is started
  * again. So there PdfBox has a look first. Throws SecurityException for a file with a password, as PdfRenderer does.
  */
 internal fun pdfRenderer(file: File, descriptor: android.os.ParcelFileDescriptor): android.graphics.pdf.PdfRenderer {
-    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+    if (noMemoryForTest) throw OutOfMemoryError("Out of memory (test)")
+    val asSeen = "${file.path} ${file.lastModified()} ${file.length()}"
+    // PdfBox needs the file's size on the disk for a moment. Without that room it could not tell a good file from a bad one.
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P && asSeen !in opensFine && (file.parentFile?.usableSpace ?: 0L) > file.length() * 2) {
         val pages = try {
             PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).use { it.numberOfPages }
         } catch (e: InvalidPasswordException) {
             throw SecurityException(e)
+        } catch (e: OutOfMemoryError) {
+            1 // Too much in it for PdfBox, which looks at the password first: neither locked nor damaged as far as known.
         }
         if (pages == 0) throw java.io.IOException("There are no pages in this file.")
+        opensFine += asSeen
     }
     return android.graphics.pdf.PdfRenderer(descriptor)
 }
