@@ -17,7 +17,8 @@ They run in GitHub Actions on every change to the app they belong to.
 - **Accessibility on iPhone and iPad**, on real devices, with a test version from 8 December 2026: VoiceOver, the largest text size,
   Dark Mode, Reduce Motion and Increase Contrast, for opening, searching, highlighting, signing, reordering pages, a tool and sharing.
   The tool bars were rebuilt after that and have not been checked again on a real device.
-- **Updates of the computer app:** on a Mac from 2.0.1 to 3.0.0 and from 3.0.0 to 3.0.1, on Windows from 3.0.0 to 3.0.1, from 3.0.1 to 3.0.2 and from 3.0.2 to 3.1.0, with the
+- **Updates of the computer app:** on a Mac from 2.0.1 to 3.0.0 and from 3.0.0 to 3.0.1, on Windows from 3.0.0 to 3.0.1, from 3.0.1 to 3.0.2,
+  from 3.0.2 to 3.1.0 and from 3.1.0 to 3.1.1, with the
   settings kept.
 
 - **Printing from the computer app**, on 23 December 2026: a document with upright and wide pages, through the system's own dialog to a

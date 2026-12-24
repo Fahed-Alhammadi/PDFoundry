@@ -1391,7 +1391,9 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                         onInitials = { picking = SignatureKind.Initials },
                         onDate = { textDraft = TextDraft.Date },
                         onMark = { mark -> begin(EditMode.Place(mark.bitmap(), mark.label.lowercase(), width = MarkSize / (state.sizes.getOrNull(currentPage)?.width ?: 612))) },
-                        highlight = HighlightColors.getOrElse(settings.highlight) { HighlightColors.first() }
+                        highlight = HighlightColors.getOrElse(settings.highlight) { HighlightColors.first() },
+                        shapeColor = ShapeColors.getOrElse(settings.shapeColor) { ShapeColors.first() },
+                        onShapeColor = { settings.updateShapeColor(ShapeColors.indexOf(it)) }
                     )
                 }
             }

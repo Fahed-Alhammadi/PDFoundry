@@ -36,8 +36,6 @@ each app.
 | Undo everything since opening | **…** then **Revert to Original** | **⋮** then **Revert to original** | Close and choose **Don't Save**. This drops only what you changed since the last Save |
 | Save | Saved automatically, to the same file | Saved automatically, to the same file | **Save** (Ctrl+S or ⌘S), or **Save As** for a new file |
 
-On an Android phone the bar has less room. In **Fill & Sign**, **✓** and **✗** are under **Mark**, and on narrow phones **Initials**, **Date**, **✓** and **✗** are under **More**.
-
 ## Settings
 
 PDFoundry needs no setup. In **Settings** you can choose the appearance (System, Light or Dark) and manage your saved signatures. On a

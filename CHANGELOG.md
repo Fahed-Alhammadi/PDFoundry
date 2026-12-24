@@ -2,6 +2,18 @@
 
 PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS), Android, and desktop (macOS, Windows and Linux). Newest first.
 
+## Unreleased
+
+Android
+
+- **Fill & Sign** shows all its tools with their names, on two rows on a phone. The **Mark** and **More** menus are gone.
+- **Shapes** remembers the color you used last.
+- **Pages** on a phone held sideways: the page numbers are no longer partly hidden by the tool bar.
+
+iPhone and iPad
+
+- The page no longer shows through the sheets for signatures and initials.
+
 ## Desktop 3.1.1 (2026-12-24)
 
 Mac, Windows and Linux
