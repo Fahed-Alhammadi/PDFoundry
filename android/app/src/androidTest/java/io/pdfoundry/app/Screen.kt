@@ -3,6 +3,7 @@ package io.pdfoundry.app
 import android.app.UiAutomation
 import android.graphics.PointF
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
@@ -37,7 +38,13 @@ class Screen(content: (@Composable () -> Unit)? = null) : Closeable {
         runCatching { automation.waitForIdle(300, 5_000) }
     }
 
-    private fun nodes(node: AccessibilityNodeInfo? = automation.rootInActiveWindow): List<AccessibilityNodeInfo> =
+    /** Everything on screen now. Android keeps a copy of what it read before, and on a slow emulator that copy can stay out of date. */
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) automation.clearCache()
+        return nodes(automation.rootInActiveWindow)
+    }
+
+    private fun nodes(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> =
         if (node == null) emptyList() else listOf(node) + (0 until node.childCount).flatMap { nodes(node.getChild(it)) }
 
     /** A busy emulator may say that one of its own parts hangs, over the app. Those messages are closed; one about PDFoundry stays and fails the test. */
