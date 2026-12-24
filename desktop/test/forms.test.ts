@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { PDFBool, PDFCheckBox, PDFDocument, PDFDropdown, PDFHexString, PDFName, PDFRadioGroup, PDFStream, PDFTextField, degrees } from '@cantoo/pdf-lib';
+import { PDFBool, PDFCheckBox, PDFDict, PDFDocument, PDFDropdown, PDFHexString, PDFName, PDFRadioGroup, PDFStream, PDFString, PDFTextField, degrees } from '@cantoo/pdf-lib';
 import { todayText } from '../src/core/dates.ts';
 import * as pdf from '../src/core/pdf.ts';
 
@@ -205,5 +205,36 @@ test('a choice with [export, display] options stores the export value', async ()
     const out = await PDFDocument.load(await pdf.fillFields(source, { colour: given }));
     const v = out.getForm().getDropdown('colour').acroField.dict.lookup(PDFName.of('V')) as PDFHexString;
     assert.equal(v.decodeText(), 'G', `given “${given}”`);
+  }
+});
+
+test('the ticked box of a field with a box for each answer is the one that is saved', async () => {
+  // Two boxes of one field. With /Opt pdf.js reports the texts "Agree" and "Disagree" instead of the names. A box may
+  // also be called "true" or "false", which must not be taken for ticking and clearing.
+  for (const [opt, ...names] of [[false, 'Yes', 'No'], [true, '0', '1'], [false, 'true', 'false'], [false, 'false', 'true']] as const) {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 300]);
+    const field = doc.getForm().createCheckBox('smoker');
+    field.addToPage(page, { x: 20, y: 200 });
+    field.addToPage(page, { x: 20, y: 100 });
+    const widgets = field.acroField.getWidgets();
+    for (const [i, state] of names.entries()) {
+      const normal = widgets[i].dict.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'), PDFDict);
+      const [old] = normal.keys().filter((key) => key !== PDFName.of('Off'));
+      const drawing = normal.get(old)!;
+      normal.delete(old);
+      normal.set(PDFName.of(state), drawing);
+    }
+    if (opt) field.acroField.dict.set(PDFName.of('Opt'), doc.context.obj(['Agree', 'Disagree'].map((t) => PDFString.of(t))));
+    const states = async (bytes: Uint8Array) => {
+      const saved = (await PDFDocument.load(bytes)).getForm().getCheckBox('smoker').acroField;
+      return [saved.dict.lookup(PDFName.of('V'))?.toString(), ...saved.getWidgets().map((w) => w.getAppearanceState()?.toString())];
+    };
+    const [yes, no] = names;
+    const second = await pdf.fillFields(await doc.save(), { smoker: opt ? 'Disagree' : no });
+    assert.deepEqual(await states(second), [`/${no}`, '/Off', `/${no}`]);
+    const first = await pdf.fillFields(second, { smoker: opt ? 'Agree' : yes });
+    assert.deepEqual(await states(first), [`/${yes}`, `/${yes}`, '/Off']);
+    assert.deepEqual(await states(await pdf.fillFields(first, { smoker: false })), ['/Off', '/Off', '/Off']);
   }
 });

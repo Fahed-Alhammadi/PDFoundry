@@ -8,6 +8,8 @@ mod commands;
 #[cfg(debug_assertions)]
 mod dev;
 mod dialogs;
+#[cfg(target_os = "macos")]
+mod mac;
 mod menu;
 mod store;
 mod updater;
@@ -160,12 +162,30 @@ fn install_update(app: &AppHandle, api: &tauri::CloseRequestApi) {
         eprintln!("pdfoundry: the store was still busy when the update was installed");
     }
     match updates.install(|state| send(app, "update", serde_json::json!(state))) {
-        Ok(()) => app.restart(),
+        Ok(()) => restart(app),
         Err(e) => {
             eprintln!("pdfoundry: the update could not be installed: {e}");
             app.state::<AppState>().clear_closing();
         }
     }
+}
+
+/// Ends the app and starts the installed version. On a Mac the new one starts only once this one is gone: Tauri's own
+/// restart opens a second copy first, and the Dock then gives it an icon of its own beside the one kept in the Dock.
+fn restart(app: &AppHandle) -> ! {
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = updater::bundle_of(&std::env::current_exe().unwrap_or_default()) {
+        let mut open = std::process::Command::new("/usr/bin/open");
+        open.arg(bundle);
+        match updater::start_after(std::process::id(), &open) {
+            Ok(()) => {
+                app.cleanup_before_exit();
+                std::process::exit(0);
+            }
+            Err(e) => eprintln!("pdfoundry: the restart could not wait for this version to end: {e}"),
+        }
+    }
+    app.restart()
 }
 
 /// Files dropped on the window: the web view never sees their paths, so they are listed here and sent as `opened`.
@@ -339,6 +359,8 @@ pub fn run() {
             let cwd = std::env::current_dir().unwrap_or_default();
             arrive(app.handle(), window::files_from_argv(&argv, &cwd));
             open_window(app.handle())?;
+            #[cfg(target_os = "macos")]
+            mac::ask_before_quitting(app.handle());
             refresh_recent(app.handle());
             // The daily check (release builds; a development run checks only when asked).
             if !cfg!(debug_assertions) {
@@ -373,6 +395,15 @@ pub fn run() {
             if let tauri::RunEvent::Opened { urls } = &event {
                 let paths = urls.iter().filter_map(|url| url.to_file_path().ok());
                 arrive(app, window::files(paths));
+            }
+            // A click on the Dock icon brings a minimized window back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = &event
+            {
+                bring_forward(app);
             }
             let _ = (app, event);
         });

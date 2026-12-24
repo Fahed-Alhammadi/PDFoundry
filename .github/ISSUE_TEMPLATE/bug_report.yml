@@ -12,7 +12,7 @@ body:
     attributes:
       label: Version of PDFoundry
       description: Settings, About PDFoundry. A tap or click on the version copies it.
-      placeholder: "3.1.1"
+      placeholder: "3.1.2"
     validations:
       required: true
   - type: textarea

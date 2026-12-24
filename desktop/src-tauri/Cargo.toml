@@ -1,6 +1,6 @@
 [package]
 name = "pdfoundry"
-version = "3.1.1"
+version = "3.1.2"
 description = "Read, merge, edit and sign PDFs on your computer"
 authors = ["Fahed Alhammadi"]
 license = "MIT"
@@ -58,8 +58,8 @@ reqwest = { version = "0.13.5", default-features = false }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
-# Debug builds only use these (dev.rs: the screenshots take a picture of the web view). They are the web view crates
-# Tauri itself is built on, at the same versions, so nothing new is downloaded or shipped.
+# For the debug builds' screenshots (dev.rs), and on the Mac objc2 for the system's question before it quits the app
+# (mac.rs). They are the web view crates Tauri itself is built on, at the same versions, so nothing new is shipped.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 objc2 = "0.6.5"

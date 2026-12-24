@@ -67,15 +67,20 @@ export async function compress(bytes: Uint8Array, level: CompressLevel, reencode
     const width = dict.get(name('Width'));
     const height = dict.get(name('Height'));
     if (!comps || !(bpc instanceof PDFNumber) || bpc.asNumber() !== 8 || !(width instanceof PDFNumber) || !(height instanceof PDFNumber)) continue;
-    const filter = dict.get(name('Filter'));
+    const filter = dict.lookup(name('Filter'));
     const filters = filter instanceof PDFArray ? filter.asArray() : filter ? [filter] : [];
     const image: CompressImage = { components: comps, width: width.asNumber(), height: height.asNumber(), maxSide, quality };
     if (filters.length === 1 && filters[0] === name('DCTDecode')) image.jpeg = object.contents;
     else {
       if (filters.some((f) => f === name('DCTDecode') || f === name('JPXDecode') || f === name('JBIG2Decode') || f === name('CCITTFaxDecode'))) continue;
-      const parms = dict.get(name('DecodeParms'));
-      if (parms instanceof PDFDict && (parms.get(name('Predictor')) as PDFNumber | undefined)?.asNumber() !== undefined
-        && (parms.get(name('Predictor')) as PDFNumber).asNumber() > 1) continue;
+      // Pixels stored as differences (a predictor) are not undone by the decoder. The settings may be one dictionary
+      // or a list with one for each filter, written here or elsewhere in the file.
+      const parms = dict.lookup(name('DecodeParms'));
+      const settings = parms instanceof PDFArray ? parms.asArray().map((entry) => doc.context.lookup(entry)) : [parms];
+      if (settings.some((entry) => {
+        const predictor = entry instanceof PDFDict ? entry.lookup(name('Predictor')) : undefined;
+        return predictor instanceof PDFNumber && predictor.asNumber() > 1;
+      })) continue;
       let pixels: Uint8Array;
       try {
         pixels = decodePDFRawStream(object).decode();

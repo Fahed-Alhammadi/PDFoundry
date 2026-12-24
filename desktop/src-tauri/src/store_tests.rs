@@ -553,6 +553,28 @@ fn writes_are_durable_exclusive_temp_file_fsync_before_rename_then_the_folder_th
 }
 
 #[test]
+fn a_file_with_a_long_name_can_be_saved() {
+    // 244 bytes in 124 characters: valid everywhere, but with more added to it no longer on Linux.
+    let t = Setup::new();
+    let file = t.desk.join(format!("{}.pdf", "م".repeat(120)));
+    fs::write(&file, pdf("before")).unwrap();
+    write_file(&file, pdf("after").as_bytes()).unwrap();
+    assert_eq!(text(&file), pdf("after"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_disk_that_cannot_empty_its_cache_still_takes_a_save() {
+    let t = Setup::new();
+    let file = t.desk.join("On a network drive.pdf");
+    trace::failing("full flush", || write_file(&file, pdf("kept").as_bytes())).unwrap();
+    assert_eq!(text(&file), pdf("kept"));
+    // Any other failure still stops the save.
+    assert!(trace::failing("write", || write_file(&file, pdf("lost").as_bytes())).is_err());
+    assert_eq!(text(&file), pdf("kept"));
+}
+
+#[test]
 fn a_temporary_file_in_the_way_is_never_written_into() {
     // create_new: a file (or a planted link) with the temporary name makes the write fail, it is never followed.
     let t = Setup::new();

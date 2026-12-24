@@ -687,3 +687,53 @@ fn a_failed_look_for_a_newer_release_keeps_the_waiting_update() {
     assert_eq!(names(&p.updates_folder()), ["PDFoundry-2.0.1.update"]);
     assert!(updates.request_install());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_new_version_starts_only_when_the_old_one_has_ended() {
+    // The Dock gives a second copy an icon of its own beside the one kept in the Dock.
+    let folder = tempfile::tempdir().unwrap();
+    let started = folder.path().join("started 'here'");
+    let mut old = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let mut new = std::process::Command::new("/usr/bin/touch");
+    new.arg(&started);
+    start_after(old.id(), &new).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(!started.exists(), "the old one still runs");
+    old.kill().unwrap();
+    old.wait().unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !started.exists() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(started.exists(), "started once it had ended");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_start_that_fails_is_tried_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let tried = folder.path().join("tried");
+    let mut old = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let id = old.id();
+    old.wait().unwrap();
+    // Fails the first time and works the second.
+    let mut new = std::process::Command::new("/bin/sh");
+    new.args(["-c", r#"echo x >> "$0"; [ $(wc -l < "$0") -ge 2 ]"#])
+        .arg(&tried);
+    start_after(id, &new).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert_eq!(std::fs::read_to_string(&tried).unwrap(), "x\nx\n");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn only_a_program_in_an_app_is_opened_as_one() {
+    let bundle = |path: &str| bundle_of(Path::new(path)).map(|p| p.to_string_lossy().into_owned());
+    assert_eq!(
+        bundle("/Applications/PDFoundry.app/Contents/MacOS/pdfoundry").as_deref(),
+        Some("/Applications/PDFoundry.app")
+    );
+    assert_eq!(bundle("/work/target/debug/pdfoundry"), None);
+    assert_eq!(bundle(""), None);
+}

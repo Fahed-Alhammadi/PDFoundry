@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { PDFDocument, StandardFonts, degrees } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, StandardFonts, degrees } from '@cantoo/pdf-lib';
+import { displayedSize, userPoint } from '../src/core/geometry.ts';
 import * as pdf from '../src/core/pdf.ts';
 
 /** A PDF whose pages are 100, 200, 300… points wide, so every page can be told apart after an operation. */
@@ -146,4 +147,16 @@ test('every part of the welcome guide stands as far from the one above it, also 
   const gaps = lines.flatMap(({ size, y }, i) => (size === 15 && lines[i - 1].size < 15 ? [Math.round(lines[i - 1].y - y)] : []));
   await doc.loadingTask.destroy();
   assert.deepEqual(gaps, [50, 50, 50, 50, 50]);
+});
+
+test('a crop box larger than the page counts only as far as the page goes, as it is shown', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([400, 400]);
+  page.node.set(PDFName.of('CropBox'), doc.context.obj([-100, -100, 500, 500]));
+  assert.deepEqual(displayedSize(page), { width: 400, height: 400 });
+  assert.deepEqual(userPoint(page, { x: 0.1, y: 0.1 }), [40, 360]);
+  page.node.set(PDFName.of('CropBox'), doc.context.obj([600, 600, 700, 700]));
+  assert.deepEqual(displayedSize(page), { width: 400, height: 400 }, 'nothing of it on the page: the whole page');
+  page.node.set(PDFName.of('CropBox'), doc.context.obj([100, 50, 300, 250]));
+  assert.deepEqual(userPoint(page, { x: 0, y: 1 }), [100, 50]);
 });

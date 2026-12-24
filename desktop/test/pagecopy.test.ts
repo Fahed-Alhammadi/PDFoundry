@@ -326,3 +326,26 @@ test('layers, page order and a large outline survive', async () => {
   const count = (d: PDFDocument): PDFObject | undefined => d.catalog.lookup(N('Outlines'), PDFDict).get(N('Count'));
   assert.equal((count(back) as PDFNumber).asNumber(), 2);
 });
+
+test('layers that are switched off stay off in a merged document', async () => {
+  const make = async (config: (layers: PDFRef[]) => object) => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    const layers = ['Plan', 'Notes'].map((Name) => doc.context.register(doc.context.obj({ Type: 'OCG', Name: PDFString.of(Name) })));
+    page.node.normalize();
+    page.node.Resources()!.set(N('Properties'), doc.context.obj({ L0: layers[0], L1: layers[1] }));
+    doc.catalog.set(N('OCProperties'), doc.context.obj({ OCGs: layers, D: config(layers) as never }));
+    return doc.save();
+  };
+  const plain = await PDFDocument.create();
+  plain.addPage([200, 200]);
+  const merged = await PDFDocument.load(await pdf.merge([
+    await plain.save(), await make(([, notes]) => ({ OFF: [notes] })), await make(([plan]) => ({ BaseState: 'OFF', ON: [plan] })),
+  ]));
+  const layers = merged.catalog.lookup(N('OCProperties'), PDFDict);
+  const off = layers.lookup(N('D'), PDFDict).lookup(N('OFF'), PDFArray).asArray();
+  const used = (page: number) => merged.getPage(page).node.Resources()!.lookup(N('Properties'), PDFDict).get(N('L1'));
+  assert.equal(layers.lookup(N('OCGs'), PDFArray).size(), 4);
+  assert.deepEqual(off, [used(1), used(2)], 'the same layers the pages use');
+  assert.equal(layers.lookup(N('D'), PDFDict).has(N('BaseState')), false);
+});

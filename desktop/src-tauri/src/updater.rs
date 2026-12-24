@@ -438,6 +438,36 @@ impl Updates {
     }
 }
 
+/// The .app folder a Mac program runs from, or nothing when it doesn't run from one (a development build).
+#[cfg(target_os = "macos")]
+pub fn bundle_of(program: &Path) -> Option<&Path> {
+    let macos = program.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    (macos.ends_with("Contents/MacOS") && bundle.extension().is_some_and(|e| e == "app")).then_some(bundle)
+}
+
+/// Runs `command` once the process `id` has ended (after 30 seconds in any case). Returns at once: a small shell of its
+/// own waits, which outlives this process. The command is tried again when it fails: the system may need a moment to
+/// notice that the old one is gone, and without a new try the app would stay closed.
+#[cfg(target_os = "macos")]
+pub fn start_after(id: u32, command: &std::process::Command) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    // The program and its arguments are handed over as arguments, never put into the script.
+    let wait = r#"id=$1; shift; n=0; while kill -0 "$id" 2>/dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; n=0; until "$@"; do n=$((n+1)); [ $n -ge 10 ] && exit 1; sleep 0.5; done"#;
+    std::process::Command::new("/bin/sh")
+        .args(["-c", wait, "sh", &id.to_string()])
+        .arg(command.get_program())
+        .args(command.get_args())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(|_| ())
+}
+
 /// Is `version` newer than `than`? (A version that is not semver is never newer.)
 fn newer(version: &str, than: &str) -> bool {
     match (semver::Version::parse(version), semver::Version::parse(than)) {

@@ -11,8 +11,8 @@
 // "Open with" or a second launch (all handled here, in Rust), or by Save As.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
@@ -563,11 +563,15 @@ impl Job {
 /// never waits for the disk.
 pub struct Fifo {
     sender: Mutex<std::sync::mpsc::Sender<Job>>,
+    /// Jobs pushed and not finished yet.
+    waiting: Arc<AtomicUsize>,
 }
 
 impl Fifo {
     pub fn start(name: &str) -> Self {
         let (sender, jobs) = std::sync::mpsc::channel::<Job>();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let done = waiting.clone();
         std::thread::Builder::new()
             .name(name.to_string())
             .spawn(move || {
@@ -578,16 +582,27 @@ impl Fifo {
                     if std::panic::catch_unwind(unwind(run)).is_err() {
                         let _ = std::panic::catch_unwind(unwind(failed));
                     }
+                    done.fetch_sub(1, Ordering::SeqCst);
                 }
             })
             .expect("the store's queue could not start");
         Fifo {
             sender: Mutex::new(sender),
+            waiting,
         }
     }
 
     pub fn push(&self, job: Job) {
-        let _ = lock(&self.sender).send(job);
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        if lock(&self.sender).send(job).is_err() {
+            self.waiting.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Nothing is running or waiting (the Mac's quit question, mac.rs).
+    #[cfg(any(target_os = "macos", test))]
+    pub fn idle(&self) -> bool {
+        self.waiting.load(Ordering::SeqCst) == 0
     }
 
     /// Waits until everything pushed so far has run (at most `limit`): true when it has.

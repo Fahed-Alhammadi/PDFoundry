@@ -181,6 +181,7 @@ class Copier {
     else if (this.mode === 'part') {
       for (const key of ['Lang', 'ViewerPreferences', 'OCProperties'].map(N)) this.put(out.catalog, key, source.doc.catalog.get(key));
     }
+    if (this.mode === 'merge') this.layers();
     this.drain();
     for (const { ref, list } of annots) {
       for (const annot of list) (out.context.lookup(annot) as PDFDict).set(N('P'), ref);
@@ -188,6 +189,37 @@ class Copier {
     this.form(copied);
     this.outline(this.keptEntries(source.outline));
     this.drain();
+  }
+
+  /** The layers of a merged document are those of all its sources, so what was switched off stays off. */
+  private layers(): void {
+    const { source, out } = this;
+    const theirs = source.dict(source.doc.catalog.get(N('OCProperties')));
+    const groups = source.list(theirs?.get(N('OCGs')));
+    if (!groups.length) return;
+    const inside = (dict: PDFDict, key: string, create: () => PDFObject): PDFObject => {
+      const there = dict.lookup(N(key));
+      if (there) return there;
+      const made = create();
+      dict.set(N(key), made);
+      return made;
+    };
+    const ours = inside(out.catalog, 'OCProperties', () => out.context.obj({})) as PDFDict;
+    const config = inside(ours, 'D', () => out.context.obj({})) as PDFDict;
+    const add = (dict: PDFDict, key: string, entries: PDFObject[]): void => {
+      if (!entries.length) return;
+      const list = inside(dict, key, () => out.context.obj([])) as PDFArray;
+      for (const entry of entries) {
+        const copy = this.copy(entry);
+        if (copy) list.push(copy);
+      }
+    };
+    const shown = source.dict(theirs?.get(N('D')));
+    const on = new Set(source.list(shown?.get(N('ON'))));
+    add(ours, 'OCGs', groups);
+    // "All off but these" would count for the other sources too, so it becomes a list of those that are off.
+    add(config, 'OFF', shown?.lookup(N('BaseState')) === N('OFF') ? groups.filter((g) => !on.has(g)) : source.list(shown?.get(N('OFF'))));
+    for (const key of ['Order', 'Locked', 'AS', 'RBGroups']) add(config, key, source.list(shown?.get(N(key))));
   }
 
   // What is left out

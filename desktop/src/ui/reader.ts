@@ -17,7 +17,7 @@ import { HIGHLIGHT_COLOURS, MARK_RED, SHAPE_COLOURS, SHAPE_NAMES, modeBar } from
 import type { ShapeTool, TextTool, ToolMode } from './modebar.ts';
 import { organizer } from './organizer.ts';
 import { alreadyProtected, passwordTitle, protectSheet } from './protect.ts';
-import { PasswordNeeded, annotationAt, linkTarget, openPdf, pageLinks, pageSizes, renderFormLayer, renderPage, renderTextLayer, search, searchPage, within } from './pdfview.ts';
+import { PasswordNeeded, annotationAt, linkTarget, openPdf, pageLinks, pageSizes, renderFormLayer, renderPage, renderTextLayer, search, searchPage, within, sameRadio } from './pdfview.ts';
 import { infoSheet } from './info.ts';
 import { readOutline } from '../core/outline.ts';
 import type { OutlineEntry } from '../core/outline.ts';
@@ -66,7 +66,8 @@ const MARK_HINTS: Record<TextMark, string> = {
 };
 
 /** A drawing in progress. `marker`: the highlighter pen is the one in use. */
-type Ink = { marker: boolean; color: string; strokes: Map<number, Stroke[]> };
+/** `order`: the page of each stroke, in the order they were drawn. */
+type Ink = { marker: boolean; color: string; strokes: Map<number, Stroke[]>; order: number[] };
 /** `typed`: the item is typed text, `points` wide as it was made (its size follows when it is resized). */
 type Placement = { item: Placed; page: number; x: number; y: number; width: number; box: HTMLElement; typed?: TypedText; points: number };
 
@@ -1266,9 +1267,10 @@ export class Reader {
     this.doc = doc;
     this.sizes = sizes;
     this.stale = false;
-    this.typing = false; // the inputs are drawn again from the bytes
     this.signatureFields = null;
     this.layout(true);
+    // Text being typed goes on in the page's new input (paintForms). When its page was replaced, it is written now.
+    if (this.typing && this.typingIn && !this.typingIn.isConnected) this.fieldChanged(this.typingIn);
     this.drawPanel();
     this.updateCounter();
     void this.loadOutline();
@@ -1282,7 +1284,7 @@ export class Reader {
   }
 
   async undo(): Promise<void> {
-    await this.fieldWork; // a field change still being written comes first, so Undo takes back the latest step
+    await this.commitFields(); // the field being typed in comes first, so Undo takes back the latest step
     if (this.busy || !this.undoStack.length || this.ink || this.placement) return;
     // Areas waiting to be redacted are places on pages as they are now: an older version may have other pages, so
     // they are settled first. Apply is a change of its own, so Undo stops there.
@@ -1293,7 +1295,7 @@ export class Reader {
 
   /** Redo: puts back the last version Undo took away. Like any edit it is saved with Save (which checks the file first). */
   async redo(): Promise<void> {
-    await this.fieldWork;
+    await this.commitFields(); // typed text is a new edit: then there is nothing left to redo
     if (this.busy || !this.redoStack.length || this.ink || this.placement) return;
     const redactions = await this.askRedactions();
     if (redactions === 'stay' || redactions === 'applied' || this.busy) return;
@@ -1579,7 +1581,7 @@ export class Reader {
   private beginInk(): void {
     if (!this.editable) return;
     this.disarm();
-    this.ink = { marker: false, color: PENS[0].color, strokes: new Map() };
+    this.ink = { marker: false, color: PENS[0].color, strokes: new Map(), order: [] };
     this.drawDock();
     this.host.changed();
   }
@@ -1643,6 +1645,7 @@ export class Reader {
     const strokes = ink.strokes.get(index) ?? [];
     strokes.push(stroke);
     ink.strokes.set(index, strokes);
+    ink.order.push(index);
     const canvas = this.inkCanvas(page);
     try { page.setPointerCapture(e.pointerId); } catch { /* not a live pointer */ }
     const move = (ev: PointerEvent) => {
@@ -1664,8 +1667,7 @@ export class Reader {
 
   private removeLastStroke(): void {
     if (!this.ink) return;
-    // The last stroke drawn is on the last page that was touched.
-    const index = [...this.ink.strokes.keys()].pop();
+    const index = this.ink.order.pop();
     if (index === undefined) return;
     const strokes = this.ink.strokes.get(index)!;
     strokes.pop();
@@ -1924,7 +1926,7 @@ export class Reader {
       e.preventDefault();
       this.deselect();
       this.scroller.focus({ preventScroll: true });
-    } else if (e.key === 'Enter' && s.mark.kind === 'comment') {
+    } else if (e.key === 'Enter' && s.mark.kind === 'comment' && e.target === s.box) {
       e.preventDefault();
       void this.openComment();
     } else if (e.key === 'Enter' && s.mark.typed && e.target === s.box) {
@@ -1983,8 +1985,13 @@ export class Reader {
   async deleteSelected(): Promise<void> {
     const s = this.selected;
     if (!s) return;
+    const { session } = this;
     this.deselect();
-    await this.change((bytes) => pdf.deleteMark(bytes, s.page, s.mark.id));
+    this.nextMove = null; // a move still waiting is not needed any more
+    while (this.moving && session === this.session) await new Promise((r) => setTimeout(r, 25)); // the one being written
+    await this.idle();
+    if (session !== this.session) return;
+    if (!(await this.change((bytes) => pdf.deleteMark(bytes, s.page, s.mark.id))) && session === this.session) await this.reselect(s.page, s.mark.id);
   }
 
   /** Opens the selected comment to read, change or delete it. */
@@ -2418,10 +2425,12 @@ export class Reader {
     if (input instanceof HTMLSelectElement) {
       const chosen = [...input.selectedOptions].map((o) => o.value); // export values: what the form stores
       value = input.multiple ? chosen : chosen[0] ?? '';
-    } else if (input instanceof HTMLInputElement && input.type === 'checkbox') value = input.checked;
+      this.repeatChoice(input, widget, doc);
+    } else if (input instanceof HTMLInputElement && input.type === 'checkbox') value = input.checked && (widget.exportValue || true); // a field may have a box for each answer
     else if (input instanceof HTMLInputElement && input.type === 'radio') {
       if (!input.checked) return; // the button that was turned off: the one turned on reports the choice
       value = widget.buttonValue ?? '';
+      if (widget.buttonValue != null) void sameRadio(doc, widget.fieldName, widget.buttonValue).catch(() => {});
     } else value = input.value;
     const name = widget.fieldName;
     const size = { width: Math.abs(widget.rect[2] - widget.rect[0]), height: Math.abs(widget.rect[3] - widget.rect[1]) };
@@ -2432,6 +2441,20 @@ export class Reader {
       this.pendingFields--;
       this.report();
     });
+  }
+
+  /** The same list elsewhere in the document shows the choice too (pdf.js does this for the other kinds of field). */
+  private repeatChoice(from: HTMLSelectElement, { id, fieldName }: Widget, doc: PDFDocumentProxy): void {
+    const chosen = new Set([...from.selectedOptions].map((o) => o.value));
+    for (const other of this.el.querySelectorAll<HTMLSelectElement>('.annotationLayer select')) {
+      if (other === from || this.inputs.get(other)?.widget.fieldName !== fieldName) continue;
+      for (const option of other.options) option.selected = chosen.has(option.value);
+    }
+    void doc.getFieldObjects().then((all) => {
+      const same = (all?.get(fieldName) ?? []) as { id: string }[];
+      const value = doc.annotationStorage.getRawValue(id);
+      for (const field of same) if (field.id !== id && value) doc.annotationStorage.setValue(field.id, { ...value });
+    }).catch(() => {});
   }
 
   private async writeField(name: string, value: FieldValue, size: { width: number; height: number }, multiline: boolean, doc: PDFDocumentProxy): Promise<void> {
@@ -2712,6 +2735,7 @@ export class Reader {
     if (!(await this.settleRedactions())) return; // pages may move: the boxes would no longer be on theirs
     await this.commitFields();
     await this.fresh();
+    this.deselect(); // the mark may be elsewhere afterwards
     organizer(this);
   }
 
@@ -2727,6 +2751,7 @@ export class Reader {
   /** Prints through the system dialog: each page is drawn as an image on its own sheet. */
   async print(): Promise<void> {
     if (!this.doc || this.busy || !(await this.settleUnfinished())) return;
+    if (!(await this.settleRedactions())) return; // without Apply the text under the boxes would be printed
     await this.commitFields();
     await this.fresh();
     if (!this.doc || this.busy) return;

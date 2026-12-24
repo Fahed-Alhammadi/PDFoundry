@@ -4,7 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { PDFDocument, PDFName, PDFNumber, PDFRawStream, StandardFonts, concatTransformationMatrix, degrees, drawObject, popGraphicsState, pushGraphicsState } from '@cantoo/pdf-lib';
+import { deflateSync } from 'node:zlib';
+import { PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, StandardFonts, concatTransformationMatrix, degrees, drawObject, popGraphicsState, pushGraphicsState } from '@cantoo/pdf-lib';
 import { compress } from '../src/core/compress.ts';
 import type { CompressImage } from '../src/core/compress.ts';
 import { addPageNumbers, addWatermark } from '../src/core/pagestamps.ts';
@@ -226,4 +227,29 @@ test('exported pages are named so they sort, and sized by the dots per inch', ()
   assert.deepEqual(exportNames('Big', [4, 99], 120, 'png'), ['Big page 005.png', 'Big page 100.png']);
   assert.deepEqual(pixelSize({ width: 612, height: 792 }, 300), { width: 2550, height: 3300 });
   assert.deepEqual(pixelSize({ width: 612, height: 792 }, 150), { width: 1275, height: 1650 });
+});
+
+test('text settings a scan leaves behind (invisible text) do not hide page numbers', async () => {
+  assert.equal(pdf.leftoverState('BT 3 Tr 40 Tz (words) Tj ET'), 0);
+  assert.equal(pdf.leftoverState('q BT 3 Tr (words) Tj ET Q'), -1);
+  assert.equal(pdf.leftoverState('BT /F1 12 Tf (3 Tr) Tj ET'), -1);
+});
+
+test('Compress leaves a picture alone whose pixels are stored as differences, however that is written', async () => {
+  for (const form of ['direct', 'list', 'reference'] as const) {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 300]);
+    const [w, h] = [200, 200];
+    const rows = Buffer.alloc(h * (w * 3 + 1), 7);
+    const parms = doc.context.obj({ Predictor: 15, Colors: 3, Columns: w });
+    const image = doc.context.register(PDFRawStream.of(doc.context.obj({
+      Type: 'XObject', Subtype: 'Image', Width: w, Height: h, ColorSpace: 'DeviceRGB', BitsPerComponent: 8,
+      Filter: form === 'list' ? ['FlateDecode'] : 'FlateDecode',
+      DecodeParms: form === 'list' ? [parms] : form === 'reference' ? doc.context.register(parms) : parms,
+    }) as PDFDict, new Uint8Array(deflateSync(rows))));
+    page.node.setXObject(PDFName.of('Im1'), image);
+    let asked = 0;
+    await compress(await doc.save(), 'smallest', async () => { asked++; return null as never; });
+    assert.equal(asked, 0, form);
+  }
 });

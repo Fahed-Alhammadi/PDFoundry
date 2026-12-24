@@ -296,9 +296,12 @@ export async function addBlankPage(bytes: Uint8Array, after: number): Promise<Ui
   return save(doc);
 }
 
+/** Operators whose effect lasts for what is drawn afterwards. */
+const LEFTOVERS = new Set(['cm', 'W', 'W*', 'gs', 'Tr', 'Tz', 'Tc', 'Tw', 'Ts', '"']);
+
 /**
  * Does the page's own drawing leave something behind that would move or clip what is drawn after it? A `cm`,
- * clip (`W`) or `gs` outside any q…Q, or more `q` than `Q`. Returns how many `Q` are missing, or -1 when nothing
+ * clip (`W`), `gs` or text setting (such as `3 Tr`, the invisible text of a scan) outside any q…Q, or more `q` than `Q`. Returns how many `Q` are missing, or -1 when nothing
  * is left behind. Strings, hex strings, comments and inline images are skipped so their bytes are not read as
  * operators; content that cannot be decoded is treated as unsafe.
  */
@@ -313,7 +316,7 @@ export function leftoverState(content: string): number {
   for (const token of cleaned.split(/[\s[\]<>{}/]+/)) {
     if (token === 'q') depth++;
     else if (token === 'Q') depth = Math.max(0, depth - 1);
-    else if (depth === 0 && (token === 'cm' || token === 'W' || token === 'W*' || token === 'gs')) dirty = true;
+    else if (depth === 0 && LEFTOVERS.has(token)) dirty = true;
   }
   return dirty || depth > 0 ? depth : -1;
 }
@@ -804,7 +807,24 @@ export function canEncode(text: string): boolean {
 }
 
 /**
- * Fills fields by name: text and choices take strings (an option list may take several), checkboxes true or false,
+ * Ticks the box of a checkbox field that stands for `value`: its export value, or the name of its ticked state. Boxes
+ * of one field can stand for different answers (Yes and No); pdf-lib's `check` always ticks the first.
+ */
+function checkBox(field: PDFCheckBox, value: string): void {
+  const widgets = field.acroField.getWidgets();
+  const states = widgets.map((widget) => widget.getOnValue());
+  const exports = field.acroField.getExportValues() ?? [];
+  let at = exports.length === widgets.length ? exports.findIndex((e) => e.decodeText() === value) : -1;
+  if (at < 0) at = states.findIndex((state) => state?.decodeText() === value);
+  const chosen = states[at];
+  if (!chosen) return value === 'false' ? field.uncheck() : field.check(); // no box is called that: just on or off
+  field.acroField.dict.set(PDFName.of('V'), chosen);
+  widgets.forEach((widget, i) => widget.setAppearanceState(states[i] === chosen ? chosen : PDFName.of('Off')));
+}
+
+/**
+ * Fills fields by name: text and choices take strings (an option list may take several), checkboxes true or false
+ * (or the value of the box to tick, when a field has several),
  * radio groups the chosen option ('' clears). `images`: for a text field whose text the standard font cannot show,
  * a PNG of the text drawn by the window, used as the field's appearance; its value is still the real text. Refuses
  * read-only fields and names that are not fields.
@@ -831,8 +851,9 @@ export async function fillFields(bytes: Uint8Array, values: Record<string, Field
         if (images[name] && text !== '') field.setImage(await doc.embedPng(images[name]));
         else if (text !== '' && !canEncode(text)) throw new PdfError('This text needs to be drawn by the window first.');
       } else if (field instanceof PDFCheckBox) {
-        if (value === true || value === 'true') field.check();
-        else field.uncheck();
+        if (value === true) field.check();
+        else if (value === false || value === '') field.uncheck();
+        else checkBox(field, String(value));
       } else if (field instanceof PDFRadioGroup) {
         if (value === '' || value === false) field.clear();
         else {
