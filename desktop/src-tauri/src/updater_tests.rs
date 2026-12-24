@@ -3,7 +3,7 @@
 // for another version or with another key. The project's real key is never used.
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{Shutdown, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -253,6 +253,11 @@ fn served(make: impl FnOnce(&str) -> HashMap<String, Vec<u8>>) -> Server {
             );
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(&body);
+            // Ends the connection in order: the app has everything before it is dropped. Windows may otherwise reset it,
+            // and a body without a length then looks cut off.
+            let _ = stream.shutdown(Shutdown::Write);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
         }
     });
     Server { url, hits }
