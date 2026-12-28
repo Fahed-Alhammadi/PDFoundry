@@ -37,7 +37,11 @@ on:
       - 'scripts/check-desktop-version.sh'
       - '.github/workflows/desktop.yml'
       - '.github/scripts/smoke-mac.sh'
+      - 'LICENSE' # the build shows it in the app
+      - 'scripts/ci-proof*.sh'
+      - '!desktop/README.md'
   pull_request:
+    branches: [main]
     paths: *paths
   schedule:
     - cron: '41 5 * * 1' # Mondays: the audit job only
@@ -45,6 +49,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-desktop-${{ github.ref }}-${{ github.event_name }}
+  # A newer commit replaces the run of the older one. A release or a manual run is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 # Read-only token by default; a job that needs more asks for it itself.
 permissions:
@@ -54,8 +60,34 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
+  # A push to main is not tested again when its pull request passed with the same files, or when a release tag on it
+  # tests everything anyway. Tags, pull requests and manual runs always test.
+  plan:
+    name: Tested already?
     if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.proof.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the history and the tags
+      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: scripts/ci-proof-test.sh
+      - id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-proof.sh same-files desktop.yml 'desktop-[0-9]*'
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.tested == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -107,6 +139,8 @@ jobs:
   # Every run, and weekly on its own: a new advisory can appear without a change here. Fails on vulnerabilities only
   # ("unmaintained" warnings are printed). Fix what it finds before a release (the release job needs it).
   audit:
+    needs: plan # skipped in the weekly run
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.plan.outputs.tested == 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -245,7 +279,7 @@ jobs:
             os: ubuntu-22.04-arm
             bundles: appimage,deb
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -267,7 +301,9 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
+      # Not for a release: what is published is built from nothing.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
         with:
           workspaces: desktop/src-tauri
           # The runner image is not in rust-cache's key: a cache saved on another image once left the arm64 build
@@ -411,7 +447,7 @@ jobs:
     if: github.event_name != 'schedule'
     needs: test
     runs-on: macos-26
-    timeout-minutes: 75
+    timeout-minutes: 120
     environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
     defaults:
       run:
@@ -430,7 +466,9 @@ jobs:
           toolchain: stable
           targets: aarch64-apple-darwin, x86_64-apple-darwin
           components: clippy
+      # Not for a release: what is published is built from nothing.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
         with:
           workspaces: desktop/src-tauri
       - run: npm ci
