@@ -25,7 +25,9 @@ on:
       - "project.yml"
       - "LICENSE"
       - ".github/workflows/ios.yml"
+      - "scripts/ci-proof*.sh"
   pull_request:
+    branches: [main]
     paths: *paths
   workflow_dispatch:
     inputs:
@@ -42,7 +44,33 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  # A push to main is not tested again when its pull request passed with the same files, or when a release tag on it
+  # tests everything anyway. Tags, pull requests and manual runs always test.
+  plan:
+    name: Tested already?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.proof.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the history and the tags
+      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: scripts/ci-proof-test.sh
+      - id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-proof.sh same-files ios.yml 'ios-[0-9]*'
+
   test:
+    needs: plan
+    if: needs.plan.outputs.tested == 'false'
     # Apple requires the iOS 27 SDK for App Store uploads, so both jobs use the Xcode 27 image.
     runs-on: xcode-27
     timeout-minutes: 45
