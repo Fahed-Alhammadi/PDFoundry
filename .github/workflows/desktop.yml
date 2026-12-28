@@ -162,7 +162,16 @@ jobs:
         run: git clone --depth 1 https://github.com/rustsec/advisory-db.git ~/.cargo/advisory-db
       - name: cargo audit
         id: cargo
-        run: cargo audit --no-fetch --file desktop/src-tauri/Cargo.lock
+        # One exception, allowed by the owner on 2026-12-28: RUSTSEC-2026-0724 in zbus 5 (Linux only). It comes in through
+        # tauri-plugin-opener and tauri-plugin-single-instance, whose newest versions still ask for zbus 5; the repair is
+        # in zbus 6.9.0. SECURITY.md says what it can do. When both plugins use zbus 6: update them, then take out the
+        # check for zbus 5, --ignore, and "Known advisories" in SECURITY.md.
+        run: |
+          if [ -z "$(sed -n '/^name = "zbus"$/{n;/^version = "5\./p;}' desktop/src-tauri/Cargo.lock)" ]; then
+            echo "::error::Nothing uses zbus 5 any more: take the exception for RUSTSEC-2026-0724 out of this step"
+            exit 1
+          fi
+          cargo audit --no-fetch --file desktop/src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
       - name: npm audit (what the app ships)
         id: npm
         if: always()

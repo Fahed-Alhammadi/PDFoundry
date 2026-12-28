@@ -39,6 +39,17 @@ Please **don't** include real personal documents or signatures. Use test files.
 - With your permission, you're credited in the advisory.
 - Please keep the details private until a fixed release is out.
 
+## Known advisories
+
+One advisory for a library in the desktop app is known and not fixed yet:
+
+- **RUSTSEC-2026-0724, `zbus` (Linux only, versions 2.0.0 to 3.1.2).** Another program of the same user can send a
+  message that cuts PDFoundry off from the desktop's message bus. Opening links, and handing a file to the PDFoundry
+  window that is already open, can then stop working until you start the app again. According to the advisory,
+  it gives nobody access to your documents. The repair is in `zbus` 6.9.0, but the two Tauri plugins that
+  bring `zbus` in still ask for version 5. The security check in our workflow lets this one advisory pass until they
+  are updated.
+
 ## Scope
 
 In scope:
