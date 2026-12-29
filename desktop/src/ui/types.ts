@@ -7,8 +7,8 @@ export type RecentFile = { path: string; name: string; folder: string; size: num
 export type SaveResult = { saved: true } | { conflict: 'changed' | 'missing' };
 /** Unsaved changes kept from an earlier run (the app data folder's Recovery). */
 export type RecoveryRecord = { id: string; path: string; name: string; time: number };
-/** `autoUpdate`: look for a new version once a day and download it (off: only when the user asks). */
-export type Settings = { appearance: 'system' | 'light' | 'dark'; welcomed: boolean; autoUpdate: boolean };
+/** `autoUpdate`: look for a new version once a day and download it (off: only when the user asks). `narrowSidebar`: only its icons. */
+export type Settings = { appearance: 'system' | 'light' | 'dark'; welcomed: boolean; autoUpdate: boolean; narrowSidebar: boolean };
 /** Saved signatures and saved initials are kept apart, the same way. */
 export type InkKind = 'signature' | 'initials';
 /** What Split and Export as Images may write into a picked folder. */

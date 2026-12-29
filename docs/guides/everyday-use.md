@@ -39,6 +39,7 @@ each app.
 ## Settings
 
 PDFoundry needs no setup. In **Settings** you can choose the appearance (System, Light or Dark) and manage your saved signatures. On a
-computer you can also switch **Automatic updates** off there.
+computer you can also switch **Automatic updates** off there. The appearance is also at the foot of the computer app's sidebar, and the
+arrows at its top make the sidebar narrow, with only its icons.
 
 See also: [where your files are and when they are saved](your-files.md), and [all features](../features.md).

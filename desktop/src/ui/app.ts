@@ -2,6 +2,7 @@
 // open behind the other views until the user closes it.
 import { api, title } from './api.ts';
 import type { MenuState, Opened, UpdateState } from './api.ts';
+import type { Settings } from './types.ts';
 import { DIALOGS, h, icon, message, toast, topDialog, whenNoDialog } from './dom.ts';
 import { Library } from './library.ts';
 import { Reader } from './reader.ts';
@@ -61,7 +62,7 @@ async function start(): Promise<void> {
       return reader.unsaved(file) ?? (await api.read(file));
     },
   });
-  const settings = new SettingsView(info, () => library.refresh());
+  const settings = new SettingsView(info, () => library.refresh(), setAppearance);
   const tools = new ToolsView({
     library,
     openWith: async (file, tool) => {
@@ -80,10 +81,10 @@ async function start(): Promise<void> {
   });
 
   const nav = (target: Route, symbol: string, label: string) =>
-    h('button.nav', { type: 'button', dataset: { route: target }, onclick: () => show(target) }, icon(symbol, 20), label);
+    h('button.nav', { type: 'button', 'aria-label': label, dataset: { route: target }, onclick: () => show(target) }, icon(symbol, 20), h('span.nav-label', label));
   const openName = h('span.open-name');
   const openDot = h('span.open-dot', { title: 'Not saved yet' });
-  const openRow = h('button.nav.open-document', { type: 'button', hidden: true, dataset: { route: 'reader' }, onclick: () => show('reader') }, icon('license', 18), openName, openDot);
+  const openRow = h('button.nav.open-document', { type: 'button', hidden: true, dataset: { route: 'reader' }, onclick: () => show('reader') }, icon('license', 20), openName, openDot);
   const showOpenDocument = () => {
     const name = title(reader.file);
     openRow.hidden = !reader.file;
@@ -93,15 +94,54 @@ async function start(): Promise<void> {
     openDot.hidden = !reader.dirty;
   };
   const updatePill = h('button.update-pill', { type: 'button', hidden: true, onclick: () => void api.installUpdate() });
+
+  // The appearance, as in Settings: one choice, shown in both places.
+  const looks = ([['light', 'sun', 'Light'], ['system', 'appearance', 'Auto'], ['dark', 'moon', 'Dark']] as const).map(([value, symbol, label]) =>
+    h('button', { type: 'button', role: 'radio', title: value === 'system' ? 'As the computer is set' : label, 'aria-label': label, dataset: { look: value }, onclick: () => void setAppearance(value) },
+      icon(symbol, 14), h('span.nav-label', label)));
+  const showAppearance = () => looks.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === info.settings.appearance)));
+  async function setAppearance(value: Settings['appearance']): Promise<void> {
+    try {
+      info.settings = await api.setAppearance(value);
+    } catch (e) {
+      toast(message(e), true);
+    }
+    showAppearance();
+    if (!settings.el.hidden) await settings.render();
+  }
+
+  // Only the icons, for more room beside them. The names stay as tooltips and for screen readers.
+  const narrowButton = h('button.icon-button.rail-toggle', { type: 'button', onclick: () => void setNarrow(!info.settings.narrowSidebar) });
+  const showNarrow = () => {
+    const narrow = info.settings.narrowSidebar;
+    rail.classList.toggle('narrow', narrow);
+    narrowButton.title = narrow ? 'Show the names' : 'Show only icons';
+    narrowButton.setAttribute('aria-label', narrowButton.title);
+    narrowButton.replaceChildren(icon(narrow ? 'widen' : 'narrow', 16));
+    for (const b of rail.querySelectorAll<HTMLElement>('.nav:not(.open-document)')) b.title = narrow ? b.getAttribute('aria-label')! : '';
+  };
+  async function setNarrow(narrow: boolean): Promise<void> {
+    info.settings.narrowSidebar = narrow; // at once; it is only not remembered when it can't be written
+    showNarrow();
+    try {
+      info.settings = await api.setNarrowSidebar(narrow);
+    } catch (e) {
+      toast(message(e), true);
+    }
+  }
+
   const rail = h('nav.rail', { 'aria-label': 'PDFoundry' },
-    h('div.rail-brand', h('img', { src: 'logo.png', alt: '', width: 30, height: 30 }), h('span', 'PDFoundry')),
+    h('div.rail-brand', h('img', { src: 'logo.png', alt: '', width: 30, height: 30 }), h('span.nav-label', 'PDFoundry'), narrowButton),
     nav('documents', 'documents', 'Recent'),
     openRow,
     nav('tools', 'grid', 'Tools'),
     nav('settings', 'settings', 'Settings'),
     h('span.spacer'),
     updatePill,
+    h('div.rail-looks', { role: 'radiogroup', 'aria-label': 'Appearance' }, ...looks),
   );
+  showNarrow();
+  showAppearance();
   const main = h('main', library.el, reader.el, tools.el, settings.el);
   document.getElementById('app')!.append(rail, main);
 
@@ -118,7 +158,9 @@ async function start(): Promise<void> {
   function setUpdate(state: UpdateState): void {
     settings.setUpdate(state);
     updatePill.hidden = state.state !== 'ready';
-    if (state.state === 'ready') updatePill.replaceChildren(icon('update', 18), h('span', h('strong', `Version ${state.version} is ready`), h('small', 'Restart to update')));
+    if (state.state !== 'ready') return;
+    updatePill.title = `Version ${state.version} is ready. Restart to update`;
+    updatePill.replaceChildren(icon('update', 18), h('span', h('strong', `Version ${state.version} is ready`), h('small', 'Restart to update')));
   }
 
   const menuActions: Record<string, () => void> = {

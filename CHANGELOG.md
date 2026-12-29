@@ -4,6 +4,12 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 ## Unreleased
 
+Mac, Windows and Linux
+
+- A new look: clear panels of glass over a warm background, in light and dark, with the same colours, tools and names as before.
+- The sidebar can be made narrow, with only its icons, for more room beside it. It stays that way at the next start.
+- Light, dark or as the computer is set can also be chosen at the foot of the sidebar.
+
 iPhone and iPad
 
 **Check redacted files you shared:** the edges that a crop hides stayed in the picture of a redacted page and showed again after Reset Crop, and bookmarks kept their titles, which often repeat a heading of the page. If you shared a redacted file and that matters, redact the original again with this version.

@@ -64,7 +64,7 @@ export function pickDocuments<T extends 'one' | 'several'>(options: {
               toast(message(e), true);
             }
           },
-        }, h('span.tile.tile-graphite', icon('folder', 18)), h('span.row-text', h('span.row-title', 'Browse…'), h('span.row-detail', 'Choose a PDF anywhere on this computer'))),
+        }, h('span.tile.tile-coal', icon('folder', 18)), h('span.row-text', h('span.row-title', 'Browse…'), h('span.row-detail', 'Choose a PDF anywhere on this computer'))),
         ...shown.map((file) => {
           const at = ticked.indexOf(file.path);
           return h('button.picker-row', {
@@ -76,7 +76,7 @@ export function pickDocuments<T extends 'one' | 'several'>(options: {
               draw();
             },
           },
-          h('span.tile.tile-grey', icon('documents', 18)),
+          h('span.tile.tile-coal', icon('documents', 18)),
           h('span.row-text', h('span.row-title', title(file.name)), h('span.row-detail', folderName(file.folder))),
           file.path === options.open ? h('span.open-now', 'Open now') : null,
           options.mode === 'several' ? h('span.picker-tick', at === -1 ? '' : String(at + 1)) : null);
