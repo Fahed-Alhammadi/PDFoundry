@@ -200,7 +200,7 @@ pub fn background(dark: bool) -> tauri::window::Color {
     if dark {
         tauri::window::Color(0x12, 0x14, 0x1c, 0xff)
     } else {
-        tauri::window::Color(0xf6, 0xf4, 0xf1, 0xff)
+        tauri::window::Color(0xf4, 0xf0, 0xea, 0xff)
     }
 }
 
@@ -666,6 +666,10 @@ pub fn store_call(state: &AppState, name: &str, args: &Value) -> Option<Result<V
             .as_str()
             .ok_or_else(|| "That signature does not exist.".to_string())
             .and_then(|id| done(state.store().remove_signature(id, InkKind::parse(arg(args, 1))))),
+        "setNarrowSidebar" => {
+            let narrow = arg(args, 0) == &Value::Bool(true);
+            state.store().update(|s| s.narrow_sidebar = narrow).map(|s| json!(s))
+        }
         "setAutoUpdate" => {
             let on = arg(args, 0) == &Value::Bool(true);
             state.store().update(|s| s.auto_update = on).map(|s| json!(s))
@@ -941,7 +945,7 @@ mod tests {
         assert_eq!(info["dark"], true);
         assert_eq!(
             info["settings"],
-            json!({ "appearance": "system", "welcomed": false, "autoUpdate": true })
+            json!({ "appearance": "system", "welcomed": false, "autoUpdate": true, "narrowSidebar": false })
         );
         assert_eq!(info["selfTest"], Value::Null);
         assert_eq!(info["shots"], Value::Null);
@@ -1238,6 +1242,15 @@ mod tests {
         assert_eq!(t.call("setAutoUpdate", json!(["yes"])).unwrap()["autoUpdate"], false);
         assert_eq!(t.call("setAutoUpdate", json!([true])).unwrap()["autoUpdate"], true);
         assert!(t.state.settings().auto_update);
+        assert_eq!(
+            t.call("setNarrowSidebar", json!([true])).unwrap()["narrowSidebar"],
+            true
+        );
+        assert!(t.state.settings().narrow_sidebar);
+        assert_eq!(
+            t.call("setNarrowSidebar", json!(["yes"])).unwrap()["narrowSidebar"],
+            false
+        );
     }
 
     #[test]

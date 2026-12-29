@@ -1,6 +1,6 @@
 // Settings and About. Settings follows the system layout: plain rows in unlabelled groups, About in its own last one.
 import { api } from './api.ts';
-import type { AppInfo, LinkName, UpdateState } from './api.ts';
+import type { AppInfo, LinkName, Settings, UpdateState } from './api.ts';
 import { h, icon, toast } from './dom.ts';
 import { signatureDialog } from './sign.ts';
 
@@ -12,9 +12,13 @@ export class SettingsView {
   /** Called after the list of recent files was cleared. */
   private readonly cleared: () => unknown;
 
-  constructor(info: AppInfo, cleared: () => unknown) {
+  /** Changes the appearance, here and in the sidebar, and draws this page again. */
+  private readonly setAppearance: (value: Settings['appearance']) => Promise<void>;
+
+  constructor(info: AppInfo, cleared: () => unknown, setAppearance: (value: Settings['appearance']) => Promise<void>) {
     this.info = info;
     this.cleared = cleared;
+    this.setAppearance = setAppearance;
   }
 
   setUpdate(state: UpdateState): void {
@@ -42,8 +46,7 @@ export class SettingsView {
         h('button', {
           type: 'button', role: 'radio', 'aria-checked': String(this.info.settings.appearance === value),
           onclick: async () => {
-            this.info.settings = await api.setAppearance(value);
-            void this.render();
+            await this.setAppearance(value);
           },
         }, value === 'system' ? 'System' : value === 'light' ? 'Light' : 'Dark'),
       ),
@@ -62,21 +65,21 @@ export class SettingsView {
     this.el.replaceChildren(
       h('header.view-header', h('div', h('h1', 'Settings'))),
       h('div.settings-body',
-        h('div.group', row('appearance', 'tile-indigo', 'Appearance', null, appearance)),
+        h('div.group', row('appearance', 'tile-coal', 'Appearance', null, appearance)),
         h('div.group',
           row('sign', 'tile-ember', 'Signatures', signatures.length === 1 ? '1 saved' : `${signatures.length} saved`, null,
             () => void signatureDialog().then(() => this.render())),
           row('initials', 'tile-ember', 'Initials', initials.length === 1 ? '1 saved' : `${initials.length} saved`, null,
             () => void signatureDialog(undefined, 'initials').then(() => this.render())),
-          row('documents', 'tile-grey', 'Recent files', recent.length === 1 ? '1 file on the list' : `${recent.length} files on the list`,
+          row('documents', 'tile-coal', 'Recent files', recent.length === 1 ? '1 file on the list' : `${recent.length} files on the list`,
             h('button.button', { type: 'button', disabled: !recent.length, onclick: () => void api.clearRecent().then(() => Promise.all([this.render(), this.cleared()])) }, 'Clear list')),
         ),
         h('p.group-note', 'PDFoundry opens your files where they are and saves changes back to the same file when you choose Save. Clearing the list does not delete any file, and an open document stays open.'),
-        h('div.group', this.updateRow(), row('down', 'tile-green', 'Automatic updates',
+        h('div.group', this.updateRow(), row('down', 'tile-coal', 'Automatic updates',
           !this.info.settings.autoUpdate ? 'Off. PDFoundry looks for a new version only when you choose Check for updates.'
             : this.info.canUpdate ? 'Looks for a new version once a day and downloads it.' : 'Looks for a new version once a day.', autoUpdate)),
         h('p.group-note', 'Checking for updates is the only time PDFoundry uses the internet. Your documents are never sent anywhere.'),
-        h('div.group', row('info', 'tile-graphite', 'About PDFoundry', null, null, () => this.showAbout())),
+        h('div.group', row('info', 'tile-coal', 'About PDFoundry', null, null, () => this.showAbout())),
       ),
     );
   }
@@ -99,7 +102,7 @@ export class SettingsView {
       detail = `Version ${state.version} is available.`;
       control = h('button.button.primary', { type: 'button', onclick: () => void api.open('releases') }, 'Download');
     } else if (state.state === 'error') detail = `Could not check for updates: ${state.message}`;
-    return row('update', 'tile-green', 'Updates', detail, control);
+    return row('update', 'tile-coal', 'Updates', detail, control);
   }
 
   private aboutText: { title: string; file: string } | null = null;
