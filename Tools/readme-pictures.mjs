@@ -64,10 +64,10 @@ try {
   // Cut to the part that matters. x, y: where the cut starts in the screenshot, in its own pixels.
   const cut = (file, shot, x, y, width, height, from) => draw(file, width, height, `<div id="c" style="border-radius:14px">
     <img src="${url(`screenshots/${shot}.png`)}" style="position:absolute;width:${from}px;left:${-x}px;top:${-y}px"></div>`, 1)
-  await cut('redact.png', 'desktop/macos/18-redact', 208, 0, 972, 768, 1180)
-  await cut('tools.png', 'desktop/macos/11-tools', 208, 14, 972, 560, 1180)
+  await cut('redact.png', 'desktop/macos/18-redact', 226, 0, 954, 768, 1180)
+  await cut('tools.png', 'desktop/macos/11-tools', 226, 6, 954, 580, 1180)
   await cut('pages.png', 'desktop/macos/04-pages', 122, 26, 936, 344, 1180)
-  await cut('form.png', 'desktop/macos/15-form', 208, 0, 972, 768, 1180)
+  await cut('form.png', 'desktop/macos/15-form', 226, 0, 954, 768, 1180)
 
   // Phone screens at reading size (shown about 260 px wide).
   for (const [file, shot, width, height] of [
