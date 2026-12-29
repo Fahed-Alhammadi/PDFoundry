@@ -10,10 +10,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +38,14 @@ import java.io.File
 /** "This file is already as small as it can be." */
 const val CompressNoGain = "This file is already as small as it can be."
 
+/** What the sheet and its work, on another thread, tell each other. */
+private class CompressWork {
+    /** The sheet is no longer there. */
+    @Volatile var gone = false
+    /** Cancel was pressed. */
+    @Volatile var stopped = false
+}
+
 /**
  * Compress from the Tools tab: Smaller or Smallest, then a smaller copy, "<name> (compressed)", goes into
  * Documents; the source is only read and not listed. Shows the size before, and after it ran. A
@@ -53,7 +62,7 @@ fun CompressSheet(document: PickedDocument, password: String?, onDismiss: () -> 
     var started by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var made by remember { mutableStateOf<File?>(null) }
-    val sheet = remember { object { var gone = false } }
+    val sheet = remember { CompressWork() }
     DisposableEffect(document) {
         onDispose {
             sheet.gone = true
@@ -71,13 +80,20 @@ fun CompressSheet(document: PickedDocument, password: String?, onDismiss: () -> 
         SheetBody(actions = {
             Spacer(Modifier.height(14.dp))
             if (result != null) Button(onClick = { onDone(result) }, modifier = Modifier.fillMaxWidth()) { Text("Done") }
-            else Button(enabled = !working, modifier = Modifier.fillMaxWidth(), onClick = {
+            else if (working) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Compressing…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = { sheet.stopped = true }) { Text("Cancel") }
+                }
+            } else Button(modifier = Modifier.fillMaxWidth(), onClick = {
                 working = true
+                sheet.stopped = false
                 started = true
                 problem = null
                 app.scope.launch {
                     try {
-                        val out = store.compress(file, level, password, document.item.name)
+                        val out = store.compress(file, level, password, document.item.name, isCancelled = { sheet.stopped })
                         if (out == null) {
                             problem = CompressNoGain
                             started = false
@@ -86,6 +102,9 @@ fun CompressSheet(document: PickedDocument, password: String?, onDismiss: () -> 
                             store.release(listOf(document))
                             made = out
                         }
+                    } catch (e: InterruptedException) {
+                        if (sheet.gone) store.release(listOf(document))
+                        started = false
                     } catch (e: Exception) {
                         if (sheet.gone) store.release(listOf(document))
                         started = false
@@ -94,9 +113,7 @@ fun CompressSheet(document: PickedDocument, password: String?, onDismiss: () -> 
                         working = false
                     }
                 }
-            }) {
-                if (working) CircularProgressIndicator(Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp) else Text("Compress")
-            }
+            }) { Text("Compress") }
         }) {
             Text("Compress", style = MaterialTheme.typography.titleLarge)
             Text("${document.item.name} · ${formatSize(before)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

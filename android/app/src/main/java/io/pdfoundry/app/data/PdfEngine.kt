@@ -162,23 +162,43 @@ object PdfEngine {
 
     // region Whole documents
 
-    fun merge(sources: List<File>, destination: File) {
+    /**
+     * Writes [sources], one after the other, into the new file [destination]. It is written under another name first
+     * and gets its own only once it opens with as many pages as the sources have: any failure leaves no file.
+     */
+    fun merge(sources: List<File>, destination: File, join: (List<File>, File) -> Unit = ::join) {
         if (sources.isEmpty()) throw PdfException("There are no pages to save.")
         // The merged file could not carry an author's restrictions on: refused, as Extract and Split do.
         sources.firstOrNull { runCatching { isRestrictedOnly(it) }.getOrDefault(false) }?.let { throw PdfException("“${it.nameWithoutExtension}” can't be merged. Its author has restricted changes to it.") }
+        val temp = destination.temporary()
         try {
-            PDFMergerUtility().apply {
-                sources.forEach { addSource(it) }
-                destinationFileName = destination.path
-                mergeDocuments(memory())
-            }
+            val expected = sources.sumOf(::pagesInTree)
+            join(sources, temp)
+            failWithoutMemoryForTest()
+            if (pagesInTree(temp) != expected) throw PdfException("The merged document was not complete, so it was not kept. Nothing was changed.")
+            if (!temp.renameTo(destination)) throw PdfException("The merged document could not be saved. Nothing was changed.")
         } catch (e: InvalidPasswordException) {
-            destination.delete()
             throw PdfException("One of the documents is password protected. Use More › Remove Password first.")
-        } catch (e: IOException) {
-            destination.delete()
+        } catch (e: PdfException) {
+            throw e
+        } catch (e: OutOfMemoryError) {
+            throw PdfException("There isn't enough memory to merge these documents. Nothing was changed.")
+        } catch (e: Exception) {
             throw PdfException("One of the documents could not be read. It may be damaged.")
+        } catch (e: StackOverflowError) {
+            throw PdfException("One of the documents could not be read. It may be damaged.")
+        } finally {
+            temp.delete()
         }
+    }
+
+    /** The pages that are really there, one by one, as merging takes them: a damaged file may state another number. */
+    private fun pagesInTree(file: File): Int = PDDocument.load(file, memory()).use { it.pages.count() }
+
+    private fun join(sources: List<File>, destination: File) = PDFMergerUtility().run {
+        sources.forEach { addSource(it) }
+        destinationFileName = destination.path
+        mergeDocuments(memory())
     }
 
     /** Copies [pages] of [source] into a new file. With [password], the source is opened with it and the new file keeps it. */

@@ -55,7 +55,11 @@ class OcrTest {
         Canvas(this).drawText(text, x, 500f, paint)
     }
 
-    /** Page 1: a scan of "Invoice total"; page 2: real text; page 3: a scan of "فاتورة". */
+    /**
+     * Page 1: a scan of "Invoice total"; page 2: real text; page 3: a scan of "فاتورة رقم". Two words, as on page 1: with
+     * "فاتورة" alone, Tesseract took one letter for another as soon as the word was drawn a little differently, as
+     * Android 8 draws it (the same picture was misread on Android 15, and at other sizes both were).
+     */
     private fun makeMixed(name: String): File {
         val file = File(folder, "$name.pdf")
         PDDocument().use { document ->
@@ -71,7 +75,7 @@ class OcrTest {
                             stream.showText("Typed page with real text")
                             stream.endText()
                         }
-                        else -> stream.drawImage(LosslessFactory.createFromImage(document, scan(if (index == 0) "Invoice total" else "فاتورة")), 0f, 0f, 612f, 792f)
+                        else -> stream.drawImage(LosslessFactory.createFromImage(document, scan(if (index == 0) "Invoice total" else "فاتورة رقم")), 0f, 0f, 612f, 792f)
                     }
                 }
             }

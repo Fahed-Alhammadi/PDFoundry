@@ -698,6 +698,31 @@ class SaveSafetyTest {
     }
 
     @Test
+    fun aMergeWithoutEnoughMemoryDeletesNothing() = runBlocking {
+        store.import(listOf("Lease", "Annex").map { Uri.fromFile(makePdf(it, 2)) })
+        val files = store.items.map { it.file }
+        val library = files.first().parentFile!!
+        val before = library.list()!!.toSet()
+        io.pdfoundry.app.data.noMemoryForTest = true
+        try {
+            var error: Throwable? = null
+            try {
+                store.merge(store.items, "Both", deleteOriginals = true)
+            } catch (e: Throwable) {
+                error = e
+            }
+            assertEquals("There isn't enough memory to merge these documents. Nothing was changed.", error?.message)
+        } finally {
+            io.pdfoundry.app.data.noMemoryForTest = false
+        }
+        assertEquals("both are there, and no part of a merged one", before, library.list()!!.toSet())
+
+        val merged = store.merge(store.items, "Both", deleteOriginals = true)
+        assertEquals(4, pageCount(merged))
+        assertEquals("the originals go once the merged one is there", setOf(merged.name), library.list()!!.toSet())
+    }
+
+    @Test
     fun aHeldChangeWhoseSaveWasCutShortIsFinished() {
         runBlocking {
             val lease = makePdf("Lease", 1)

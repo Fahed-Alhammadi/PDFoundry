@@ -287,6 +287,29 @@ class PageToolsTest {
         assertEquals(before, md5(plain) + md5(locked))
     }
 
+    @Test
+    fun compressCancelledLeavesNothingBehind() {
+        val plain = makePdf("Photo", photo = photo(800))
+        val locked = File(folder, "Locked.pdf")
+        PdfEngine.protect(plain, "pw", locked)
+        val before = md5(plain) + md5(locked)
+        for ((source, password) in listOf(plain to null, locked to "pw")) {
+            // How often it asks in a whole run: cancelled at each of those moments, the last one included.
+            var asked = 0
+            assertTrue(Compress.run(source, CompressLevel.Smaller, password, File(folder, "Whole.pdf"), isCancelled = { asked++; false }))
+            File(folder, "Whole.pdf").delete()
+            assertTrue("asked $asked times", asked >= 2)
+            for (stop in 1..asked) {
+                var now = 0
+                org.junit.Assert.assertThrows(InterruptedException::class.java) {
+                    Compress.run(source, CompressLevel.Smaller, password, File(folder, "Photo (compressed).pdf"), isCancelled = { ++now >= stop })
+                }
+                assertEquals("stopped at $stop of $asked", setOf("Photo.pdf", "Locked.pdf"), folder.list()!!.toSet())
+            }
+        }
+        assertEquals(before, md5(plain) + md5(locked))
+    }
+
     // Export as Images ---------------------------------------------------------------------------
 
     @Test

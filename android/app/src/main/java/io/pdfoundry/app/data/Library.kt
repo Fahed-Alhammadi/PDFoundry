@@ -741,9 +741,18 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         }
     }
 
+    /** "%PDF-" may come anywhere in the first 1024 bytes, as on the desktop: some programs write something before it. */
     private fun isPdf(file: File): Boolean {
-        val header = file.inputStream().use { stream -> ByteArray(5).also { stream.read(it) } }
-        return String(header) == "%PDF-"
+        val head = ByteArray(1024)
+        var filled = 0
+        file.inputStream().use { stream ->
+            while (filled < head.size) {
+                val more = stream.read(head, filled, head.size - filled)
+                if (more < 0) break
+                filled += more
+            }
+        }
+        return String(head, 0, filled, Charsets.ISO_8859_1).contains("%PDF-")
     }
 
     // ----------------------------------------------------------------------------------------
@@ -851,7 +860,10 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
         }
     }
 
-    /** Merges [sources] as [fetch] left them: the merged document says, once, which of them were [unreached]. */
+    /**
+     * Merges [sources] as [fetch] left them: the merged document says, once, which of them were [unreached]. The
+     * originals go only once the merged document is there with every page; when it fails, nothing is deleted.
+     */
     suspend fun merge(sources: List<PdfItem>, name: String, deleteOriginals: Boolean, unreached: List<PdfItem> = emptyList()): File {
         sources.forEach { saved(it.file) }
         val destination = withContext(Dispatchers.IO) {
@@ -957,13 +969,14 @@ class DocumentStore(private val context: Context, private val outside: OutsideFi
     /**
      * Compress from the Tools tab: a smaller copy of [source], "<name> (compressed)", in the library.
      * Null when it would not be at least 5% smaller (nothing is kept then). [source] is only read; a
-     * protected one is opened with [password] and the copy keeps it.
+     * protected one is opened with [password] and the copy keeps it. Throws InterruptedException, and keeps
+     * nothing, once [isCancelled].
      */
-    suspend fun compress(source: File, level: CompressLevel, password: String?, baseName: String = source.nameWithoutExtension): File? {
+    suspend fun compress(source: File, level: CompressLevel, password: String?, baseName: String = source.nameWithoutExtension, isCancelled: () -> Boolean = { false }): File? {
         syncForReading(source)
         val made = withContext(Dispatchers.IO) {
             val destination = uniqueFile(baseName, " (compressed)")
-            if (Compress.run(source, level, password, destination)) destination else null
+            if (Compress.run(source, level, password, destination, isCancelled)) destination else null
         }
         if (made != null) refresh()
         return made

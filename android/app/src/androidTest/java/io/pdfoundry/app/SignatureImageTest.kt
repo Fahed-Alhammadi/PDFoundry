@@ -95,12 +95,37 @@ class SignatureImageTest {
     }
 
     @Test
-    fun alphaRightAtTheMinimumIsKept() {
-        // A half-transparent black pixel: ramp 1.0 x source alpha 32 = 32, kept as is.
-        val src = SignaturePixels(IntArray(100) { if (it == 0) argb(32, 0, 0, 0) else Color.WHITE }, 10, 10)
-        assertEquals(32, Color.alpha(SignatureImage.removeBackground(src.argb, 10, 10)[0]))
-        val below = SignaturePixels(IntArray(100) { if (it == 0) argb(31, 0, 0, 0) else Color.WHITE }, 10, 10)
+    fun aFaintSeeThroughPixelCountsAsWhatItLooksLikeOnWhite() {
+        // Black at alpha 24 is (231, 231, 231) on white: darkness 24, a ramp alpha of 36. At alpha 23 it is 30, below 32: dropped.
+        val src = SignaturePixels(IntArray(100) { if (it == 0) argb(24, 0, 0, 0) else Color.WHITE }, 10, 10)
+        assertEquals(argb(36, 231, 231, 231), SignatureImage.removeBackground(src.argb, 10, 10)[0])
+        val below = SignaturePixels(IntArray(100) { if (it == 0) argb(23, 0, 0, 0) else Color.WHITE }, 10, 10)
         assertEquals(0, SignatureImage.removeBackground(below.argb, 10, 10)[0])
+    }
+
+    @Test
+    fun aSeeThroughPictureIsReadAsInkOnWhitePaper() {
+        val ink = Color.rgb(120, 120, 120)
+        // The same strokes on white paper and on nothing, whatever colour the nothing has.
+        val onPaper = picture(100, 60, Color.WHITE, ink, 20, 25, 79, 34)
+        val expected = SignatureImage.process(onPaper, removeBackground = true)!!
+        assertEquals("the ink is kept in full", 255, Color.alpha(expected.at(10, 10)))
+        for (nothing in listOf(argb(0, 0, 0, 0), argb(0, 255, 255, 255))) {
+            val clear = picture(100, 60, nothing, ink, 20, 25, 79, 34)
+            assertEquals(255, SignatureImage.paperLevel(clear.argb))
+            val out = SignatureImage.process(clear, removeBackground = true)!!
+            assertEquals(expected.width to expected.height, out.width to out.height)
+            assertArrayEquals(expected.argb, out.argb)
+            // As a bitmap, which holds its colours multiplied by their alpha.
+            assertEquals(255, Color.alpha(SignatureImage.process(clear.toBitmap(), removeBackground = true)!!.getPixel(10, 10)))
+        }
+    }
+
+    @Test
+    fun halfSeeThroughInkIsMixedWithWhite() {
+        // Blue (0, 0, 200) at alpha 128 on white: 255 - 128 = 127, and 200 * 128 / 255 + 127 = 227.
+        val src = picture(100, 60, argb(0, 0, 0, 0), argb(128, 0, 0, 200), 20, 25, 79, 34)
+        assertEquals(argb(255, 127, 127, 227), SignatureImage.removeBackground(src.argb, 100, 60)[30 * 100 + 50])
     }
 
     @Test
