@@ -46,7 +46,8 @@ class CompressCancelTest {
         }
         val before = file.length() to file.lastModified()
         val library = context.app.store.file(name).parentFile!!
-        val listed = library.list()?.toSet().orEmpty()
+        // Only what Compress makes of this file: on a new device the welcome guide is written meanwhile.
+        fun left() = library.list().orEmpty().filter { name in it }
         var made: File? = null
         var shown by mutableStateOf(true)
         try {
@@ -60,10 +61,10 @@ class CompressCancelTest {
                 assertEquals("it was finished before Cancel", null, screen.find("Saved", wait = 500))
                 assertEquals(null, made)
             }
-            assertEquals("no file is left behind", listed, library.list()?.toSet().orEmpty())
+            assertEquals("no file is left behind", emptyList<String>(), left())
             assertEquals(before, file.length() to file.lastModified())
         } finally {
-            library.listFiles()?.filter { it.name.startsWith(name) }?.forEach { it.delete() }
+            left().forEach { File(library, it).delete() }
             root.deleteRecursively()
         }
     }

@@ -3885,8 +3885,8 @@ async function windowLookTest(check: Check, app: App): Promise<void> {
   });
   check('buttons and cards look pressed while they are', !without.length, without.join());
 
-  // The window as it is on the first start (window.rs, SIZE: as wide as in this test), and as wide as it was before
-  // version 3.1.3: the bar shows the names of its tools.
+  // As wide as the window is on the first start (window.rs, SIZE), and as it was before version 3.1.3, whatever this
+  // computer's screen has room for: the bar shows the names of its tools.
   const shell = document.getElementById('app')!;
   const widths: Record<string, unknown> = {};
   /** Does the bar show the names? Notes the room it has, and how much it needs for them. */
@@ -3907,10 +3907,11 @@ async function windowLookTest(check: Check, app: App): Promise<void> {
   all.push(await named('Fill & Sign, 1100'));
   reader.setMode('markup');
   all.push(await named('Markup, 1100'));
-  shell.style.width = '';
+  shell.style.width = '1180px';
   reader.addRedaction(0, { x: 0.1, y: 0.1, width: 0.2, height: 0.1 });
-  all.push(window.innerWidth === 1180 && (await named('Markup with Apply')));
+  all.push(await named('Markup with Apply, 1180'));
   reader.dropRedactions();
+  shell.style.width = '';
   check('in a window of the first size the Markup bar shows the names of its tools', all.every(Boolean), JSON.stringify(widths));
   await leaveUnsaved(reader);
 }
