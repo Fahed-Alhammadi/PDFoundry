@@ -47,10 +47,20 @@ final class QuickTests: XCTestCase {
         app.textFields.firstMatch.typeText("\n")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'There is no page'")).firstMatch.waitForExistence(timeout: 2))
         XCTAssertTrue(range.exists)
-        app.textFields.firstMatch.typeText("99")
+        // Return closes the field, and the sheet opens it again: a slow Mac takes a moment for it, and what is typed meanwhile
+        // is lost. (The iPhone's number pad has no Return; only another keyboard gets here.)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let field = app.textFields.firstMatch
+        for _ in 1...3 where field.value as? String != "99" {
+            sleep(2)
+            let typed = (field.value as? String).map { $0 == "Page number" ? 0 : $0.count } ?? 0
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed) + "99")
+            sleep(1)
+        }
+        XCTAssertEqual(field.value as? String, "99")
         tap("Go")
         let refusal = app.staticTexts["There is no page 99. Enter a number from 1 to 4."].firstMatch
-        XCTAssertTrue(refusal.waitForExistence(timeout: 5))
+        XCTAssertTrue(refusal.waitForExistence(timeout: 20), "It says \(app.staticTexts.allElementsBoundByIndex.map(\.label))")
         XCTAssertLessThanOrEqual(refusal.frame.maxY, keyboard.minY)
     }
 
