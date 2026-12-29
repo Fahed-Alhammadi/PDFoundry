@@ -139,8 +139,8 @@ Only the maintainer releases. Each app has its own version and its own tag:
 | Tag | What happens |
 | --- | --- |
 | `ios-X.Y.Z` | The signed app goes to TestFlight for internal testers. The public beta and the App Store are done by hand |
-| `android-X.Y.Z` | The signed app goes to Google Play and reaches everybody after Google's review |
-| `desktop-X.Y.Z` | The Mac app is signed and notarized, the Windows and Linux packages are built, and all are published as one GitHub release with the signed update feed (`latest.json`) |
+| `android-X.Y.Z` | The signed app is installed over the version before on an emulator and used. Then the same file goes to Google Play and reaches everybody after Google's review |
+| `desktop-X.Y.Z` | The Mac app is signed and notarized, the Windows and Linux packages are built, each is started over the version before, and all wait in a draft of the GitHub release with the signed update feed (`latest.json`). After a look at them, `scripts/publish-release.sh` publishes the same files |
 
 The iOS and Android workflows can also be started by hand with "upload" ticked. Before a release, add its entry to
 [CHANGELOG.md](CHANGELOG.md) and edit the notes the app shows under **About › What's new**: `PDFoundry/Resources/WhatsNew.txt`
