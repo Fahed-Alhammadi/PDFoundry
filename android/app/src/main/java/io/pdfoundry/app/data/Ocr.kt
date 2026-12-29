@@ -6,16 +6,21 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.googlecode.tesseract.android.TessBaseAPI
+import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
-import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.util.Matrix
 import java.io.File
+import java.text.Bidi
+import java.util.Locale
 import java.util.concurrent.CancellationException
 
 /** One recognised word: its text (in reading order) and its box in pixels of the page picture. */
@@ -108,8 +113,7 @@ object Ocr {
             progress(pages.size, pages.size)
             if (found.isEmpty()) return 0
             PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).use { document ->
-                val arabic = context.assets.open("fonts/NotoNaskhArabic-Regular.ttf").use { PDType0Font.load(document, it, true) }
-                for ((index, value) in found) addInvisibleText(document, index, value.first, value.second, arabic)
+                addWords(document, found)
                 document.save(result)
             }
             if (isCancelled()) throw CancellationException()
@@ -161,56 +165,127 @@ object Ocr {
         return words
     }
 
-    /** The Arabic blocks of Unicode. */
-    private fun isArabic(c: Char) = c in '\u0600'..'\u06FF' || c in '\u0750'..'\u077F' || c in '\u08A0'..'\u08FF' || c in '\uFB50'..'\uFDFF' || c in '\uFE70'..'\uFEFF'
-
     /**
-     * An Arabic word as it is drawn: right to left, so its glyphs are written in visual order (each base
-     * letter with its marks). Text extraction turns visual order back into reading order, as it does for
-     * any PDF with Arabic text, so search and copy give the word as recognised.
+     * A word as it is drawn from left to right: the parts written from right to left turned round, numbers and
+     * Latin letters in them as they are. Text extraction (PdfBox, the reader's own selection, other apps) does the
+     * same again, letter by letter, which gives the word as recognised. So a mark comes before its letter here, and
+     * a bracket is the one that is seen.
      */
     internal fun visualOrder(word: String): String {
-        val clusters = mutableListOf<StringBuilder>()
-        for (c in word) {
-            val mark = Character.getType(c) == Character.NON_SPACING_MARK.toInt()
-            if (mark && clusters.isNotEmpty()) clusters.last().append(c) else clusters += StringBuilder().append(c)
+        val bidi = Bidi(word, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT)
+        if (bidi.isLeftToRight) return word
+        val runs = (0 until bidi.runCount).toList().toTypedArray<Any>()
+        Bidi.reorderVisually(ByteArray(runs.size) { bidi.getRunLevel(it).toByte() }, 0, runs, 0, runs.size)
+        return runs.joinToString("") { run ->
+            val part = word.substring(bidi.getRunStart(run as Int), bidi.getRunLimit(run))
+            if (bidi.getRunLevel(run) % 2 == 0) part else part.reversed().map { mirrored[it] ?: it }.joinToString("")
         }
-        return clusters.reversed().joinToString("")
     }
 
     /**
-     * Writes [words] (boxes in pixels of a picture of the displayed page at [scale] pixels per point) as
-     * invisible text, each word stretched to its box, on the page as displayed (rotation and crop box).
+     * Writes the words of each page in [found] (boxes in pixels of a picture of the displayed page, at so many pixels
+     * per point) as invisible text, each word stretched to its box, on the page as displayed (rotation and crop box).
      */
-    internal fun addInvisibleText(document: PDDocument, pageIndex: Int, words: List<OcrWord>, scale: Float, arabic: PDFont) {
+    internal fun addWords(document: PDDocument, found: Map<Int, Pair<List<OcrWord>, Float>>) {
+        val font = GlyphlessFont(document, found.values.flatMap { (words, _) -> words.map { it.text } })
+        for ((index, value) in found) addInvisibleText(document, index, value.first, value.second, font)
+    }
+
+    private fun addInvisibleText(document: PDDocument, pageIndex: Int, words: List<OcrWord>, scale: Float, font: GlyphlessFont) {
         val page = document.getPage(pageIndex)
         val frame = PageFrame(page)
-        val latin = PDType1Font.HELVETICA
         PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use { stream ->
             stream.transform(frame.toPage)
             stream.beginText()
             stream.setRenderingMode(RenderingMode.NEITHER)
             for (word in words) {
-                val rtl = word.text.any(::isArabic)
-                val font = if (rtl) arabic else latin
-                val shown = if (rtl) visualOrder(word.text) else word.text
-                val natural = runCatching { font.getStringWidth(shown) / 1000f }.getOrNull() ?: continue
-                if (natural <= 0f) continue
+                val codes = font.codes(visualOrder(word.text))
+                if (codes.isEmpty()) continue
                 val left = word.left / scale
                 val right = word.right / scale
                 val bottom = frame.height - word.bottom / scale
                 val height = (word.bottom - word.top) / scale
                 val size = height.coerceAtLeast(1f)
-                val stretch = ((right - left) / (natural * size) * 100f).coerceIn(10f, 1000f)
-                runCatching {
-                    stream.setFont(font, size)
-                    stream.setHorizontalScaling(stretch)
-                    // The baseline a fifth of the way up the box: the rest is for letters that hang below it.
-                    stream.setTextMatrix(Matrix(1f, 0f, 0f, 1f, left, bottom + height * 0.2f))
-                    stream.showText(shown)
-                }
+                stream.setFont(font.font, size)
+                stream.setHorizontalScaling((right - left) / (codes.size * GlyphlessFont.ADVANCE * size) * 100f)
+                // The baseline a fifth of the way up the box: the rest is for letters that hang below it.
+                stream.setTextMatrix(Matrix(1f, 0f, 0f, 1f, left, bottom + height * 0.2f))
+                // PdfBox can only write text in fonts that have the letters.
+                @Suppress("DEPRECATION")
+                stream.appendRawCommands(codes.joinToString("", "<", "> Tj\n") { "%04X".format(Locale.ROOT, it) })
             }
             stream.endText()
         }
+    }
+}
+
+/** Brackets and quotes that are seen the other way round in text written from right to left. */
+internal val mirrored = "()[]{}<>«»".chunked(2).flatMap { listOf(it[0] to it[1], it[1] to it[0]) }.toMap()
+
+/**
+ * A font without any glyphs for the letters in [texts], as Tesseract uses it in its own PDFs: nothing is ever drawn
+ * with it, it only says which letter each code stands for. So every script works, and no font goes into the file.
+ */
+private class GlyphlessFont(document: PDDocument, texts: List<String>) {
+    // Code n + 1 is the n-th letter. A code has two bytes, far more than one document has different letters.
+    private val codes = LinkedHashMap<Int, Int>().apply { texts.forEach { text -> text.codePoints().forEach { if (size < 0xFFFF) putIfAbsent(it, size + 1) } } }
+
+    val font: PDFont
+
+    init {
+        fun name(text: String) = COSName.getPDFName(text)
+        val descriptor = COSDictionary().apply {
+            setItem(COSName.TYPE, COSName.FONT_DESC)
+            setName(COSName.FONT_NAME, NAME)
+            setInt(COSName.FLAGS, 5)
+            setItem(COSName.FONT_BBOX, PDRectangle(500f, 1000f))
+            setInt(COSName.ITALIC_ANGLE, 0)
+            setInt(COSName.ASCENT, 1000)
+            setInt(COSName.DESCENT, 0)
+            setInt(COSName.CAP_HEIGHT, 1000)
+            setInt(COSName.STEM_V, 80)
+        }
+        val descendant = COSDictionary().apply {
+            setItem(COSName.TYPE, COSName.FONT)
+            setItem(COSName.SUBTYPE, COSName.CID_FONT_TYPE2)
+            setName(COSName.BASE_FONT, NAME)
+            setItem(COSName.CIDSYSTEMINFO, COSDictionary().apply { setString(COSName.REGISTRY, "Adobe"); setString(COSName.ORDERING, "Identity"); setInt(COSName.SUPPLEMENT, 0) })
+            setItem(COSName.FONT_DESC, descriptor)
+            setInt(COSName.DW, (ADVANCE * 1000).toInt())
+            setItem(COSName.CID_TO_GID_MAP, COSName.IDENTITY)
+        }
+        val letters = document.document.createCOSStream()
+        letters.createOutputStream(COSName.FLATE_DECODE).use { it.write(toUnicode().toByteArray(Charsets.US_ASCII)) }
+        font = PDType0Font(COSDictionary().apply {
+            setItem(COSName.TYPE, COSName.FONT)
+            setItem(COSName.SUBTYPE, COSName.TYPE0)
+            setName(COSName.BASE_FONT, NAME)
+            setItem(COSName.ENCODING, name("Identity-H"))
+            setItem(COSName.DESCENDANT_FONTS, COSArray().apply { add(descendant) })
+            setItem(COSName.TO_UNICODE, letters)
+        })
+    }
+
+    fun codes(text: String): List<Int> = text.codePoints().toArray().toList().mapNotNull { codes[it] }
+
+    /** The letter of each code, as UTF-16. */
+    private fun toUnicode() = buildString {
+        append("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n")
+        append("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n")
+        append("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
+        for (part in codes.entries.chunked(100)) {
+            append("${part.size} beginbfchar\n")
+            for ((letter, code) in part) append("<${hex(code)}> <${String(Character.toChars(letter)).map { hex(it.code) }.joinToString("")}>\n")
+            append("endbfchar\n")
+        }
+        append("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")
+    }
+
+    private fun hex(value: Int) = "%04X".format(Locale.ROOT, value)
+
+    companion object {
+        /** Every letter is half as wide as the text is high. */
+        const val ADVANCE = 0.5f
+        private const val NAME = "GlyphLessFont"
     }
 }

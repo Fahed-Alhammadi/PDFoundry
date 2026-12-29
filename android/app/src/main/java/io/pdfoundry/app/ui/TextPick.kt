@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.pdfoundry.app.data.Edge
 import io.pdfoundry.app.data.TextWord
+import io.pdfoundry.app.data.mirrored
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -301,8 +302,6 @@ private fun inReadingOrder(drawn: String): String {
         if (bidi.getRunLevel(run) % 2 == 0) part else part.reversed().map { mirrored[it] ?: it }.joinToString("")
     }
 }
-
-private val mirrored = "()[]{}<>«»".chunked(2).flatMap { listOf(it[0] to it[1], it[1] to it[0]) }.toMap()
 
 /** Copies text from a document and says so (Android 13 and later say it themselves). */
 internal fun Context.copyText(text: String) {

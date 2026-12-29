@@ -36,7 +36,7 @@ object ExportImages {
     /**
      * Renders [pages] (0-based) of [source] into [folder] and returns the files in page order. A
      * protected [source] is opened with [password] through a temporary unlocked copy, deleted at the end.
-     * [isCancelled] stops between pages; the files made so far are deleted then.
+     * [isCancelled] stops between pages and after the last one; the files made so far are deleted then.
      */
     fun run(
         source: File,
@@ -85,6 +85,7 @@ object ExportImages {
                                 }
                             }
                         }
+                        if (isCancelled()) throw InterruptedException()
                         progress(wanted.size, wanted.size)
                     }
                 }

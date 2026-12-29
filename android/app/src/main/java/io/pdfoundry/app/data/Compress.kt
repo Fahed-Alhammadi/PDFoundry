@@ -48,12 +48,13 @@ object Compress {
                 for (page in document.pages) runCatching { Finder(page, placed).processPage(page) }
                 for ((stream, points) in placed) runCatching { recompress(stream, points, level) }
                 document.save(plain ?: destination)
+                failWithoutMemoryForTest()
             }
             // The copy keeps the source's password.
             if (password != null) PdfEngine.protect(plain!!, password, destination)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             destination.delete()
-            throw e
+            throw if (e is OutOfMemoryError) PdfException("There isn't enough memory to compress this file. Nothing was changed.") else e
         } finally {
             unlocked?.delete()
             plain?.delete()

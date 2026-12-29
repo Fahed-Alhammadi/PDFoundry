@@ -871,6 +871,9 @@ class ReaderState(
             } catch (e: Exception) {
                 message = e.message ?: "The text could not be recognised."
                 null
+            } catch (e: OutOfMemoryError) {
+                message = "There isn't enough memory for this change. Nothing was changed."
+                null
             }
             ocrProgress = null
             when {

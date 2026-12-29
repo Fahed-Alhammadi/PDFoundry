@@ -96,6 +96,20 @@ internal class LeftOutPages(private val document: PDDocument, leaving: Set<Int>)
         return if (found is COSDictionary) found.getDictionaryObject(COSName.D) else found
     }
 
+    /** The page a bookmark leads to, by itself, by name or by an action; null when it is none of this document. */
+    fun pageOf(bookmark: COSDictionary): COSDictionary? {
+        val action = (bookmark.getDictionaryObject(COSName.A) as? COSDictionary)?.takeIf { it.getCOSName(COSName.S)?.name == "GoTo" }
+        return listOf(bookmark.getItem(COSName.DEST), action?.getItem(COSName.D), action?.getItem(StructDestination)).firstNotNullOfOrNull { destination ->
+            when (val first = (explicit(destination) as? COSArray)?.takeIf { it.size() > 0 }?.getObject(0)) {
+                // Some programs write the page's number.
+                is COSNumber -> first.intValue().takeIf { it in 0 until document.numberOfPages }?.let { document.getPage(it).cosObject }
+                // A part of the structure tree says which page it is on.
+                is COSDictionary -> if (first in staying || first in leavingPages) first else first.getDictionaryObject(COSName.PG) as? COSDictionary
+                else -> null
+            }
+        }
+    }
+
     fun isGoneDestination(destination: COSBase?): Boolean = isGone(explicit(destination))
 
     /** True for what leaves with the pages, and for a destination or an action that leads to it. */

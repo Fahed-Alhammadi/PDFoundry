@@ -7,6 +7,7 @@ import io.pdfoundry.app.data.ImageFolder
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,9 +77,24 @@ class FolderExportTest {
     }
 
     @Test
+    fun cancelStopsBetweenTwoPicturesAndKeepsTheOnesSaved() {
+        val folder = Folder()
+        val result = FolderExport.write(folder, made, "image/png", isCancelled = { folder.dir.list()!!.size == 2 })
+        assertEquals(2, result.saved)
+        assertTrue(result.stopped)
+        assertEquals("the picture that was not started is no failure", emptyList<Int>(), result.failed)
+        assertEquals(listOf("Lease page 1.png", "Lease page 2.png"), folder.dir.list()!!.sorted())
+        assertEquals("picture 2", File(folder.dir, "Lease page 2.png").readText())
+        // Pressed while the last picture was written: they are all there, nothing was stopped.
+        assertFalse(FolderExport.write(Folder(), made.take(1), "image/png", isCancelled = { folder.dir.list()!!.size > 2 }).stopped)
+    }
+
+    @Test
     fun theSummaryNamesEveryPageLeft() {
         assertEquals("Saved 3 pictures.", FolderExport.summary(3, 3, emptyList()))
         assertEquals("Saved 1 picture.", FolderExport.summary(1, 1, emptyList()))
+        assertEquals("Export stopped. No pictures were saved.", FolderExport.stopped(0))
+        assertEquals("Export stopped. 1 picture was already saved.", FolderExport.stopped(1))
         assertEquals("Saved 1 of 4 pictures. Pages 2, 3 and 4 couldn't be saved.", FolderExport.summary(1, 4, listOf(4, 2, 3)))
     }
 }

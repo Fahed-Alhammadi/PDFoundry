@@ -80,13 +80,17 @@ private val opensFine: MutableSet<String> = java.util.concurrent.ConcurrentHashM
 @androidx.annotation.VisibleForTesting
 @Volatile internal var noMemoryForTest = false
 
+internal fun failWithoutMemoryForTest() {
+    if (noMemoryForTest) throw OutOfMemoryError("Out of memory (test)")
+}
+
 /**
  * Android's own renderer for [file], open as [descriptor]. Every use of it starts here: on Android 8, once it has been
  * given a file it can't open (one with a password, say), it refuses every other file too until the app is started
  * again. So there PdfBox has a look first. Throws SecurityException for a file with a password, as PdfRenderer does.
  */
 internal fun pdfRenderer(file: File, descriptor: android.os.ParcelFileDescriptor): android.graphics.pdf.PdfRenderer {
-    if (noMemoryForTest) throw OutOfMemoryError("Out of memory (test)")
+    failWithoutMemoryForTest()
     val asSeen = "${file.path} ${file.lastModified()} ${file.length()}"
     // PdfBox needs the file's size on the disk for a moment. Without that room it could not tell a good file from a bad one.
     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P && asSeen !in opensFine && (file.parentFile?.usableSpace ?: 0L) > file.length() * 2) {
