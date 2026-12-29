@@ -61,7 +61,7 @@ async function start(): Promise<void> {
       return reader.unsaved(file) ?? (await api.read(file));
     },
   });
-  const settings = new SettingsView(info);
+  const settings = new SettingsView(info, () => library.refresh());
   const tools = new ToolsView({
     library,
     openWith: async (file, tool) => {
@@ -209,6 +209,7 @@ async function start(): Promise<void> {
     else if (event === 'menu') runMenu(data as string);
     else if (event === 'dragging') library.dragging(data === true);
     else if (event === 'opened') arrived(data as Opened);
+    else if (event === 'stayed') reader.report(); // let go without saving, but the update could not be installed
     else if (event === 'redactionsOnClose' || event === 'saveAndClose') {
       // Closing the window: the user chose Apply or Discard (waiting redactions), or Save (unsaved changes).
       void answerClose(event, data, {

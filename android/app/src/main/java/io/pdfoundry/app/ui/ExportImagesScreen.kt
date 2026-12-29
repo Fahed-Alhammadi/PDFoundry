@@ -52,6 +52,15 @@ private enum class ExportTarget { Share, Folder }
 /** Pictures that could not be written into the picked folder, kept (with the rendered files) for Retry. */
 private class FailedSave(val folder: File, val tree: Uri, val files: List<File>, val pages: List<Int>, val total: Int, val saved: Int)
 
+/** What the sheet and its work, on another thread, tell each other. */
+private class ExportWork {
+    /** The sheet is no longer there. */
+    @Volatile var gone = false
+    /** Cancel was pressed. */
+    @Volatile var stopped = false
+    @Volatile var kept: File? = null
+}
+
 /**
  * Export as Images from the Tools tab: All pages or Custom ranges, PNG or JPEG, Screen (150 dpi) or
  * Print (300 dpi). Share hands the pictures to the share sheet; Save to Folder writes them into a folder
@@ -72,11 +81,10 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var failedSave by remember { mutableStateOf<FailedSave?>(null) }
-    val sheet = remember { object { var gone = false; var cancelled = false; var kept: File? = null } }
+    val sheet = remember { ExportWork() }
     DisposableEffect(document) {
         onDispose {
             sheet.gone = true
-            sheet.cancelled = true
             sheet.kept?.let { kept -> app.scope.launch(Dispatchers.IO) { kept.deleteRecursively() } }
             store.release(listOf(document))
         }
@@ -84,9 +92,15 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
 
     /** Writes [files] (pictures of [pageNumbers]) into [tree]; keeps the ones that failed for Retry and says which. */
     suspend fun saveToFolder(folder: File, tree: Uri, files: List<File>, pageNumbers: List<Int>, total: Int, savedBefore: Int) {
-        val result = withContext(Dispatchers.IO) { FolderExport.write(TreeImageFolder(context.contentResolver, tree), files, format.mime) }
+        val result = withContext(Dispatchers.IO) { FolderExport.write(TreeImageFolder(context.contentResolver, tree), files, format.mime, isCancelled = { sheet.stopped }) }
         val saved = savedBefore + result.saved
-        if (result.failed.isEmpty()) {
+        if (result.stopped) {
+            failedSave = null
+            sheet.kept = null
+            withContext(Dispatchers.IO) { folder.deleteRecursively() }
+            onMessage(FolderExport.stopped(saved))
+            if (!sheet.gone) onDismiss()
+        } else if (result.failed.isEmpty()) {
             failedSave = null
             sheet.kept = null
             withContext(Dispatchers.IO) { folder.deleteRecursively() }
@@ -105,6 +119,7 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
         if (progress != null) return
         problem = null
         progress = 0 to failed.files.size
+        sheet.stopped = false
         app.scope.launch {
             try {
                 saveToFolder(failed.folder, failed.tree, failed.files, failed.pages, failed.total, failed.saved)
@@ -136,15 +151,16 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
         failedSave = null
         sheet.kept = null
         progress = 0 to pages.size
-        sheet.cancelled = false
+        sheet.stopped = false
         val pageNumbers = pages.map { it + 1 }
         app.scope.launch {
             val folder = File(context.cacheDir, "exports/${System.nanoTime()}")
             try {
                 val made = withContext(Dispatchers.IO) {
                     File(context.cacheDir, "exports").listFiles()?.forEach { it.deleteRecursively() }
-                    ExportImages.run(file, pages, format, quality.dpi, folder, document.item.name, password, progress = { done, total -> progress = done to total }, isCancelled = { sheet.cancelled })
+                    ExportImages.run(file, pages, format, quality.dpi, folder, document.item.name, password, progress = { done, total -> progress = done to total }, isCancelled = { sheet.stopped || sheet.gone })
                 }
+                if (sheet.stopped) throw InterruptedException()
                 when (target) {
                     ExportTarget.Share -> {
                         context.shareImages(made, format.mime)
@@ -176,7 +192,7 @@ fun ExportImagesSheet(document: PickedDocument, password: String?, onDismiss: ()
                 LinearProgressIndicator(progress = { if (running.second == 0) 0f else running.first.toFloat() / running.second }, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Page ${minOf(running.first + 1, running.second)} of ${running.second}…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { sheet.cancelled = true }) { Text("Cancel") }
+                    OutlinedButton(onClick = { sheet.stopped = true }) { Text("Cancel") }
                 }
             } else if (failedSave != null) {
                 Row {

@@ -86,6 +86,33 @@ class PdfEngineTest {
     }
 
     @Test
+    fun aMergeThatLosesPagesIsNotKept() {
+        val sources = listOf(makePdf("Alpha", 2), makePdf("Beta", 3))
+        val before = folder.list()!!.toSet()
+        val destination = File(folder, "short.pdf")
+
+        val error = assertThrows(PdfException::class.java) { PdfEngine.merge(sources, destination) { files, out -> files.first().copyTo(out) } }
+
+        assertEquals("The merged document was not complete, so it was not kept. Nothing was changed.", error.message)
+        assertEquals("nothing is left behind", before, folder.list()!!.toSet())
+    }
+
+    @Test
+    fun aMergeThatStopsHalfWayLeavesNoFile() {
+        val sources = listOf(makePdf("Alpha", 2), makePdf("Beta", 3))
+        val before = folder.list()!!.toSet()
+        for (problem in listOf(java.io.IOException("disk"), IllegalStateException("pdf"), OutOfMemoryError("memory"), StackOverflowError())) {
+            assertThrows(PdfException::class.java) {
+                PdfEngine.merge(sources, File(folder, "half.pdf")) { _, out ->
+                    out.writeText("%PDF-1.4 half")
+                    throw problem
+                }
+            }
+            assertEquals("$problem", before, folder.list()!!.toSet())
+        }
+    }
+
+    @Test
     fun extractCopiesOnlyChosenPages() {
         val source = makePdf("Source", 4)
         val extracted = File(folder, "extract.pdf")

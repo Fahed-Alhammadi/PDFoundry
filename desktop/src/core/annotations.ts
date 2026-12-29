@@ -231,7 +231,16 @@ export function remove(doc: PDFDocument, page: PDFPage, mark: { ref: PDFRef | un
       if (!(entry instanceof PDFRef)) continue;
       const stream = doc.context.lookup(entry);
       const resources = stream && 'dict' in stream ? (stream as { dict: PDFDict }).dict.lookupMaybe(PDFName.of('Resources'), PDFDict) : undefined;
-      for (const [, image] of resources?.lookupMaybe(PDFName.of('XObject'), PDFDict)?.entries() ?? []) if (image instanceof PDFRef) doc.context.delete(image);
+      for (const [, image] of resources?.lookupMaybe(PDFName.of('XObject'), PDFDict)?.entries() ?? []) {
+        if (!(image instanceof PDFRef)) continue;
+        // What is see-through in it is an image of its own, with the same outline.
+        const picture = doc.context.lookup(image);
+        for (const key of ['SMask', 'Mask']) {
+          const mask = picture && 'dict' in picture ? (picture as { dict: PDFDict }).dict.get(PDFName.of(key)) : undefined;
+          if (mask instanceof PDFRef) doc.context.delete(mask);
+        }
+        doc.context.delete(image);
+      }
       doc.context.delete(entry);
     }
   }

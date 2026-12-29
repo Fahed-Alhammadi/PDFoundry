@@ -2,6 +2,51 @@
 
 PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS), Android, and desktop (macOS, Windows and Linux). Newest first.
 
+## Unreleased
+
+iPhone and iPad
+
+**Check redacted files you shared:** the edges that a crop hides stayed in the picture of a redacted page and showed again after Reset Crop, and bookmarks kept their titles, which often repeat a heading of the page. If you shared a redacted file and that matters, redact the original again with this version.
+
+- **Redact** leaves out what the crop hides. A bookmark to a redacted page is now called "Page 5", after the page's number, and still leads there.
+- Redacting many pages shows its progress and can be cancelled.
+- **Compress** no longer damages pictures that are stored in one unusual way, keeps the colours of pictures with a colour profile, and leaves pictures on a layer alone.
+- A signature from a picture with a see-through background keeps its lighter ink.
+- Saving, protecting and recovering a document that another app changes at the same moment is safer.
+
+## Android 1.4.3 (2026-12-29)
+
+**Check redacted files you shared:** bookmarks to a redacted page kept their titles, which often repeat a heading of the page, and hidden document information stayed in the file. If you shared a redacted file and that matters, redact the original again with this version.
+
+- **Redact:** a bookmark to a redacted page is now called "Page 5", after the page's number, and still leads there. Hidden document information, the names of layers only that page used, and the choices of form buttons on it are removed.
+- **Make Searchable:** Arabic text, and numbers in it, can now be found and copied correctly, and no word is left out. A file you made searchable before keeps its wrong text: do it again from the original.
+- **Compress** can be cancelled. In **Export as Images**, Cancel also works while the pictures are being saved in a folder.
+- **Merge** deletes the originals, when you ask for that, only after the merged document was opened again and has every page.
+- PDFs with something written before their beginning open now.
+- **Make Searchable**, **Compress** and **Merge** say when there is not enough memory instead of closing the app.
+- A signature from a picture with a see-through background keeps its lighter ink.
+
+## Desktop 3.1.3 (2026-12-29)
+
+**Check redacted files you shared:** Redact made the page a picture, as it should, but when several pages share one list of pictures and drawings, as in many PDFs, those of the redacted page could stay hidden in the file. Bookmark titles, form fields and hidden document information could stay too. If you shared a redacted file and that matters, redact the original again with this version.
+
+- **Redact** leaves nothing of the page in the file. A bookmark to it is now called "Page 5", after the page's number, and still leads there.
+- Deleting a signature or text you placed also removes the hidden outline of its letters. A file saved before keeps it.
+- **Split** and **Export as Images** with a very long file name: the files no longer replace each other.
+- PDF/A files, as used for archives, can be changed and protected with a password. A protected file no longer says it is PDF/A.
+- **Make Searchable:** numbers in Arabic text can now be found and copied correctly. A file you made searchable before keeps its wrong numbers: do it again from the original.
+- **Underline** and **Strikethrough** follow the text on pages that are stored on their side.
+- Forms: choices in Arabic and other scripts show instead of question marks, and a box ticked on a duplicated page is the right one.
+- **Document Info** also changes the title and author in the document's hidden information.
+- After a crash, unsaved changes can also be recovered when the file itself was damaged: they are saved as a new file.
+- When an update can't be installed, unsaved changes are asked about again and kept for a crash.
+- The names of all Markup tools show in a new window, which is a little wider now.
+- Escape cancels a shape or a redaction box you are still drawing, form fields don't react while you draw them, and a placed item can't become larger than the page.
+- A second click on a menu's button closes the menu. Dark appearance: dark colours and dialogs have a visible edge.
+- **Clear list** in Settings also empties the Recent page at once. Large documents use less memory.
+- A signature from a picture with a see-through background keeps its lighter ink.
+- Windows: zooming in works with Ctrl and + on every keyboard, and with the number pad.
+
 ## Android 1.4.2 (2026-12-25)
 
 - **Android 8:** one password-protected or damaged PDF no longer keeps all other documents from opening.

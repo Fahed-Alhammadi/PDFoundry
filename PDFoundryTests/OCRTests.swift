@@ -186,4 +186,15 @@ struct OCRTests {
         #expect(try Data(contentsOf: url) == original)
         #expect(OCR.nothingFoundMessage == "No text was found on these pages.")
     }
+
+    /// The invisible text reads back in the order it is read, also numbers in Arabic digits and words that mix digits and letters.
+    @Test(arguments: ["\u{0662}\u{0660}\u{0662}\u{0666}", "2026\u{0645}", "\u{0641}\u{0627}\u{062A}\u{0648}\u{0631}\u{0629} \u{0662}\u{0660}\u{0662}\u{0666}",
+                      "\u{0641}\u{0627}\u{062A}\u{0648}\u{0631}\u{0629} 2026", "Total \u{0662}\u{0660}\u{0662}\u{0666} USD", "\u{0641}\u{0627}\u{062A}\u{0648}\u{0631}\u{0629}"])
+    func hiddenTextReadsBackInOrder(text: String) throws {
+        let page = try #require(PDFDocument(data: MarkupFixture.textPDF([""]))?.page(at: 0))
+        let source = try #require(OCR.PageSource(page))
+        let data = try #require(OCR.build(source, lines: [OCR.Line(text: text, box: CGRect(x: 0.2, y: 0.5, width: 0.4, height: 0.04))]))
+        let read = (PDFDocument(data: data)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(read == text)
+    }
 }

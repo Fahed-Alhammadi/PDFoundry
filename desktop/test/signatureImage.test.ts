@@ -54,13 +54,13 @@ test('the alpha ramps up linearly between darkness 18 and 60 (soft edges)', () =
 
 test('faint pixels (final alpha below 32) are dropped; 32 and above are kept', () => {
   const image = picture(20, 10, [255, 255, 255, 255]);
-  // darkness 22: ramp alpha 24 -> 0. darkness 24: ramp alpha 36 -> kept. darkness 40 at source alpha 128: 22/42 * 128 = 67, kept.
+  // darkness 22: ramp alpha 24 -> 0. darkness 24: ramp alpha 36 -> kept. Half see-through, 215 is 235 on white: darkness 20 -> 0.
   image.data.set([233, 233, 233, 255], 0);
   image.data.set([231, 231, 231, 255], 4);
   image.data.set([215, 215, 215, 128], 8);
   image.data.set([234, 234, 234, 255], 12); // darkness 21: ramp alpha 18 -> 0
   const out = removeBackground(image.data, 20, 10);
-  assert.deepEqual([out[3], out[7], out[11], out[15]], [0, 36, 67, 0]);
+  assert.deepEqual([out[3], out[7], out[11], out[15]], [0, 36, 0, 0]);
 });
 
 test('the paper level is the smallest whole luminance level reaching ceil(90%) of the pixels', () => {
@@ -97,6 +97,18 @@ test('pixels already transparent in the source stay transparent', () => {
     const inked = x >= 10 && x < 30 && y >= 5 && y < 15;
     assert.equal(out[i + 3], inked ? 255 : 0, `pixel ${x},${y}`);
   }
+});
+
+test('see-through pixels count as white paper: they are laid on white before anything is measured', () => {
+  // Nothing at all around grey-blue ink (transparent black, as a canvas keeps it): the paper is white, not black.
+  const image = picture(100, 60, [0, 0, 0, 0], [120, 130, 180, 255], { x0: 20, y0: 25, x1: 80, y1: 31 });
+  const out = { data: removeBackground(image.data, 100, 60), width: 100, height: 60 };
+  assert.deepEqual(pixel(out, 50, 28), [120, 130, 180, 255], 'not lifted: the paper is 255');
+  assert.deepEqual(pixel(out, 5, 5), [0, 0, 0, 0]);
+  // Half see-through ink is the grey it looks like on white (0 at 128 of 255: 127), fully opaque.
+  const half = picture(100, 60, [255, 255, 255, 0], [0, 0, 0, 128], { x0: 20, y0: 25, x1: 80, y1: 31 });
+  assert.deepEqual(pixel({ data: removeBackground(half.data, 100, 60), width: 100, height: 60 }, 50, 28), [127, 127, 127, 255]);
+  assert.deepEqual(pixel(half, 50, 28), [0, 0, 0, 128], 'the picture given is not changed');
 });
 
 test('an all-white picture leaves nothing', () => {

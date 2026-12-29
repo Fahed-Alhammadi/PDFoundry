@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Installs the release build (shrunk by R8, as Google Play gets it) on the running emulator and uses it as a person
 # would. android.yml runs it:
-#   .github/scripts/smoke-android.sh <app-release.apk>
+#   .github/scripts/smoke-android.sh <app-release.apk> [<apk of the version before>]
 #
 # What it proves, in order:
 #  1. the app installs and starts, and its library shows the welcome guide it wrote;
 #  2. the guide opens in the reader;
 #  3. a duplicated page is saved to the file: the PDF library still works after R8 removed what looks unused;
 #  4. after a restart the changed guide opens again, and nothing crashed.
+# With a second app, that one is installed and used first, and the first is installed over it: what was saved before the
+# update must still be there.
 # Any failure ends with status 1, what the screen showed and the crash log. ADB_SERIAL picks one of several emulators.
 set -euo pipefail
 
@@ -54,26 +56,48 @@ start() {
   [[ $said == *'Status: ok'* ]] || fail "the app did not start: $said"
 }
 
+# Opens the guide, duplicates its first page and starts the app again.
+duplicate_a_page() { # <pages the guide has after it>
+  start
+  tap "$guide"
+  see 'Page 1'
+  echo 'the welcome guide is open'
+
+  tap 'Pages'
+  see 'Rotate Left'
+  tap 'Page 1'
+  see 'Page 1, selected'
+  tap 'Duplicate'
+  see "Page $1"
+  tap 'Done'
+  see 'Page 1'
+  echo 'a page is duplicated'
+
+  adb shell am force-stop "$package"
+  start
+  see "$guide, $1 pages.*"
+}
+
+installed_version() { adb shell dumpsys package "$package" | sed -n 's/^ *versionName=//p'; }
+
 adb logcat -b crash -c
-adb install -r "$1"
-start
-tap "$guide"
-see 'Page 1'
-echo 'the welcome guide is open'
-
-tap 'Pages'
-see 'Rotate Left'
-tap 'Page 1'
-see 'Page 1, selected'
-tap 'Duplicate'
-see 'Page 3'
-tap 'Done'
-see 'Page 1'
-echo 'a page is duplicated'
-
-adb shell am force-stop "$package"
-start
-see "$guide, 3 pages.*"
+pages=2
+if [ -n "${2:-}" ]; then
+  adb install -r "$2"
+  pages=3
+  duplicate_a_page "$pages"
+  adb shell am force-stop "$package"
+  before=$(installed_version)
+  adb install -r "$1"
+  echo "installed over it: $before, now $(installed_version)"
+  start
+  see "$guide, $pages pages.*"
+  echo 'the document changed before the update is still there'
+  adb shell am force-stop "$package"
+else
+  adb install -r "$1"
+fi
+duplicate_a_page "$((pages + 1))"
 tap "$guide"
 see 'Page 1'
 sleep 5

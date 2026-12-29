@@ -35,14 +35,15 @@ background removed automatically with a switch to keep the original.
    `createImageBitmap(..., { imageOrientation: 'from-image' })`).
 2. Downscale so the longer side is at most **1600 px** (never upscale).
 3. If **Remove background** is on:
+   - First every pixel is laid on white: `channel = channel * alpha + 255 * (1 - alpha)`, and the result is opaque. So a
+     see-through background counts as white paper (2026-12-29; before, it counted as black).
    - Paper level: the 90th percentile of luminance (`0.299 R + 0.587 G + 0.114 B`) over all pixels, so shading and
      a grey photo of white paper still count as paper. Clamp to at least 140 (very dark images: treat as already clean).
    - For each pixel: `darkness = paper - luminance`. Alpha = 0 when `darkness <= 18`, 255 when `darkness >= 60`,
-     linear in between (soft edges). Multiply by the pixel's own alpha. Then a final alpha **below 32 becomes 0**
+     linear in between (soft edges). Then a final alpha **below 32 becomes 0**
      (drops faint shading from uneven light; owner's decision 2026-12-16).
    - Colour of kept pixels: keep the pixel's hue but undo the paper tint: `c' = clamp(c * 255 / paper)` per channel,
      so blue ink stays blue and grey paper does not leave a grey halo.
-   - Pixels already transparent in the source stay transparent.
    - Paper level, exactly: 256-bin histogram of `round(luminance)`; paper = the smallest level whose cumulative count
      reaches `ceil(0.9 * pixelCount)`; then clamp to >= 140.
    - Off: trim only fully transparent borders (alpha > 0, no margin).

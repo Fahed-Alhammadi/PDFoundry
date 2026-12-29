@@ -9,8 +9,12 @@ export class SettingsView {
   private info: AppInfo;
   private showingAbout = false;
 
-  constructor(info: AppInfo) {
+  /** Called after the list of recent files was cleared. */
+  private readonly cleared: () => unknown;
+
+  constructor(info: AppInfo, cleared: () => unknown) {
     this.info = info;
+    this.cleared = cleared;
   }
 
   setUpdate(state: UpdateState): void {
@@ -65,7 +69,7 @@ export class SettingsView {
           row('initials', 'tile-ember', 'Initials', initials.length === 1 ? '1 saved' : `${initials.length} saved`, null,
             () => void signatureDialog(undefined, 'initials').then(() => this.render())),
           row('documents', 'tile-grey', 'Recent files', recent.length === 1 ? '1 file on the list' : `${recent.length} files on the list`,
-            h('button.button', { type: 'button', disabled: !recent.length, onclick: () => void api.clearRecent().then(() => this.render()) }, 'Clear list')),
+            h('button.button', { type: 'button', disabled: !recent.length, onclick: () => void api.clearRecent().then(() => Promise.all([this.render(), this.cleared()])) }, 'Clear list')),
         ),
         h('p.group-note', 'PDFoundry opens your files where they are and saves changes back to the same file when you choose Save. Clearing the list does not delete any file, and an open document stays open.'),
         h('div.group', this.updateRow(), row('down', 'tile-green', 'Automatic updates',

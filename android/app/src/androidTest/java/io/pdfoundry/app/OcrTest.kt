@@ -14,6 +14,7 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import io.pdfoundry.app.data.Ocr
+import io.pdfoundry.app.data.OcrWord
 import io.pdfoundry.app.data.PdfEngine
 import io.pdfoundry.app.data.PdfSource
 import io.pdfoundry.app.data.UnlockResult
@@ -21,6 +22,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -53,7 +55,11 @@ class OcrTest {
         Canvas(this).drawText(text, x, 500f, paint)
     }
 
-    /** Page 1: a scan of "Invoice total"; page 2: real text; page 3: a scan of "فاتورة". */
+    /**
+     * Page 1: a scan of "Invoice total"; page 2: real text; page 3: a scan of "فاتورة رقم". Two words, as on page 1: with
+     * "فاتورة" alone, Tesseract took one letter for another as soon as the word was drawn a little differently, as
+     * Android 8 draws it (the same picture was misread on Android 15, and at other sizes both were).
+     */
     private fun makeMixed(name: String): File {
         val file = File(folder, "$name.pdf")
         PDDocument().use { document ->
@@ -69,7 +75,7 @@ class OcrTest {
                             stream.showText("Typed page with real text")
                             stream.endText()
                         }
-                        else -> stream.drawImage(LosslessFactory.createFromImage(document, scan(if (index == 0) "Invoice total" else "فاتورة")), 0f, 0f, 612f, 792f)
+                        else -> stream.drawImage(LosslessFactory.createFromImage(document, scan(if (index == 0) "Invoice total" else "فاتورة رقم")), 0f, 0f, 612f, 792f)
                     }
                 }
             }
@@ -202,10 +208,113 @@ class OcrTest {
         }
     }
 
+    /** A page with nothing but [lines] recognised on it, each a list of words in reading order. */
+    private fun recognised(name: String, lines: List<List<String>>): File {
+        val file = File(folder, "$name.pdf")
+        PDDocument().use { document ->
+            document.addPage(PDPage(PDRectangle.LETTER))
+            val words = lines.flatMapIndexed { row, line ->
+                val rightToLeft = line.any { word -> word.any { it in '\u0600'..'\u06FF' } }
+                line.mapIndexed { place, word ->
+                    val left = (if (rightToLeft) 1800 - place * 420 else 200 + place * 420)
+                    OcrWord(word, left, 150 + row * 120, left + 380, 220 + row * 120)
+                }
+            }
+            Ocr.addWords(document, mapOf(0 to (words to 300f / 72f)))
+            document.save(file)
+        }
+        return file
+    }
+
+    /** Each word alone on its line, read the three ways it can leave the app. */
+    private fun assertReadsBack(words: List<String>) {
+        val file = recognised("Words", words.map { listOf(it) })
+        val lines = PDDocument.load(file).use { com.tom_roush.pdfbox.text.PDFTextStripper().getText(it) }.lines().filter { it.isNotBlank() }
+        assertEquals("every word is on the page, as PdfBox reads it", words, lines.map { it.trim() })
+        val selected = io.pdfoundry.app.ui.readingText(PdfEngine.words(file, 0), 612f / 792f).lines()
+        assertEquals("as it is copied", words, selected)
+        for (word in words) assertTrue("search finds $word", PdfEngine.search(file, word).isNotEmpty())
+    }
+
     @Test
-    fun arabicIsStoredInVisualOrder() {
-        assertEquals("cba", Ocr.visualOrder("abc"))
-        // A mark stays after its letter.
-        assertEquals("بَا", Ocr.visualOrder("ابَ"))
+    fun arabicNumbersAndMixedWordsReadBackAsRecognised() =
+        assertReadsBack(listOf("٢٠٢٦", "2026م", "م2026", "١٢/١٢/٢٠٢٦", "٥٠%", "٥٠٪", "(فاتورة)", "«فاتورة»", "فاتورة:", "رقم:٤٥", "فاتورة"))
+
+    @Test
+    fun arabicMarksStayWithTheirLetters() = assertReadsBack(listOf("مُحَمَّد", "ابَ", "شُكْرًا"))
+
+    @Test
+    fun noWordIsLeftOutForALetterTheFontLacks() = assertReadsBack(listOf("čeština", "−5", "≤10", "Ελλάδα", "“Total”", "Café", "a\\b(c)"))
+
+    @Test
+    fun aRecognisedLineReadsInOrderAndLiesWhereItIsSeen() {
+        val lines = listOf(listOf("المبلغ", "٥٠٠", "ريال"), listOf("Total", "500", "AED"))
+        val file = recognised("Lines", lines)
+        val words = PdfEngine.words(file, 0)
+        assertEquals(lines.joinToString("\n") { it.joinToString(" ") }, io.pdfoundry.app.ui.readingText(words, 612f / 792f))
+        // The box of "Total": 200 to 580 and 270 to 340 pixels of 2550 x 3300.
+        val total = words.first { it.text == "Total" }.rect
+        assertEquals(200f / 2550, total.left, 0.003f)
+        assertEquals(580f / 2550, total.right, 0.003f)
+        assertEquals(270f / 3300, total.top, 0.003f)
+        assertEquals(340f / 3300, total.bottom, 0.003f)
+    }
+
+    @Test
+    fun withoutEnoughMemoryTheDocumentStaysAsItWas() {
+        val file = makeMixed("No memory")
+        val before = file.readBytes()
+        var crash: Throwable? = null
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> crash = e })
+        val state = io.pdfoundry.app.ui.ReaderState(context.applicationContext, file, scope)
+        fun waitUntil(done: () -> Boolean) {
+            val deadline = System.currentTimeMillis() + 20_000
+            while (!done() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue("timed out", done())
+        }
+        try {
+            state.open()
+            waitUntil { state.source != null && !state.busy }
+            io.pdfoundry.app.data.noMemoryForTest = true
+            var answer: Int? = -1
+            state.makeSearchable(listOf(0, 2)) { answer = it }
+            waitUntil { answer != -1 || crash != null }
+            assertEquals("the app would have closed", null, crash)
+            assertEquals(null, answer)
+            assertEquals("There isn't enough memory for this change. Nothing was changed.", state.message)
+            assertEquals(null, state.ocrProgress)
+            assertFalse(state.canUndo)
+            assertTrue(before.contentEquals(file.readBytes()))
+        } finally {
+            io.pdfoundry.app.data.noMemoryForTest = false
+            state.close()
+            Thread.sleep(300)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun theSheetClosesSoTheMessageAboutMemoryIsSeen() {
+        val file = makeMixed("Sheet")
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val state = io.pdfoundry.app.ui.ReaderState(context.applicationContext, file, scope)
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        try {
+            state.open()
+            val deadline = System.currentTimeMillis() + 20_000
+            while ((state.source == null || state.busy) && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            Screen { if (shown.value) io.pdfoundry.app.ui.OcrSheet(state) { shown.value = false } }.use { screen ->
+                assertTrue(screen.find("2 of 3 pages") != null)
+                io.pdfoundry.app.data.noMemoryForTest = true
+                screen.tap("Make Searchable", last = true)
+                assertTrue("the sheet covers the message", screen.gone("Make Searchable"))
+                assertEquals("There isn't enough memory for this change. Nothing was changed.", state.message)
+            }
+        } finally {
+            io.pdfoundry.app.data.noMemoryForTest = false
+            state.close()
+            Thread.sleep(300)
+            scope.cancel()
+        }
     }
 }

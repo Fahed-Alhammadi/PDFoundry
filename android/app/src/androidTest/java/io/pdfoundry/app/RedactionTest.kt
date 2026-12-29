@@ -116,6 +116,7 @@ class RedactionTest {
                     }
                     is COSDictionary -> value.entrySet().forEach { (k, v) -> visit(v, "$where/${k.name}") }
                     is COSArray -> for (i in 0 until value.size()) visit(value.get(i), "$where[$i]")
+                    is COSName -> if (value.name.contains(secret)) found += "name in $where"
                     is COSString -> if (value.string.contains(secret)) found += "string in $where"
                     else -> Unit
                 }
@@ -294,5 +295,206 @@ class RedactionTest {
         assertEquals(io.pdfoundry.app.data.UnlockResult.Full, PdfEngine.access(file, "pw"))
         assertFalse(text(file, 1, "pw").contains(secret))
         assertEquals(emptyList<String>(), traces(file, "pw"))
+    }
+
+    // What tells about the page from elsewhere in the file ---------------------------------------------
+
+    private fun key(text: String) = COSName.getPDFName(text)
+    private fun dict(vararg entries: Pair<String, COSBase>) = COSDictionary().apply { entries.forEach { (name, value) -> setItem(key(name), value) } }
+    private fun array(vararg items: COSBase) = COSArray().apply { items.forEach { add(it) } }
+
+    /** Adds what [block] does to a file made by [makePdf]. */
+    private fun change(file: File, block: (PDDocument) -> Unit) = file.also {
+        val next = File(folder, "next")
+        PDDocument.load(file).use { document -> block(document); document.save(next) }
+        next.copyTo(file, overwrite = true)
+        next.delete()
+    }
+
+    @Test
+    fun bookmarksToARedactedPageAreCalledByItsNumber() {
+        val file = change(makePdf("Contents")) { document ->
+            val pages = (0..2).map { document.getPage(it).cosObject }
+            fun to(index: Int) = array(pages[index], key("Fit"))
+            fun entry(title: String, name: String, target: COSBase) = dict("Title" to COSString(title), name to target)
+            val catalog = document.documentCatalog.cosObject
+            catalog.setItem(key("Names"), dict("Dests" to dict("Names" to array(COSString("two"), dict("D" to to(1)), COSString("three"), to(2)))))
+            catalog.setItem(key("Dests"), dict("old" to to(1)))
+            val top = dict("Type" to key("Outlines"))
+            val entries = listOf(
+                entry("Opening", "Dest", to(0)),
+                entry("$secret by page", "Dest", to(1)),
+                entry("$secret by name", "Dest", COSString("two")),
+                entry("$secret by old name", "Dest", key("old")),
+                entry("$secret by action", "A", dict("S" to key("GoTo"), "D" to to(1))),
+                entry("$secret by action and name", "A", dict("S" to key("GoTo"), "D" to COSString("two"))),
+                entry("Ending", "Dest", COSString("three")),
+                entry("Web", "A", dict("S" to key("URI"), "URI" to COSString("https://example.com")))
+            )
+            val under = entry("$secret under another", "Dest", to(1)).apply { setItem(key("Parent"), entries[0]) }
+            entries[0].apply { setItem(key("First"), under); setItem(key("Last"), under); setInt(key("Count"), 1) }
+            entries.forEachIndexed { index, item ->
+                item.setItem(key("Parent"), top)
+                if (index > 0) item.setItem(key("Prev"), entries[index - 1])
+                if (index < entries.lastIndex) item.setItem(key("Next"), entries[index + 1])
+            }
+            top.setItem(key("First"), entries.first())
+            top.setItem(key("Last"), entries.last())
+            top.setInt(key("Count"), entries.size + 1)
+            catalog.setItem(key("Outlines"), top)
+        }
+        val before = PdfEngine.outline(file)
+        assertEquals("control", listOf(0, 1, 1, 1, 1, 1, 1, 2, null), before.map { it.page })
+
+        Redaction.apply(file, mapOf(1 to listOf(secretRect(file))))
+
+        val after = PdfEngine.outline(file)
+        assertEquals(listOf("Opening", "Page 2", "Page 2", "Page 2", "Page 2", "Page 2", "Page 2", "Ending", "Web"), after.map { it.title })
+        assertEquals("each still leads where it did, at its place", before.map { it.page to it.depth }, after.map { it.page to it.depth })
+        assertEquals(emptyList<String>(), traces(file))
+    }
+
+    @Test
+    fun hiddenInformationAboutTheDocumentGoesAndTheVisibleStays() {
+        val file = change(makePdf("Hidden")) { document ->
+            document.documentInformation = document.documentInformation.apply { title = "Quarterly report"; author = "Sara" }
+            val catalog = document.documentCatalog
+            catalog.metadata = com.tom_roush.pdfbox.pdmodel.common.PDMetadata(document, "<x:xmpmeta xmlns:x='adobe:ns:meta/'>$secret</x:xmpmeta>".byteInputStream())
+            catalog.cosObject.setItem(key("PieceInfo"), dict("App" to dict("Private" to COSString("draft about $secret"))))
+            val thread = dict("Type" to key("Thread"), "I" to dict("Title" to COSString("Story of $secret")))
+            val beads = (0..2).map { dict("Type" to key("Bead"), "T" to thread, "P" to document.getPage(it).cosObject) }
+            beads.forEachIndexed { index, bead ->
+                bead.setItem(key("N"), beads[(index + 1) % 3])
+                bead.setItem(key("V"), beads[(index + 2) % 3])
+                document.getPage(index).cosObject.setItem(key("B"), array(bead))
+            }
+            thread.setItem(key("F"), beads[0])
+            catalog.cosObject.setItem(key("Threads"), array(thread))
+        }
+        assertTrue("control", traces(file).size > 3)
+
+        Redaction.apply(file, mapOf(1 to listOf(secretRect(file))))
+
+        assertEquals(emptyList<String>(), traces(file))
+        PDDocument.load(file).use { document ->
+            for (name in listOf("Metadata", "PieceInfo", "Threads")) assertFalse(name, document.documentCatalog.cosObject.containsKey(key(name)))
+        }
+        assertEquals("Quarterly report" to "Sara", PdfEngine.info(file).let { it.title to it.author })
+    }
+
+    @Test
+    fun layersOnlyTheRedactedPageUsedGo() {
+        val file = File(folder, "Layers.pdf")
+        fun group(name: String) = com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup(name)
+        PDDocument().use { document ->
+            val own = group("Offer $secret")
+            val inside = group("Inside $secret")
+            val both = group("Both pages")
+            val other = group("Last page")
+            val unused = group("Not used")
+            val all = com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentProperties().apply {
+                listOf(own, inside, both, other, unused).forEach { addGroup(it) }
+                listOf(own, both).forEach { setGroupEnabled(it, false) }
+            }
+            val shown = all.cosObject.getDictionaryObject(COSName.D) as COSDictionary
+            shown.setItem("Order", array(array(COSString("Heading of $secret"), own.cosObject, inside.cosObject), both.cosObject, array(other.cosObject, unused.cosObject)))
+            shown.setItem("RBGroups", array(array(own.cosObject, both.cosObject)))
+            shown.setItem("AS", array(dict("Event" to key("Print"), "OCGs" to array(own.cosObject)), dict("Event" to key("View"), "OCGs" to array(own.cosObject, other.cosObject))))
+            all.cosObject.setItem("Configs", array(dict("Name" to COSString("For the bank"), "OFF" to array(inside.cosObject))))
+            document.documentCatalog.ocProperties = all
+            // One list of resources for all pages, as many programs write it.
+            val shared = com.tom_roush.pdfbox.pdmodel.PDResources()
+            for (layers in listOf(listOf(both), listOf(own, both), listOf(other))) {
+                val page = PDPage(PDRectangle.LETTER).apply { resources = shared }
+                document.addPage(page)
+                PDPageContentStream(document, page).use { stream ->
+                    for (layer in layers) {
+                        stream.beginMarkedContent(COSName.OC, layer)
+                        stream.addRect(100f, 100f, 50f, 50f)
+                        stream.fill()
+                        stream.endMarkedContent()
+                    }
+                }
+            }
+            // A drawing on the second page is on a layer as a whole.
+            val drawing = com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject(document).apply { bBox = PDRectangle(10f, 10f); cosObject.setItem(COSName.OC, inside) }
+            PDPageContentStream(document, document.getPage(1), PDPageContentStream.AppendMode.APPEND, true).use { it.drawForm(drawing) }
+            document.save(file)
+        }
+        assertTrue("control", traces(file).size > 2)
+        fun shown() = PdfSource(file).use { source -> runBlocking { source.render(0, 612) }!! }.getPixel(125, 667)
+        val before = shown()
+        // Android 8 shows this one at any time: it does not get along with the list of settings (Configs).
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) assertEquals("control: the layer is hidden", Color.WHITE, before)
+
+        Redaction.apply(file, mapOf(1 to listOf(RectF(0.1f, 0.1f, 0.5f, 0.5f))))
+
+        assertEquals(emptyList<String>(), traces(file))
+        PDDocument.load(file).use { document ->
+            val layers = document.documentCatalog.ocProperties
+            assertEquals(listOf("Both pages", "Last page", "Not used"), layers.groupNames.toList())
+            assertFalse("still off", layers.isGroupEnabled("Both pages"))
+            assertTrue(layers.isGroupEnabled("Last page"))
+            assertTrue("the page uses the same layer", document.getPage(0).resources.let { from -> from.propertiesNames.map { from.getProperties(it).cosObject } }.any { it === layers.getGroup("Both pages").cosObject })
+        }
+        assertEquals("the page looks as before", before, shown())
+        // The last pages with layers go too: nothing is left to list but what nobody used.
+        Redaction.apply(file, mapOf(0 to listOf(RectF(0f, 0f, 0.1f, 0.1f)), 2 to listOf(RectF(0f, 0f, 0.1f, 0.1f))))
+        PDDocument.load(file).use { assertEquals(listOf("Not used"), it.documentCatalog.ocProperties.groupNames.toList()) }
+    }
+
+    @Test
+    fun aGroupOfButtonsForgetsTheChoicesOnTheRedactedPage() {
+        // The fixture's form twice: "size" has two boxes on each page.
+        fun form(name: String, chosen: Int): File = File(folder, "$name.pdf").also { file ->
+            FormFixture.write(file)
+            PdfEngine.duplicate(file, listOf(0))
+            change(file) { document ->
+                val field = document.documentCatalog.acroForm.getField("size")
+                field.cosObject.setItem(COSName.OPT, array(COSString("Small"), COSString("Large"), COSString("$secret one"), COSString("$secret two")))
+                // Each box is ticked by its number, as the options ask for.
+                field.widgets.forEachIndexed { index, widget ->
+                    val looks = widget.appearance.normalAppearance.cosObject as COSDictionary
+                    val on = looks.keySet().first { it != COSName.Off }
+                    val look = looks.getItem(on)
+                    val state = key(if (index < 2) "$index" else "$secret$index")
+                    widget.appearance = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary(dict("N" to dict("Off" to looks.getItem(COSName.Off), state.name to look)))
+                    widget.setAppearanceState(if (index == chosen) state.name else "Off")
+                    if (index == chosen) field.cosObject.setItem(COSName.V, state)
+                    if (index == 2) field.cosObject.setItem(COSName.DV, state)
+                }
+            }
+        }
+        val gone = form("Gone", chosen = 3)
+        assertTrue("control", traces(gone).isNotEmpty())
+        Redaction.apply(gone, mapOf(1 to listOf(RectF(0f, 0f, 0.1f, 0.1f))))
+        assertEquals(emptyList<String>(), traces(gone))
+        PDDocument.load(gone).use { document ->
+            val field = document.documentCatalog.acroForm.getField("size").cosObject
+            assertEquals(2, (field.getDictionaryObject(COSName.OPT) as COSArray).size())
+            assertEquals("nothing is chosen any more", "Off", field.getCOSName(COSName.V)?.name ?: "Off")
+            assertFalse(field.containsKey(COSName.DV))
+        }
+        assertEquals(listOf("Small", "Large"), PdfEngine.fields(gone).filter { it.name == "size" }.map { it.onValue })
+
+        // A choice made on the page that stays is kept.
+        val kept = form("Kept", chosen = 1)
+        Redaction.apply(kept, mapOf(1 to listOf(RectF(0f, 0f, 0.1f, 0.1f))))
+        assertEquals(emptyList<String>(), traces(kept))
+        assertEquals(listOf("Large"), PdfEngine.fields(kept).filter { it.name == "size" && it.checked }.map { it.onValue })
+        PDDocument.load(kept).use { assertEquals("1", it.documentCatalog.acroForm.getField("size").cosObject.getCOSName(COSName.V).name) }
+    }
+
+    @Test
+    fun aListKeepsAllItsOptions() {
+        val file = File(folder, "List.pdf").also { FormFixture.write(it) }
+        PdfEngine.duplicate(file, listOf(0))
+        fun options() = PDDocument.load(file).use { document ->
+            document.documentCatalog.acroForm.fieldTree.filterIsInstance<com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice>().map { it.options.toList() to it.widgets.size }
+        }
+        val before = options()
+        assertTrue("control: a list with a box on both pages", before.isNotEmpty() && before.all { it.first.isNotEmpty() && it.second == 2 })
+        Redaction.apply(file, mapOf(1 to listOf(RectF(0f, 0f, 0.1f, 0.1f))))
+        assertEquals(before.map { it.first to 1 }, options())
     }
 }

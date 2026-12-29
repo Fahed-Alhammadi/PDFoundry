@@ -16,20 +16,20 @@ interface ImageFolder<H> {
     fun delete(file: H)
 }
 
-/** What became of each picture: [failed] holds the positions (in the list given) of the ones not saved. */
-data class FolderExportResult(val saved: Int, val failed: List<Int>)
+/** What became of each picture: [failed] holds the positions (in the list given) of the ones not saved. [stopped]: cancelled before the last one. */
+data class FolderExportResult(val saved: Int, val failed: List<Int>, val stopped: Boolean = false)
 
 object FolderExport {
     /**
      * Writes [files] into [folder], one at a time, and reports which ones failed instead of skipping them silently.
      * A file that was created but could not be written completely is removed again, so the folder never keeps an
-     * empty or half-written picture.
+     * empty or half-written picture. [isCancelled] stops between two pictures; the ones saved so far stay.
      */
-    fun <H> write(folder: ImageFolder<H>, files: List<File>, mime: String): FolderExportResult {
+    fun <H> write(folder: ImageFolder<H>, files: List<File>, mime: String, isCancelled: () -> Boolean = { false }): FolderExportResult {
         var saved = 0
         val failed = mutableListOf<Int>()
         files.forEachIndexed { position, file ->
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            if (isCancelled()) return FolderExportResult(saved, failed, stopped = true)
             val target = runCatching { folder.create(file.name, mime) }.getOrNull()
             if (target == null) {
                 failed += position
@@ -46,6 +46,13 @@ object FolderExport {
             }
         }
         return FolderExportResult(saved, failed)
+    }
+
+    /** What Cancel left in the folder: [saved] pictures. */
+    fun stopped(saved: Int): String = "Export stopped. " + when (saved) {
+        0 -> "No pictures were saved."
+        1 -> "1 picture was already saved."
+        else -> "$saved pictures were already saved."
     }
 
     /** "Saved 2 of 3 pictures. Page 2 couldn't be saved." [failedPages] are page numbers counted from 1. */

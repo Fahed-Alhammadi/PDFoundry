@@ -263,6 +263,53 @@ class PageToolsTest {
         }
     }
 
+    @Test
+    fun compressWithoutEnoughMemoryLeavesNothingBehind() {
+        val plain = makePdf("Photo", photo = photo(800))
+        val locked = File(folder, "Locked.pdf")
+        PdfEngine.protect(plain, "pw", locked)
+        val before = md5(plain) + md5(locked)
+        io.pdfoundry.app.data.noMemoryForTest = true
+        try {
+            for ((source, password) in listOf(plain to null, locked to "pw")) {
+                try {
+                    Compress.run(source, CompressLevel.Smaller, password, File(folder, "Photo (compressed).pdf"))
+                    org.junit.Assert.fail("there was no memory")
+                } catch (e: Throwable) {
+                    if (e is AssertionError) throw e
+                    assertEquals("There isn't enough memory to compress this file. Nothing was changed.", e.message)
+                }
+                assertEquals("only the two sources are there", setOf("Photo.pdf", "Locked.pdf"), folder.list()!!.toSet())
+            }
+        } finally {
+            io.pdfoundry.app.data.noMemoryForTest = false
+        }
+        assertEquals(before, md5(plain) + md5(locked))
+    }
+
+    @Test
+    fun compressCancelledLeavesNothingBehind() {
+        val plain = makePdf("Photo", photo = photo(800))
+        val locked = File(folder, "Locked.pdf")
+        PdfEngine.protect(plain, "pw", locked)
+        val before = md5(plain) + md5(locked)
+        for ((source, password) in listOf(plain to null, locked to "pw")) {
+            // How often it asks in a whole run: cancelled at each of those moments, the last one included.
+            var asked = 0
+            assertTrue(Compress.run(source, CompressLevel.Smaller, password, File(folder, "Whole.pdf"), isCancelled = { asked++; false }))
+            File(folder, "Whole.pdf").delete()
+            assertTrue("asked $asked times", asked >= 2)
+            for (stop in 1..asked) {
+                var now = 0
+                org.junit.Assert.assertThrows(InterruptedException::class.java) {
+                    Compress.run(source, CompressLevel.Smaller, password, File(folder, "Photo (compressed).pdf"), isCancelled = { ++now >= stop })
+                }
+                assertEquals("stopped at $stop of $asked", setOf("Photo.pdf", "Locked.pdf"), folder.list()!!.toSet())
+            }
+        }
+        assertEquals(before, md5(plain) + md5(locked))
+    }
+
     // Export as Images ---------------------------------------------------------------------------
 
     @Test
@@ -283,6 +330,20 @@ class PageToolsTest {
         assertEquals(1275, jpeg.outWidth)
         assertEquals("image/jpeg", jpeg.outMimeType)
         assertEquals("Long page 007.png", ExportImages.fileName("Long", 6, 120, ImageFormat.Png))
+    }
+
+    @Test
+    fun exportCancelledDuringTheLastPageHandsNothingOn() {
+        val out = File(folder, "cancelled-export")
+        var last = false
+        try {
+            // Asked once before each page: Cancel is pressed while the last one is drawn.
+            ExportImages.run(makePdf("Late", pages = 2), listOf(0, 1), ImageFormat.Png, 72, out, "Late", progress = { done, _ -> last = done == 1 }, isCancelled = { File(out, "Late page 2.png").exists() && last })
+            org.junit.Assert.fail("cancelled")
+        } catch (e: InterruptedException) {
+            // expected
+        }
+        assertEquals(emptyList<String>(), out.list()!!.toList())
     }
 
     @Test

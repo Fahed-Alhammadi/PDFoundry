@@ -5,8 +5,11 @@
 // Here a page that is not wanted is never followed, whatever points to it: a link, the outline, a named destination,
 // an annotation's /P, a form field with boxes on several pages. What pointed only there is left out too (a link, an
 // outline entry with its title, a field with its value), and so are pictures and drawings that a resource list
-// shared by several pages names for the pages left out. The tagged structure is left out whole, as in redaction.ts:
+// shared by several pages names for the pages left out. The tagged structure is left out whole:
 // its texts (/ActualText, /Alt) repeat what is on the pages, and it cannot be cut apart safely.
+//
+// Redaction uses the same: a page to be emptied stays, with its boxes and everything that points to it, but what was
+// on it is left out like a page that is not wanted.
 import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFPage, PDFPageLeaf, PDFRawStream, PDFRef, PDFStream, PDFString, decodePDFRawStream } from '@cantoo/pdf-lib';
 import type { PDFObject } from '@cantoo/pdf-lib';
 
@@ -40,7 +43,8 @@ function text(value: PDFObject | undefined): string | null {
 
 /** An outline entry as it stands in the source: `dest` is where it goes, when it goes somewhere in the document. */
 type Entry = { dict: PDFDict; dest: PDFObject | undefined; items: Entry[] };
-type KeptEntry = { dict: PDFDict; dest: PDFArray | null; items: KeptEntry[] };
+/** `emptied`: the place of the page it goes to when that page's content is left out, else -1. */
+type KeptEntry = { dict: PDFDict; dest: PDFArray | null; items: KeptEntry[]; emptied: number };
 
 /** A document pages are copied from, read once however many copies are made (Split makes one per part). */
 export class Source {
@@ -132,16 +136,24 @@ export class Source {
  */
 export type CopyMode = 'part' | 'merge' | 'delete';
 
-/** Copies `pages` (0-based, in this order) of `source` to the end of `out`, with their form fields and outline. */
-export function copyPages(source: Source, out: PDFDocument, pages: number[], mode: CopyMode): void {
-  new Copier(source, out, pages, mode).run();
+/**
+ * Copies `pages` (0-based, in this order) of `source` to the end of `out`, with their form fields and outline. Those
+ * also in `emptied` come as blank pages of the same size and rotation (see `redact`).
+ */
+export function copyPages(source: Source, out: PDFDocument, pages: number[], mode: CopyMode, emptied: number[] = []): void {
+  new Copier(source, out, pages, mode, emptied).run();
 }
+
+/** What an emptied page keeps of its own dictionary: its boxes and its rotation. */
+const FRAME = new Set(['Type', 'MediaBox', 'CropBox', 'BleedBox', 'TrimBox', 'ArtBox', 'Rotate', 'UserUnit'].map(N));
 
 class Copier {
   private readonly source: Source;
   private readonly out: PDFDocument;
   private readonly mode: CopyMode;
   private readonly pages: PDFPage[];
+  /** Pages of `pages` whose content is left out. */
+  private readonly emptied: Set<PDFObject>;
   /** Pages, annotations and fields that must not be followed. */
   private readonly gone = new Set<PDFObject>();
   /** Drawings the pages left out name in their resources. */
@@ -153,11 +165,12 @@ class Copier {
   /** Signed signature fields that keep their picture but are no longer a signature. */
   private readonly unsigned = new Set<PDFDict>();
 
-  constructor(source: Source, out: PDFDocument, pages: number[], mode: CopyMode) {
+  constructor(source: Source, out: PDFDocument, pages: number[], mode: CopyMode, emptied: number[]) {
     this.source = source;
     this.out = out;
     this.mode = mode;
     this.pages = pages.map((i) => source.doc.getPages()[i]);
+    this.emptied = new Set(emptied.map((i) => source.doc.getPages()[i].ref));
   }
 
   run(): void {
@@ -271,13 +284,14 @@ class Copier {
   // What is left out
 
   private markGone(): void {
-    const { source, gone } = this;
-    const kept = new Set<PDFObject>(this.pages.map((p) => p.ref));
-    for (const page of this.pages) for (const annot of source.list(page.node.get(N('Annots')))) this.keptAnnots.add(annot);
+    const { source, gone, emptied } = this;
+    const whole = this.pages.filter((p) => !emptied.has(p.ref));
+    const kept = new Set<PDFObject>(whole.map((p) => p.ref));
+    for (const page of whole) for (const annot of source.list(page.node.get(N('Annots')))) this.keptAnnots.add(annot);
     const lists = new Set<PDFDict>(); // many files have one for all pages: each is read once
     for (const [ref, leaf] of source.leaves) {
       if (kept.has(ref)) continue;
-      gone.add(ref);
+      if (!emptied.has(ref)) gone.add(ref); // what points to an emptied page still does
       for (const annot of source.list(leaf.get(N('Annots')))) if (!this.keptAnnots.has(annot)) gone.add(annot);
       const resources = source.dict(leaf.getInheritableAttribute(N('Resources')));
       for (const kind of DRAWINGS) {
@@ -287,7 +301,7 @@ class Copier {
         for (const value of list.values()) this.goneDrawings.add(value);
       }
     }
-    for (const [ref, page] of source.placed) if (gone.has(page) && !this.keptAnnots.has(ref)) gone.add(ref);
+    for (const [ref, page] of source.placed) if ((gone.has(page) || emptied.has(page)) && !this.keptAnnots.has(ref)) gone.add(ref);
   }
 
   /** The form's top fields that still have a box on a page. The others, at any depth, are marked as gone. */
@@ -398,7 +412,9 @@ class Copier {
     }
     for (const [key, value] of page.node.entries()) entries.set(key, value);
     const annots: PDFObject[] = [];
+    const emptied = this.emptied.has(page.ref);
     for (const [key, value] of entries) {
+      if (emptied && !FRAME.has(key)) continue;
       // /B are article threads: chains through other pages.
       if (key === N('Parent') || key === N('B') || NEVER.has(key)) continue;
       if (key === N('Annots')) {
@@ -554,11 +570,13 @@ class Copier {
 
   /** The outline entries whose page is here. The entries under one that goes take its place. */
   private keptEntries(entries: Entry[]): KeptEntry[] {
+    const { source } = this;
     return entries.flatMap(({ dict, dest, items }) => {
       const kept = this.keptEntries(items);
       const at = dest ? this.destination(dest) : null;
       if (!at && (dest || (this.mode === 'part' && !kept.length))) return kept;
-      return [{ dict, dest: at, items: kept }];
+      const page = dest && at ? source.resolve(dest)!.page : undefined;
+      return [{ dict, dest: at, items: kept, emptied: page && this.emptied.has(page) ? this.pages.findIndex((p) => p.ref === page) : -1 }];
     });
   }
 
@@ -573,10 +591,12 @@ class Copier {
       const parent = context.lookup(parentRef, PDFDict);
       let shown = 0;
       let before = parent.get(N('Last')) as PDFRef | undefined;
-      for (const { dict, dest, items } of list) {
+      for (const { dict, dest, items, emptied } of list) {
         const entry = PDFDict.withContext(context);
         const ref = context.register(entry);
         for (const key of ['Title', 'C', 'F'].map(N)) this.put(entry, key, dict.get(key));
+        // A title usually repeats a heading of the page it goes to.
+        if (emptied >= 0) entry.set(N('Title'), PDFHexString.fromText(`Page ${emptied + 1}`));
         if (dest) entry.set(N('Dest'), dest);
         else this.put(entry, N('A'), dict.get(N('A')));
         entry.set(N('Parent'), parentRef);
@@ -779,6 +799,13 @@ function copyDictWithin(doc: PDFDocument, value: PDFDict, copies: Map<PDFRef, PD
   return dict;
 }
 
+/** Checkboxes and radio buttons with a list of answers, one for each of their `boxes`: one more box stands for the same as box `at`. */
+function addAnswer(field: PDFDict, at: number, boxes: number): void {
+  const list = field.lookup(N('Opt'));
+  const answers = list instanceof PDFArray ? list.asArray() : list ? [list] : [];
+  if (at >= 0 && answers.length === boxes) field.set(N('Opt'), field.context.obj([...answers, answers[at]]));
+}
+
 /** Makes `copy` (the copied box) a second box of the field that `widget` shows. */
 function addBox(doc: PDFDocument, widgetRef: PDFRef, widget: PDFDict, copyRef: PDFRef, copy: PDFDict): void {
   const { context, catalog } = doc;
@@ -805,7 +832,9 @@ function addBox(doc: PDFDocument, widgetRef: PDFRef, widget: PDFDict, copyRef: P
 
   if (!own) {
     const kids = (parent as PDFDict).lookup(N('Kids'));
-    if (kids instanceof PDFArray) kids.push(copyRef);
+    if (!(kids instanceof PDFArray)) return;
+    if (type === N('Btn')) addAnswer(parent as PDFDict, kids.asArray().indexOf(widgetRef), kids.size());
+    kids.push(copyRef);
     return;
   }
   const siblings = parent instanceof PDFDict ? parent.lookup(N('Kids')) : fields;
@@ -819,6 +848,7 @@ function addBox(doc: PDFDocument, widgetRef: PDFRef, widget: PDFDict, copyRef: P
     widget.delete(key);
     copy.delete(key);
   }
+  if (type === N('Btn')) addAnswer(field, 0, 1);
   field.set(N('Kids'), context.obj([widgetRef, copyRef]));
   widget.set(N('Parent'), fieldRef);
   copy.set(N('Parent'), fieldRef);

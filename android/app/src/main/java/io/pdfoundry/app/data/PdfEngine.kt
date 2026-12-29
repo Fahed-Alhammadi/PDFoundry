@@ -80,13 +80,17 @@ private val opensFine: MutableSet<String> = java.util.concurrent.ConcurrentHashM
 @androidx.annotation.VisibleForTesting
 @Volatile internal var noMemoryForTest = false
 
+internal fun failWithoutMemoryForTest() {
+    if (noMemoryForTest) throw OutOfMemoryError("Out of memory (test)")
+}
+
 /**
  * Android's own renderer for [file], open as [descriptor]. Every use of it starts here: on Android 8, once it has been
  * given a file it can't open (one with a password, say), it refuses every other file too until the app is started
  * again. So there PdfBox has a look first. Throws SecurityException for a file with a password, as PdfRenderer does.
  */
 internal fun pdfRenderer(file: File, descriptor: android.os.ParcelFileDescriptor): android.graphics.pdf.PdfRenderer {
-    if (noMemoryForTest) throw OutOfMemoryError("Out of memory (test)")
+    failWithoutMemoryForTest()
     val asSeen = "${file.path} ${file.lastModified()} ${file.length()}"
     // PdfBox needs the file's size on the disk for a moment. Without that room it could not tell a good file from a bad one.
     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P && asSeen !in opensFine && (file.parentFile?.usableSpace ?: 0L) > file.length() * 2) {
@@ -158,23 +162,43 @@ object PdfEngine {
 
     // region Whole documents
 
-    fun merge(sources: List<File>, destination: File) {
+    /**
+     * Writes [sources], one after the other, into the new file [destination]. It is written under another name first
+     * and gets its own only once it opens with as many pages as the sources have: any failure leaves no file.
+     */
+    fun merge(sources: List<File>, destination: File, join: (List<File>, File) -> Unit = ::join) {
         if (sources.isEmpty()) throw PdfException("There are no pages to save.")
         // The merged file could not carry an author's restrictions on: refused, as Extract and Split do.
         sources.firstOrNull { runCatching { isRestrictedOnly(it) }.getOrDefault(false) }?.let { throw PdfException("“${it.nameWithoutExtension}” can't be merged. Its author has restricted changes to it.") }
+        val temp = destination.temporary()
         try {
-            PDFMergerUtility().apply {
-                sources.forEach { addSource(it) }
-                destinationFileName = destination.path
-                mergeDocuments(memory())
-            }
+            val expected = sources.sumOf(::pagesInTree)
+            join(sources, temp)
+            failWithoutMemoryForTest()
+            if (pagesInTree(temp) != expected) throw PdfException("The merged document was not complete, so it was not kept. Nothing was changed.")
+            if (!temp.renameTo(destination)) throw PdfException("The merged document could not be saved. Nothing was changed.")
         } catch (e: InvalidPasswordException) {
-            destination.delete()
             throw PdfException("One of the documents is password protected. Use More › Remove Password first.")
-        } catch (e: IOException) {
-            destination.delete()
+        } catch (e: PdfException) {
+            throw e
+        } catch (e: OutOfMemoryError) {
+            throw PdfException("There isn't enough memory to merge these documents. Nothing was changed.")
+        } catch (e: Exception) {
             throw PdfException("One of the documents could not be read. It may be damaged.")
+        } catch (e: StackOverflowError) {
+            throw PdfException("One of the documents could not be read. It may be damaged.")
+        } finally {
+            temp.delete()
         }
+    }
+
+    /** The pages that are really there, one by one, as merging takes them: a damaged file may state another number. */
+    private fun pagesInTree(file: File): Int = PDDocument.load(file, memory()).use { it.pages.count() }
+
+    private fun join(sources: List<File>, destination: File) = PDFMergerUtility().run {
+        sources.forEach { addSource(it) }
+        destinationFileName = destination.path
+        mergeDocuments(memory())
     }
 
     /** Copies [pages] of [source] into a new file. With [password], the source is opened with it and the new file keeps it. */

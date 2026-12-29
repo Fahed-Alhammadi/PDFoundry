@@ -32,9 +32,10 @@ object Compress {
     /**
      * Writes the compressed copy of [source] to [destination]. False (and nothing at [destination]) when
      * it would not be at least 5% smaller. [source] is only read; with [password] it is opened with it
-     * and the copy keeps it.
+     * and the copy keeps it. Once [isCancelled], asked before each picture and at the end, it stops with an
+     * InterruptedException and leaves nothing at [destination].
      */
-    fun run(source: File, level: CompressLevel, password: String?, destination: File): Boolean {
+    fun run(source: File, level: CompressLevel, password: String?, destination: File, isCancelled: () -> Boolean = { false }): Boolean {
         val unlocked = password?.let { destination.temporary() }
         val plain = password?.let { destination.temporary() }
         try {
@@ -45,15 +46,24 @@ object Compress {
                 if (document.isEncrypted) throw PdfException("Password-protected documents are read-only.")
                 // Where each image is drawn largest, in points.
                 val placed = HashMap<COSStream, Float>()
-                for (page in document.pages) runCatching { Finder(page, placed).processPage(page) }
-                for ((stream, points) in placed) runCatching { recompress(stream, points, level) }
+                for (page in document.pages) {
+                    if (isCancelled()) throw InterruptedException()
+                    runCatching { Finder(page, placed).processPage(page) }
+                }
+                for ((stream, points) in placed) {
+                    if (isCancelled()) throw InterruptedException()
+                    runCatching { recompress(stream, points, level) }
+                }
+                if (isCancelled()) throw InterruptedException()
                 document.save(plain ?: destination)
+                failWithoutMemoryForTest()
             }
             // The copy keeps the source's password.
             if (password != null) PdfEngine.protect(plain!!, password, destination)
-        } catch (e: Exception) {
+            if (isCancelled()) throw InterruptedException()
+        } catch (e: Throwable) {
             destination.delete()
-            throw e
+            throw if (e is OutOfMemoryError) PdfException("There isn't enough memory to compress this file. Nothing was changed.") else e
         } finally {
             unlocked?.delete()
             plain?.delete()

@@ -182,3 +182,13 @@ test.after(async () => {
   await engine.stop();
   rmSync(data, { recursive: true, force: true });
 });
+
+test('numbers in Arabic text keep their order when it is read back', async () => {
+  const blank = await PDFDocument.create();
+  blank.addPage([600, 200]);
+  const source = await blank.save();
+  for (const word of ['٢٠٢٦', '2026م', '١٢/١٢/٢٠٢٦', '12/05/2026م', 'رقم123', '١٬٢٥٠٫٥٠', 'فاتورة', 'مَرْحَبًا', 'مُحَمَّد', '٥٠%', '(فاتورة)', 'Invoice', 'PDFملف']) {
+    const out = await addInvisibleText(source, 0, [{ text: word, box: { x: 0.1, y: 0.2, width: 0.5, height: 0.3 } }]);
+    assert.equal((await pageTexts(out))[0].trim(), word);
+  }
+});

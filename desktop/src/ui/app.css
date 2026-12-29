@@ -9,6 +9,7 @@
   --muted: #5d6270;
   --line: #dcd7cf;
   --hover: rgba(22, 24, 31, 0.06);
+  --press: rgba(22, 24, 31, 0.11);
   --ember: #e2511b;
   --ember-strong: #c7410f;
   --on-ember: #ffffff;
@@ -32,6 +33,7 @@
   --muted: #9da3b3;
   --line: #2f3443;
   --hover: rgba(255, 255, 255, 0.07);
+  --press: rgba(255, 255, 255, 0.13);
   --ember: #ff7438;
   --ember-strong: #ff8d5c;
   --on-ember: #2a0a00;
@@ -304,11 +306,11 @@ textarea { width: 100%; resize: vertical; }
 .reader-body:has(.page-panel:not([hidden])) + .dock-area { left: 164px; }
 .dock-area > * { pointer-events: auto; }
 .dock {
-  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; padding: 6px 8px; max-width: 100%;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; padding: 6px; max-width: 100%;
   border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow);
 }
 .tool {
-  display: grid; justify-items: center; gap: 2px; min-width: 66px; padding: 7px 10px 5px; border: 0; border-radius: 11px; background: none; font-size: 12px; font-weight: 550;
+  display: grid; justify-items: center; gap: 2px; min-width: 60px; padding: 7px 8px 5px; border: 0; border-radius: 11px; background: none; font-size: 12px; font-weight: 550;
 }
 .tool:hover:not(:disabled) { background: var(--hover); }
 .tool.compact { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 7px 10px; font-size: 13px; white-space: nowrap; }
@@ -332,6 +334,9 @@ textarea { width: 100%; resize: vertical; }
 .colour-marker { background: #ffe14d; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18), inset 0 -6px 0 rgba(0, 0, 0, 0.12) !important; border-radius: 4px !important; }
 .menu-swatch { width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); flex: none; }
 
+/* Dark on dark: the edge the round ticks have, and for dialogs the one menus have. */
+[data-theme="dark"] :is(.swatch span, .menu-swatch) { box-shadow: inset 0 0 0 1px #9aa0ad; }
+
 /* Menus, dialogs, messages */
 .menu {
   position: fixed; z-index: 60; min-width: 200px; padding: 5px; border-radius: 10px; background: var(--surface);
@@ -348,6 +353,7 @@ textarea { width: 100%; resize: vertical; }
   width: min(440px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 14px; padding: 22px;
   border-radius: 14px; background: var(--paper); box-shadow: var(--shadow);
 }
+[data-theme="dark"] .dialog { box-shadow: 0 0 0 1px var(--line), var(--shadow); }
 .dialog.wide { width: min(680px, 100%); }
 .dialog.organizer { width: min(940px, 100%); height: min(760px, 100%); }
 .dialog h2 { overflow-wrap: anywhere; }
@@ -594,7 +600,7 @@ button.row:hover { background: var(--hover); }
   background: rgba(0, 54, 255, 0.07); color: #1a3fb0; font-size: 11px; font-weight: 600; cursor: pointer; overflow: hidden; white-space: nowrap;
 }
 .sign-field:hover { background: rgba(0, 54, 255, 0.14); }
-.reader:is(.placing, .inking, .marking) :is(.annotationLayer section, .sign-field) { pointer-events: none; }
+.reader:is(.placing, .inking, .marking, .picking, .redacting) :is(.annotationLayer section, .sign-field) { pointer-events: none; }
 
 /* Pinned files: a heading above each part of the recent list, and a small pin beside the name. */
 .grid-heading { grid-column: 1 / -1; margin: 4px 0 -10px; font-size: 13px; font-weight: 650; color: var(--muted); }
@@ -633,6 +639,14 @@ button.row:hover { background: var(--hover); }
 .crop-fields .split-option input[type="text"] { max-width: 160px; }
 .dialog.crop .dialog-actions .spacer { flex: 1; }
 @media (max-width: 620px) { .crop-layout { grid-template-columns: 1fr; } }
+
+/* While the mouse button is down: a little darker than under the pointer. A card's own button does not press the card. */
+:is(.icon-button, .tool, .page-counter, .zoom-label, .chip, .menu button, .mark-menu button, .panel-page, .organizer-page, .picker-row, .contents-entry, button.row, .segmented button):active:not(:disabled),
+.card:active:not(:has(button:active)) { background: var(--press); }
+.nav:active { background: rgba(255, 255, 255, 0.2); }
+.update-pill:active { background: rgba(255, 255, 255, 0.8); }
+:is(.button, .tool-tile):active:not(:disabled) { background: color-mix(in srgb, var(--surface) 85%, var(--ink)); }
+.button.primary:active:not(:disabled) { background: color-mix(in srgb, var(--ember-strong) 88%, #000); }
 
 /* When the tools don't fit on one line (reader.ts, fitDock) they lose their names, which stay as tooltips and for
    screen readers. */

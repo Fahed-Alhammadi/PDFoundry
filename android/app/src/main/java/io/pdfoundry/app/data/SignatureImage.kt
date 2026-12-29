@@ -57,9 +57,19 @@ object SignatureImage {
     private fun green(c: Int) = (c shr 8) and 0xFF
     private fun blue(c: Int) = c and 0xFF
 
-    /** Luminance 0..255. A fully transparent pixel counts as black, as it does once premultiplied on iOS and desktop. */
-    private fun luminance(c: Int): Float =
-        if (alpha(c) == 0) 0f else 0.299f * red(c) + 0.587f * green(c) + 0.114f * blue(c)
+    /**
+     * The pixel as it looks on white paper, opaque: each channel is channel x alpha + 255 x (1 - alpha), rounded. So a
+     * see-through background counts as white paper. The colours of `Bitmap.getPixels` are not multiplied by their alpha.
+     */
+    private fun onWhite(c: Int): Int {
+        val a = alpha(c)
+        if (a == 255) return c
+        fun mix(channel: Int) = (channel * a + 255 * (255 - a) + 127) / 255
+        return (0xFF shl 24) or (mix(red(c)) shl 16) or (mix(green(c)) shl 8) or mix(blue(c))
+    }
+
+    /** Luminance 0..255 of an opaque pixel. */
+    private fun luminance(c: Int): Float = 0.299f * red(c) + 0.587f * green(c) + 0.114f * blue(c)
 
     /**
      * The paper's brightness: from a 256-level histogram of luminance rounded to whole levels, the smallest level
@@ -68,7 +78,7 @@ object SignatureImage {
     fun paperLevel(argb: IntArray): Int {
         if (argb.isEmpty()) return 255
         val histogram = IntArray(256)
-        for (c in argb) histogram[luminance(c).roundToInt().coerceIn(0, 255)]++
+        for (c in argb) histogram[luminance(onWhite(c)).roundToInt().coerceIn(0, 255)]++
         // ceil(0.9 * count) in whole numbers, so floating point never moves the level.
         val target = ((argb.size.toLong() * 9 + 9) / 10).coerceAtLeast(1)
         var seen = 0L
@@ -83,7 +93,7 @@ object SignatureImage {
     /**
      * Makes the paper transparent and keeps the ink: alpha follows how much darker than the paper a pixel is, and
      * the colour is divided by the paper's tint so blue ink stays blue on grey paper. A final alpha below
-     * [MIN_ALPHA] becomes 0 (faint shading). Pixels already transparent stay transparent. Returns a new array of the same size.
+     * [MIN_ALPHA] becomes 0 (faint shading). See-through pixels are laid on white first. Returns a new array of the same size.
      */
     fun removeBackground(argb: IntArray, width: Int, height: Int): IntArray {
         require(argb.size == width * height)
@@ -91,12 +101,10 @@ object SignatureImage {
         val out = IntArray(argb.size)
         val ramp = (SOLID_ABOVE - CLEAR_BELOW).toFloat()
         for (i in argb.indices) {
-            val c = argb[i]
-            val sourceAlpha = alpha(c)
-            if (sourceAlpha == 0) continue
+            val c = onWhite(argb[i])
             val darkness = paper - luminance(c)
             val coverage = ((darkness - CLEAR_BELOW) / ramp).coerceIn(0f, 1f)
-            val a = (coverage * sourceAlpha).roundToInt()
+            val a = (coverage * 255).roundToInt()
             if (a < MIN_ALPHA) continue
             val r = (red(c) * 255f / paper).roundToInt().coerceIn(0, 255)
             val g = (green(c) * 255f / paper).roundToInt().coerceIn(0, 255)

@@ -153,7 +153,7 @@ struct LeavingTests {
             #expect(question.contains("not applied yet") && question.contains("can still be read"))
             model.leaveRequest = nil
         }
-        #expect(model.applyRedactions())
+        #expect(await model.applyRedactions())
         let shared = try #require(model.temporaryCopy())
         defer { TemporaryFiles.remove(shared) }
         #expect(!RedactionTests.contains("ZEPHYRQUOTA", inFile: try Data(contentsOf: shared)))

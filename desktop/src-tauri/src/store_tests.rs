@@ -373,6 +373,28 @@ fn suggested_names_are_cleaned() {
     assert_eq!(clean_name(&format!("{}  b", "a".repeat(119))), "a".repeat(119));
 }
 
+#[test]
+fn a_name_windows_keeps_for_itself_gets_an_underscore() {
+    for (name, expected) in [
+        ("CON", "CON_"),
+        ("con.pdf", "con_"),
+        ("NUL", "NUL_"),
+        ("Com1", "Com1_"),
+        ("LPT9.pdf", "LPT9_"),
+        ("COM\u{b2}", "COM\u{b2}_"),
+        ("aux.2026", "aux_.2026"),
+        ("prn .x", "prn_ .x"),
+        // Not one of them.
+        ("Contract", "Contract"),
+        ("COM10", "COM10"),
+        ("COM", "COM"),
+        ("My CON", "My CON"),
+        ("CON_", "CON_"),
+    ] {
+        assert_eq!(clean_name(name), expected, "{name}");
+    }
+}
+
 // Save safety (spec 2026-12-12 §1, §2): every write to the source first checks that the file is still the one that
 // was opened; writes are durable; unsaved changes are kept in Recovery; pins survive restarts.
 
@@ -950,6 +972,26 @@ fn parts_are_written_into_the_folder_numbered_when_asked_and_never_over_protecte
         .save_parts(&t.desk.join("nowhere"), &[part("a", "a")], false, &[], "pdf")
         .unwrap_err()
         .contains("folder could not be found"));
+}
+
+#[test]
+fn a_signature_is_written_whole_or_not_at_all() {
+    let t = Setup::new();
+    let png = [&PNG_MAGIC[..], b"a picture"].concat();
+    for kind in [InkKind::Signature, InkKind::Initials] {
+        let failed = trace::failing("write", || t.store.add_signature(&png, kind));
+        assert!(failed.is_err(), "the disk is full");
+        assert!(t.store.list_signatures(kind).unwrap().is_empty());
+        assert_eq!(
+            std::fs::read_dir(t.store.ink_folder(kind)).unwrap().count(),
+            0,
+            "nothing left behind"
+        );
+        let steps = trace::record(|| {
+            t.store.add_signature(&png, kind).unwrap();
+        });
+        assert_eq!(steps, ["create exclusive", "fsync", "rename", "fsync folder"]);
+    }
 }
 
 #[test]

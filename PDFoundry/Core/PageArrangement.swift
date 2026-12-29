@@ -37,6 +37,8 @@ struct PageArrangement {
 
     private struct Entry {
         let item: PDFOutline
+        /// The title, which a redaction may take away.
+        let title: String?
         let target: Target?
         /// Nil below the depth that is read (a broken file could nest without end): those entries are left alone.
         let children: [Entry]?
@@ -65,7 +67,7 @@ struct PageArrangement {
 
     private static func entry(_ item: PDFOutline, depth: Int) -> Entry {
         let children = depth < 32 ? (0..<item.numberOfChildren).compactMap { item.child(at: $0) }.map { entry($0, depth: depth + 1) } : nil
-        return Entry(item: item, target: Target(item.destination ?? (item.action as? PDFActionGoTo)?.destination), children: children)
+        return Entry(item: item, title: item.label, target: Target(item.destination ?? (item.action as? PDFActionGoTo)?.destination), children: children)
     }
 
     /// Brings `document` into this arrangement.
@@ -145,5 +147,33 @@ extension PageArrangement {
             guard old.isEmpty || place != nil else { continue }
             PDFOperations.lead(link.annotation, to: link.target.destination(on: place.map { new[$0] }))
         }
+    }
+
+    /// Contents entries that led to a page of `old`, now replaced by a redacted one in `document`, say only "Page 5": a
+    /// title often repeats the words that were blacked out. Where they lead and their place in the list stay.
+    func hideTitles(of old: [PDFPage], replacedBy new: [PDFPage], in document: PDFDocument) {
+        eachEntry { entry in
+            guard let place = old.firstIndex(where: { $0 === entry.target?.page }) else { return }
+            let index = document.index(for: new[place])
+            if index != NSNotFound { entry.item.label = "Page \(index + 1)" }
+        }
+    }
+
+    /// Every contents entry has the title again that it had when this arrangement was read.
+    func restoreTitles() {
+        eachEntry { entry in
+            if entry.item.label != entry.title { entry.item.label = entry.title }
+        }
+    }
+
+    /// Every entry below the root.
+    private func eachEntry(_ work: (Entry) -> Void) {
+        func visit(_ entry: Entry) {
+            for child in entry.children ?? [] {
+                work(child)
+                visit(child)
+            }
+        }
+        if let contents { visit(contents) }
     }
 }

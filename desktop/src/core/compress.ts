@@ -61,7 +61,10 @@ export async function compress(bytes: Uint8Array, level: CompressLevel, reencode
     if (!(object instanceof PDFRawStream) || object.dict.get(name('Subtype')) !== name('Image') || masks.has(ref.toString())) continue;
     const dict = object.dict;
     // Left alone: stencil masks, colour-key masks, decode arrays, anything but 8-bit gray or RGB.
-    if (dict.get(name('ImageMask'))?.toString() === 'true' || dict.get(name('Mask')) instanceof PDFArray || dict.get(name('Decode'))) continue;
+    if (dict.get(name('ImageMask'))?.toString() === 'true' || dict.lookup(name('Mask')) instanceof PDFArray || dict.get(name('Decode'))) continue;
+    // And a picture already mixed with a backdrop colour (/Matte): readers take that out again, pixel by pixel.
+    const soft = dict.lookup(name('SMask'));
+    if (soft instanceof PDFRawStream && soft.dict.has(name('Matte'))) continue;
     const comps = components(doc, dict.get(name('ColorSpace')));
     const bpc = dict.get(name('BitsPerComponent'));
     const width = dict.get(name('Width'));

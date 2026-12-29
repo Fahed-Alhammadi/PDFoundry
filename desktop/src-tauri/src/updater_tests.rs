@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use serde_json::{json, Value};
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
-use tauri::App;
+use tauri::{App, Listener};
 
 use super::*;
 
@@ -601,6 +601,30 @@ fn restart_to_update_is_dropped_when_the_window_stays_after_its_close_question()
         "the download stays for the next Restart to update"
     );
     assert!(updates.request_install(), "and can be asked for again");
+}
+
+#[test]
+fn when_the_update_cannot_be_installed_the_window_reports_its_unsaved_changes_again() {
+    // "Restart to update", Don't Save, and then the install fails: the window stays with the changes in it.
+    let app = app("");
+    let dir = tempfile::tempdir().unwrap();
+    app.manage(crate::commands::AppState::new(
+        crate::store::Store::new(&dir.path().join("data")).unwrap(),
+    ));
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let (sender, events) = std::sync::mpsc::channel();
+    window.listen("pdfoundry:event", move |event| {
+        let _ = sender.send(event.payload().to_string());
+    });
+    let state = app.state::<crate::commands::AppState>();
+    crate::window::close_now(&state);
+    assert!(state.closing());
+    crate::window::stay(app.handle());
+    assert!(!state.closing(), "the next close asks again");
+    let sent: Value = serde_json::from_str(&events.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+    assert_eq!(sent, json!({ "event": "stayed", "data": null }));
 }
 
 /// A package for `version`, its own bytes, signed with `key`.

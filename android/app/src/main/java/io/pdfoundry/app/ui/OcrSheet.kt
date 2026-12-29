@@ -42,7 +42,8 @@ fun OcrSheet(state: ReaderState, onDismiss: () -> Unit) {
                 OutlinedButton(onClick = { state.cancelOcr() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
             } else {
                 Button(enabled = !todo.isNullOrEmpty(), modifier = Modifier.fillMaxWidth(), onClick = {
-                    state.makeSearchable(todo.orEmpty()) { found -> if (found != null) onDismiss() }
+                    // Also when it failed: the message about it would be behind the sheet. After Cancel there is none.
+                    state.makeSearchable(todo.orEmpty()) { found -> if (found != null || state.message != null) onDismiss() }
                 }) { Text("Make Searchable") }
             }
         }) {

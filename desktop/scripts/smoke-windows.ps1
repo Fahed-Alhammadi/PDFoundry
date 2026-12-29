@@ -12,11 +12,14 @@
 #  5. ten seconds later it still runs;
 #  6. closing its window (WM_CLOSE, as the close button does) ends it: the close request goes through the app's queue
 #     and, with nothing unsaved, closes the window without a question.
+# With -Before (the installer of the version before) that one is installed and started first, and the new one is
+# installed over it: what was saved before the update must still be there.
 # If it is still running at the end (a failed check), it is stopped by its process id. Then the uninstaller removes
 # it. Any failure ends with an error.
 param(
   [Parameter(Mandatory)] [string] $Installer,
-  [string] $Picture = ''
+  [string] $Picture = '',
+  [string] $Before = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -69,6 +72,23 @@ function Colours([IntPtr] $hwnd, [string] $save) {
 $folder = Join-Path $env:LOCALAPPDATA 'PDFoundry'
 $exe = Join-Path $folder 'PDFoundry.exe'
 $uninstaller = Join-Path $folder 'uninstall.exe'
+$data = Join-Path $env:APPDATA 'io.pdfoundry.desktop'
+$saved = Join-Path $PSScriptRoot 'smoke-data.py'
+if ($Before) {
+  $setup = Start-Process -FilePath (Resolve-Path $Before) -ArgumentList '/S' -Wait -PassThru
+  if ($setup.ExitCode -ne 0 -or -not (Test-Path $exe)) { Fail "the installer of the version before ended with $($setup.ExitCode)" }
+  Write-Output "installed the version before: $((Get-Item $exe).VersionInfo.ProductVersion)"
+  $old = Start-Process -FilePath $exe -PassThru
+  $guide = Join-Path $data 'Documents\Welcome to PDFoundry.pdf'
+  for ($i = 0; $i -lt 90 -and -not (Test-Path $guide); $i++) { Start-Sleep -Seconds 1 }
+  Start-Sleep -Seconds 5
+  $old.Refresh()
+  if ($old.HasExited) { Fail "the version before ended by itself ($($old.ExitCode))" }
+  $null = $old.CloseMainWindow()
+  if (-not $old.WaitForExit(20000)) { Stop-Process -Id $old.Id -Force; $old.WaitForExit(30000) | Out-Null }
+  python $saved change $data
+  if ($LASTEXITCODE -ne 0) { Fail 'the data of the version before could not be changed' }
+}
 $setup = Start-Process -FilePath (Resolve-Path $Installer) -ArgumentList '/S' -Wait -PassThru
 if ($setup.ExitCode -ne 0) { Fail "the installer ended with $($setup.ExitCode)" }
 if (-not (Test-Path $exe)) {
@@ -76,9 +96,8 @@ if (-not (Test-Path $exe)) {
   Fail "the installer did not put PDFoundry.exe in $folder"
 }
 if (-not (Test-Path $uninstaller)) { Fail "no uninstaller in $folder" }
-Write-Output "installed: $exe"
+Write-Output "installed: $exe $((Get-Item $exe).VersionInfo.ProductVersion)"
 
-$data = Join-Path $env:APPDATA 'io.pdfoundry.desktop'
 $app = Start-Process -FilePath $exe -PassThru
 try {
   # 2. The window.
@@ -131,6 +150,11 @@ try {
     Stop-Process -Id $app.Id -Force
     $app.WaitForExit(30000) | Out-Null
   }
+}
+
+if ($Before) {
+  python $saved check $data
+  if ($LASTEXITCODE -ne 0) { Fail 'what the version before saved is not there any more' }
 }
 
 # Uninstall. The NSIS uninstaller copies itself to a temporary folder and returns at once: wait for the app to go.

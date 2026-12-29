@@ -15,14 +15,14 @@ nonisolated enum FieldValue: Equatable {
 /// other apps can still read and change them.
 enum FormFields {
     /// Every widget of the document, page by page, that holds a value (not push buttons or signature fields).
-    static func widgets(in document: PDFDocument) -> [PDFAnnotation] {
+    nonisolated static func widgets(in document: PDFDocument) -> [PDFAnnotation] {
         (0..<document.pageCount).flatMap { index in
             document.page(at: index)?.annotations.filter { value(of: $0) != nil } ?? []
         }
     }
 
     /// The value of a widget, or nil for an annotation that isn't a fillable field.
-    static func value(of widget: PDFAnnotation) -> FieldValue? {
+    nonisolated static func value(of widget: PDFAnnotation) -> FieldValue? {
         guard widget.type == "Widget" else { return nil }
         switch widget.widgetFieldType {
         case .text:
@@ -112,7 +112,7 @@ enum FormFields {
     ///   saved value as its name, and the other buttons, whose names are lost, "Choice N" (one keeps "Yes" when
     ///   the value isn't "Yes", so a Yes/No pair stays Yes/No).
     /// Fields without a name are skipped.
-    static func repair(_ document: PDFDocument) {
+    nonisolated static func repair(_ document: PDFDocument) {
         func saved(_ widget: PDFAnnotation) -> String? {
             let value = (widget.value(forAnnotationKey: .widgetValue) as? String) ?? ""
             return value.isEmpty || value == "Off" ? nil : value

@@ -144,12 +144,13 @@ nonisolated struct Recovery: Sendable {
                 // The file is gone: the old version can still be kept as a new document.
                 return Pending(record: record, target: nil)
             }
-            let current: Data? = FileAccess.with(target) {
+            // The date too is only told to an app that has access to the file.
+            let (current, modified): (Data?, Date?) = FileAccess.with(target) {
                 var data: Data?
                 var error: NSError?
                 // Coordinated, so a file in iCloud is downloaded first rather than taken for a broken one.
                 NSFileCoordinator().coordinate(readingItemAt: target, options: [], error: &error) { data = try? Data(contentsOf: $0) }
-                return data
+                return (data, FileStamp.read(target)?.date)
             }
             guard let current else { return nil }
             let hash = FileCheck.hash(current)
@@ -157,7 +158,6 @@ nonisolated struct Recovery: Sendable {
                 finish(record)
                 return nil
             }
-            let modified = FileStamp.read(target)?.date
             let changedSince = modified.map { $0.timeIntervalSince(record.created) > 120 } ?? false
             return Pending(record: record, target: target, changedSince: changedSince)
         }
@@ -203,15 +203,32 @@ nonisolated final class SaveChannel: @unchecked Sendable {
         var recovery: Recovery?
         /// Replace: write without comparing with the baseline.
         var force: Bool
+        /// For an autosave: the channel's `generation` when it was queued. It isn't written once that has moved on. Nil for
+        /// a write that was asked for (Revert, Protect, Replace), which holds the newest state.
+        var generation: Int?
     }
 
-    enum Outcome: Equatable, Sendable { case written, changed, missing, failed(WriteFailure) }
+    /// `superseded`: something newer was written or read since the job was made, so it was left out.
+    enum Outcome: Equatable, Sendable { case written, changed, missing, superseded, failed(WriteFailure) }
 
     private let lock = NSLock()
     private var baseline: FileBaseline?
+    private var generationNow = 0
 
+    /// Moves on whenever autosaves made before are out of date: after a write that was asked for, and with a new baseline.
+    var generation: Int { lock.withLock { generationNow } }
+
+    /// The file was read again, or another one took its place. Waits for a write in progress.
     func setBaseline(_ value: FileBaseline?) {
-        lock.withLock { baseline = value }
+        lock.withLock {
+            baseline = value
+            generationNow += 1
+        }
+    }
+
+    /// Autosaves made before now are not written any more. Waits for a write in progress.
+    func outdateWrites() {
+        lock.withLock { generationNow += 1 }
     }
 
     /// The same write, away from the calling actor.
@@ -225,6 +242,7 @@ nonisolated final class SaveChannel: @unchecked Sendable {
     /// alone if something else changed it.
     func write(_ job: Job) -> Outcome {
         lock.withLock {
+            if let generation = job.generation, generation != generationNow { return .superseded }
             var outcome = Outcome.failed(.other)
             var written: FileBaseline?
             var error: NSError?
@@ -250,7 +268,11 @@ nonisolated final class SaveChannel: @unchecked Sendable {
             }
             // The coordinator itself was refused: the block above never ran.
             if let error { outcome = .failed(WriteFailure(error)) }
-            if let written { baseline = written }
+            if let written {
+                baseline = written
+                // Only once it is in the file: when it failed, an autosave on its way is still the newest.
+                if job.generation == nil { generationNow += 1 }
+            }
             return outcome
         }
     }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Starts the packaged Mac app (a release build, signed for a release, so without the self-test's hooks) and checks
 # that it really came up. desktop.yml runs it on the update file before anything is published:
-#   .github/scripts/smoke-mac.sh <PDFoundry-X.Y.Z-macos.app.tar.gz> <any.pdf>
+#   .github/scripts/smoke-mac.sh <PDFoundry-X.Y.Z-macos.app.tar.gz> <any.pdf> [<the file of the version before>]
+# With the version before, that one is started first with the same data folder; what it saved must still be there.
 #
 # What it proves, in order:
 #  1. the app starts with a PDF to open and shows a window;
@@ -70,9 +71,26 @@ app="$scratch/app/PDFoundry.app"
 codesign --verify --deep --strict "$app"
 data="$scratch/home/Library/Application Support/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
 
-HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" \
-  "$app/Contents/MacOS/pdfoundry" "$scratch/Smoke test.pdf" >"$log" 2>&1 &
-pid=$!
+run() { # <PDFoundry.app>
+  HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" \
+    "$1/Contents/MacOS/pdfoundry" "$scratch/Smoke test.pdf" >"$log" 2>&1 &
+  pid=$!
+}
+saved="$(dirname "$0")/../../desktop/scripts/smoke-data.py"
+
+if [ -n "${3:-}" ]; then
+  mkdir "$scratch/before"
+  tar -xzf "$3" -C "$scratch/before"
+  run "$scratch/before/PDFoundry.app"
+  wait_for "no settings.json or welcome guide of the version before" has_data
+  wait_for "the version before did not open the PDF" has_opened
+  sleep 3
+  kill "$pid"
+  wait "$pid" 2>/dev/null || true
+  python3 "$saved" change "$data"
+  rm -f "$data/recent.json" # the new version must open the PDF itself
+fi
+run "$app"
 
 wait_for "no PDFoundry window" has_window
 echo "the window is on screen (process $pid)"
@@ -84,5 +102,8 @@ sleep 10
 alive
 if grep -q 'panicked' "$log"; then
   fail "the app panicked"
+fi
+if [ -n "${3:-}" ]; then
+  python3 "$saved" check "$data" || fail "what the version before saved is not there any more"
 fi
 echo "ok: $(basename "$1")"

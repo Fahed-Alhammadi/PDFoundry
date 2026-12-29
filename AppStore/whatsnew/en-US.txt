@@ -8,11 +8,10 @@ Please try:
 • Tools tab: Scan, Create from Photos, Merge, Split, Extract Pages, Compress, Export as Images, Protect with Password, Make Searchable, Page Numbers and Watermark.
 
 New in this build:
-• Fixed: turning the phone or resizing the window while drawing put the drawing in the wrong place. Please try Markup > Draw, turn the phone, then tap Done.
-• An item you are placing stays on the screen when you turn the phone.
-• Each document has a … button with Pin, Rename, Duplicate, Share and more. Pressing and holding still works.
-• The sample has a signature field and links to try (page 3).
-• The tools of the … menu stay listed in read-only PDFs and say why they can't be used.
+• Redact: the edges that a crop hides are no longer in the page's picture. Please crop a page, redact something on it, then choose Pages > Crop > Reset Crop: the area outside must be blank.
+• Redact: a bookmark to a redacted page is now called "Page 5", after its number. Undo brings the title back.
+• Redacting many pages shows its progress and can be cancelled. Please try it with a long document.
+• If you shared a file redacted with an older test build and this matters, redact the original again.
 
 New since build 167:
 • The sheets for signatures and initials have a solid background.

@@ -271,10 +271,23 @@ pub fn clean_name(name: &str) -> String {
         .collect();
     let short = short.trim_matches(is_js_space);
     if short.is_empty() {
-        "Document".to_string()
+        return "Document".to_string();
+    }
+    // Names Windows keeps for devices, whatever follows the first dot: files called that can't be made or opened there.
+    let stem = short.split('.').next().unwrap_or(short).trim_end();
+    if is_device_name(stem) {
+        format!("{stem}_{}", &short[stem.len()..])
     } else {
         short.to_string()
     }
+}
+
+fn is_device_name(stem: &str) -> bool {
+    let name = stem.to_uppercase();
+    let port = name.strip_prefix("COM").or_else(|| name.strip_prefix("LPT"));
+    let mut number = port.unwrap_or_default().chars();
+    matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (number.next().is_some_and(|c| "0123456789¹²³".contains(c)) && number.next().is_none())
 }
 
 fn checked_extension(extension: &str) -> Result<&'static str, String> {
@@ -1163,17 +1176,7 @@ impl Store {
             return Err("That signature could not be saved.".into());
         }
         let id = uuid::Uuid::new_v4().to_string();
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options
-            .open(self.ink_folder(kind).join(format!("{id}.png")))
-            .and_then(|mut f| f.write_all(png))
-            .map_err(|e| e.to_string())?;
+        write_private(&self.ink_folder(kind).join(format!("{id}.png")), png)?;
         Ok(id)
     }
 

@@ -5,7 +5,7 @@ import { button, choose, dialog, h, message, toast } from './dom.ts';
 import { folderName } from './extract.ts';
 import { unlockSource } from './protect.ts';
 import * as pdf from '../core/pdf.ts';
-import { everyN, parseRanges } from '../core/ranges.ts';
+import { everyN, numberedName, parseRanges } from '../core/ranges.ts';
 
 export type SplitMode = 'every' | 'everyN' | 'ranges';
 
@@ -56,7 +56,7 @@ export async function splitPdf(source: { name: string; path: string; bytes: Uint
           return !cancelled;
         });
         if (!parts || cancelled) return;
-        const named = parts.map((p, i) => ({ name: `${name} (part ${i + 1})`, bytes: p }));
+        const named = parts.map((p, i) => ({ name: numberedName(name, ` (part ${i + 1})`), bytes: p }));
         const taken = await api.partsExisting(folder, named.map((p) => p.name));
         if (cancelled) return;
         let keepBoth = false;

@@ -167,3 +167,12 @@ test('the marks of a page are read from the file once, and each caller gets a li
   bytes.fill(0); // nothing left to read a second time
   assert.equal((await pdf.marks(bytes, 0)).length, 1);
 });
+
+test('deleting a picture with see-through parts leaves no image behind, not even its outline', async () => {
+  // The see-through parts of a signature are kept in an image of their own (/SMask).
+  const images = async (bytes: Uint8Array) => (await PDFDocument.load(bytes)).context.enumerateIndirectObjects()
+    .filter(([, o]) => o instanceof PDFStream && o.dict.lookup(PDFName.of('Subtype')) === PDFName.of('Image')).length;
+  const placed = await pdf.stamp(await page(), 0, png(4, 2, [200, 0, 0, 128]), { x: 0.2, y: 0.2, width: 0.3, height: 0.1 });
+  assert.equal(await images(placed), 2, 'the picture and its mask');
+  assert.equal(await images(await pdf.deleteMark(placed, 0, (await pdf.marks(placed, 0))[0].id)), 0);
+});

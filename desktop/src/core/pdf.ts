@@ -5,15 +5,15 @@
 // (annotations.ts), so every other reader shows them the same way and they can be selected again. Positions are
 // fractions of the page as it is displayed (after its rotation), measured from the top-left corner (geometry.ts).
 import {
-  LineCapStyle, LineJoinStyle, PDFArray, PDFCheckBox, PDFDocument, PDFDropdown, PDFHexString, PDFName, PDFOptionList, PDFPage, PDFRadioGroup, PDFRef, PDFSignature,
+  ImageAlignment, LineCapStyle, LineJoinStyle, PDFArray, PDFCheckBox, PDFDocument, PDFDropdown, PDFHexString, PDFName, PDFOptionList, PDFPage, PDFRadioGroup, PDFRef, PDFSignature,
   PDFStream, PDFString, PDFTextField, StandardFonts, appendBezierCurve, closePath, concatTransformationMatrix, decodePDFRawStream, degrees, drawImage, drawObject, fill, fillAndStroke, lineTo, moveTo, popGraphicsState,
   pushGraphicsState, rectangle, setFillingRgbColor, setGraphicsState, setLineCap, setLineJoin, setLineWidth, setStrokingRgbColor, stroke,
 } from '@cantoo/pdf-lib';
-import type { PDFField, PDFFont, PDFOperator, PDFRawStream } from '@cantoo/pdf-lib';
+import type { PDFField, PDFFont, PDFImage, PDFObject, PDFOperator, PDFRawStream, PDFWidgetAnnotation } from '@cantoo/pdf-lib';
 import { Encodings } from '@cantoo/pdf-lib/standard-fonts';
 import { addAnnotation, findMark, isMovable, marksOf, relocate, remove, typedEntries } from './annotations.ts';
 import type { MarkInfo, TypedText } from './annotations.ts';
-import { displayedRect, displayedSize, placement, userPoint, userRect } from './geometry.ts';
+import { displayedRect, displayedSize, placement, quarterTurns, userPoint, userRect } from './geometry.ts';
 import type { PageRect, PagePoint, UserBox } from './geometry.ts';
 import { jpegOrientation } from './exif.ts';
 import { Source, adoptFields, copyPages, duplicatePageWithin, movePageWithin } from './pagecopy.ts';
@@ -50,7 +50,38 @@ export async function open(bytes: Uint8Array): Promise<PDFDocument> {
 
 export function save(doc: PDFDocument): Promise<Uint8Array> {
   // Form fields are never redrawn behind the caller's back: only `fillFields` draws, and only what it filled.
-  return doc.save({ useObjectStreams: true, updateFieldAppearances: false });
+  // PDF/A-1 is older than object streams and forbids them; pdf-lib refuses to write such a file with them.
+  const forbidden = /pdfaid:part\s*(?:=\s*["']|>)\s*1\b/.test(metadata(doc)?.text ?? '');
+  return doc.save({ useObjectStreams: !forbidden, updateFieldAppearances: false });
+}
+
+/** The document's XMP metadata; null when it has none that can be read. */
+function metadata(doc: PDFDocument): { ref: PDFObject; text: string } | null {
+  const ref = doc.catalog.get(PDFName.of('Metadata'));
+  const stream = doc.context.lookup(ref);
+  if (!ref || !(stream instanceof PDFStream)) return null;
+  try {
+    return { ref, text: new TextDecoder().decode(decodePDFRawStream(stream as PDFRawStream).decode()) };
+  } catch {
+    return null;
+  }
+}
+
+/** Changes the text of the XMP metadata. A document without any, or with metadata that can't be read, stays as it is. */
+export function changeMetadata(doc: PDFDocument, change: (text: string) => string): void {
+  const found = metadata(doc);
+  const text = found && change(found.text);
+  if (!found || text === null || text === found.text) return;
+  const stream = doc.context.stream(new TextEncoder().encode(text), { Type: 'Metadata', Subtype: 'XML' });
+  if (found.ref instanceof PDFRef) doc.context.assign(found.ref, stream);
+  else doc.catalog.set(PDFName.of('Metadata'), doc.context.register(stream));
+}
+
+/** Takes out the claim to follow PDF/A, which no protected file may make. The rest of the metadata stays. */
+function dropArchivalClaim(doc: PDFDocument): void {
+  changeMetadata(doc, (text) => text
+    .replace(/\s+pdfaid:\w+\s*=\s*(?:"[^"]*"|'[^']*')/g, '')
+    .replace(/<pdfaid:(\w+)(?:\s[^>]*)?>[\s\S]*?<\/pdfaid:\1\s*>/g, ''));
 }
 
 export function check(doc: PDFDocument, pages: number[]): number[] {
@@ -202,11 +233,12 @@ export async function access(bytes: Uint8Array, password: string | null): Promis
 
 /**
  * Encrypts a document with AES-256. The password is both the open (user) and the owner password, and everything is
- * allowed, so whoever has the password can do anything with the file.
+ * allowed, so whoever has the password can do anything with the file. A PDF/A file is no longer one after this.
  */
 export async function protect(bytes: Uint8Array, password: string): Promise<Uint8Array> {
   if (!password) throw new PdfError('Enter a password.');
   const doc = await open(bytes);
+  dropArchivalClaim(doc);
   doc.encrypt({
     userPassword: password,
     ownerPassword: password,
@@ -390,6 +422,21 @@ export type Rgba = [number, number, number, number];
 
 const MARKUP_SUBTYPES: Record<TextMark, string> = { highlight: 'Highlight', underline: 'Underline', strikethrough: 'StrikeOut' };
 
+/**
+ * Selected text on the displayed page. `turn`: how many quarters its text is turned clockwise as it is shown (1 runs
+ * down, 3 runs up). Not given: upright on the unrotated page, so it is turned like the page.
+ */
+export type TextRect = PageRect & { turn?: number };
+
+/** The part of a text's box between `from` and `to` (0 its top, 1 its foot), on the displayed page. */
+function strip({ x, y, width, height }: PageRect, turn: number, from: number, to: number): PageRect {
+  const size = to - from;
+  if (turn === 0) return { x, y: y + height * from, width, height: height * size };
+  if (turn === 1) return { x: x + width * (1 - to), y, width: width * size, height };
+  if (turn === 2) return { x, y: y + height * (1 - to), width, height: height * size };
+  return { x: x + width * from, y, width: width * size, height };
+}
+
 /** The smallest box around boxes. */
 function union(boxes: UserBox[]): UserBox {
   const x = Math.min(...boxes.map((b) => b.x));
@@ -400,11 +447,10 @@ function union(boxes: UserBox[]): UserBox {
 /**
  * Highlights, underlines or strikes through text: `rects` are the selected words on the displayed page (fractions
  * from its top-left). One Highlight, Underline or StrikeOut annotation for all of them, with a quadrilateral per
- * box. Text is assumed upright on the unrotated page (a turned page turns its text with it), so the lines are
- * measured across the box's height in page coordinates: an underline at 92% of the way down, a strikethrough at
- * half, each 7% of the text's height thick. A highlight darkens what is under it, like a marker.
+ * box. The lines run along the text: an underline at 92% of the way down from its top, a strikethrough at half, each
+ * 7% of the text's height thick. A highlight darkens what is under it, like a marker.
  */
-export async function markText(bytes: Uint8Array, pageIndex: number, rects: PageRect[], mark: TextMark, rgba: Rgba): Promise<Uint8Array> {
+export async function markText(bytes: Uint8Array, pageIndex: number, rects: TextRect[], mark: TextMark, rgba: Rgba): Promise<Uint8Array> {
   const doc = await open(bytes);
   check(doc, [pageIndex]);
   const chosen = rects.filter((r) => r.width > 0 && r.height > 0);
@@ -413,20 +459,19 @@ export async function markText(bytes: Uint8Array, pageIndex: number, rects: Page
   const [r, g, b, alpha] = rgba;
   const boxes = chosen.map((rect) => userRect(page, rect));
   const ops = [pushGraphicsState(), setGraphicsState('GS'), setFillingRgbColor(r, g, b)];
-  for (const box of boxes) {
-    if (mark === 'highlight') ops.push(rectangle(box.x, box.y, box.width, box.height));
-    else {
-      const thickness = box.height * 0.07;
-      const centre = box.y + box.height * (mark === 'underline' ? 0.08 : 0.5);
-      ops.push(rectangle(box.x, centre - thickness / 2, box.width, thickness));
-    }
-  }
+  const turnOf = (rect: TextRect) => rect.turn ?? quarterTurns(page);
+  const middle = mark === 'underline' ? 0.92 : 0.5;
+  chosen.forEach((rect, i) => {
+    const box = mark === 'highlight' ? boxes[i] : userRect(page, strip(rect, turnOf(rect), middle - 0.035, middle + 0.035));
+    ops.push(rectangle(box.x, box.y, box.width, box.height));
+  });
   ops.push(fill(), popGraphicsState());
-  // Each box's corners in reading order (top-left, top-right, bottom-left, bottom-right of the displayed text).
-  const quads = chosen.flatMap((rect) => [
-    userPoint(page, { x: rect.x, y: rect.y }), userPoint(page, { x: rect.x + rect.width, y: rect.y }),
-    userPoint(page, { x: rect.x, y: rect.y + rect.height }), userPoint(page, { x: rect.x + rect.width, y: rect.y + rect.height }),
-  ].flat());
+  // Each box's corners in reading order (top-left, top-right, bottom-left, bottom-right of the text).
+  const quads = chosen.flatMap((rect) => {
+    const [right, bottom] = [rect.x + rect.width, rect.y + rect.height];
+    const around = [{ x: rect.x, y: rect.y }, { x: right, y: rect.y }, { x: right, y: bottom }, { x: rect.x, y: bottom }]; // clockwise
+    return [0, 1, 3, 2].flatMap((corner) => userPoint(page, around[(corner + turnOf(rect)) % 4]));
+  });
   addAnnotation(doc, page, {
     subtype: MARKUP_SUBTYPES[mark],
     box: union(boxes),
@@ -806,6 +851,24 @@ export function canEncode(text: string): boolean {
   return Array.from(text.replace(/\s/g, ' ')).every((ch) => Encodings.WinAnsi.canEncodeUnicodeCodePoint(ch.codePointAt(0)!));
 }
 
+/** What a dropdown or list draws: the choice shown, or every row of a list. */
+export function drawnChoices(field: { multiple: boolean; options: string[] }, chosen: string[]): string[] {
+  return field.multiple ? field.options : chosen;
+}
+
+/** Shows a picture as a choice's appearance. pdf-lib offers this for text fields only. */
+function showPicture(field: PDFDropdown | PDFOptionList, image: PDFImage): void {
+  const inside = field as unknown as {
+    createImageAppearanceStream(widget: PDFWidgetAnnotation, image: PDFImage, alignment: ImageAlignment): PDFRef;
+    updateWidgetAppearances(widget: PDFWidgetAnnotation, look: { normal: PDFRef }): void;
+    markAsClean(): void;
+  };
+  for (const widget of field.acroField.getWidgets()) {
+    inside.updateWidgetAppearances(widget, { normal: inside.createImageAppearanceStream(widget, image, ImageAlignment.Left) });
+  }
+  inside.markAsClean();
+}
+
 /**
  * Ticks the box of a checkbox field that stands for `value`: its export value, or the name of its ticked state. Boxes
  * of one field can stand for different answers (Yes and No); pdf-lib's `check` always ticks the first.
@@ -814,7 +877,8 @@ function checkBox(field: PDFCheckBox, value: string): void {
   const widgets = field.acroField.getWidgets();
   const states = widgets.map((widget) => widget.getOnValue());
   const exports = field.acroField.getExportValues() ?? [];
-  let at = exports.length === widgets.length ? exports.findIndex((e) => e.decodeText() === value) : -1;
+  // (Files from before version 3.1.3 can have more boxes than answers: those of the copies of a page.)
+  let at = exports.length <= widgets.length ? exports.findIndex((e) => e.decodeText() === value) : -1;
   if (at < 0) at = states.findIndex((state) => state?.decodeText() === value);
   const chosen = states[at];
   if (!chosen) return value === 'false' ? field.uncheck() : field.check(); // no box is called that: just on or off
@@ -825,8 +889,8 @@ function checkBox(field: PDFCheckBox, value: string): void {
 /**
  * Fills fields by name: text and choices take strings (an option list may take several), checkboxes true or false
  * (or the value of the box to tick, when a field has several),
- * radio groups the chosen option ('' clears). `images`: for a text field whose text the standard font cannot show,
- * a PNG of the text drawn by the window, used as the field's appearance; its value is still the real text. Refuses
+ * radio groups the chosen option ('' clears). `images`: for a text field or choice whose text the standard font cannot
+ * show, a PNG of the text drawn by the window, used as the field's appearance; its value is still the real text. Refuses
  * read-only fields and names that are not fields.
  *
  * Only the fields given here get new appearances: the others are left exactly as they are (a form that asks readers
@@ -871,6 +935,11 @@ export async function fillFields(bytes: Uint8Array, values: Record<string, Field
           .map((v) => entries.find((e) => e.value === v) ?? entries.find((e) => e.shown === v) ?? { value: v, shown: v });
         if (!chosen.length) field.clear();
         else field.select(chosen.map((c) => c.shown));
+        const drawn = drawnChoices({ multiple: field instanceof PDFOptionList, options: entries.map((e) => e.shown) }, chosen.map((c) => c.shown));
+        if (!canEncode(drawn.join(' '))) {
+          if (!images[name]) throw new PdfError('This text needs to be drawn by the window first.');
+          showPicture(field, await doc.embedPng(images[name]));
+        }
         if (chosen.some((c) => c.value !== c.shown)) exports = chosen.map((c) => c.value);
       }
       if (field.needsAppearancesUpdate()) field.defaultUpdateAppearances((font ??= await doc.embedFont(StandardFonts.Helvetica)));

@@ -388,3 +388,57 @@ test('a layer of a left-out page leaves not even its name, and the others stay o
   const only = await PDFDocument.load(await pdf.extract(bytes, [1]));
   assert.match(only.context.enumerateIndirectObjects().map(([, object]) => object.toString()).join('\n'), /Salary/);
 });
+
+test('on a duplicated page, ticking a box with an answer of its own never ticks another one', async () => {
+  // Two boxes of one field with their answers in /Opt, one box per answer; and a box that is one object with its field.
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([300, 300]);
+  const field = doc.getForm().createCheckBox('terms');
+  field.addToPage(page, { x: 20, y: 200 });
+  field.addToPage(page, { x: 20, y: 100 });
+  for (const [i, widget] of field.acroField.getWidgets().entries()) {
+    const looks = widget.dict.lookup(N('AP'), PDFDict).lookup(N('N'), PDFDict);
+    const [on] = looks.keys().filter((key) => key !== N('Off'));
+    const drawing = looks.get(on)!;
+    looks.delete(on);
+    looks.set(N(String(i)), drawing);
+  }
+  field.acroField.dict.set(N('Opt'), doc.context.register(doc.context.obj(['Agree', 'Disagree'].map((t) => PDFString.of(t)))));
+  const news = doc.getForm().createCheckBox('news');
+  news.addToPage(page, { x: 100, y: 200 });
+  const [box] = news.acroField.getWidgets().map((w) => w.dict);
+  const [ref] = news.acroField.dict.lookup(N('Kids'), PDFArray).asArray() as PDFRef[];
+  const fields = doc.catalog.lookup(N('AcroForm'), PDFDict).lookup(N('Fields'), PDFArray);
+  for (const key of ['FT', 'T'].map(N)) box.set(key, news.acroField.dict.get(key)!);
+  box.set(N('Opt'), doc.context.obj([PDFString.of('Send news')]));
+  box.delete(N('Parent'));
+  fields.set(fields.asArray().indexOf(news.acroField.ref), ref);
+
+  const options = (from: PDFDocument, name: string) => from.getForm().getCheckBox(name).acroField.getExportValues()!.map((v) => v.decodeText());
+  const states = (from: PDFDocument, name: string) => from.getForm().getCheckBox(name).acroField.getWidgets().map((w) => w.getAppearanceState()?.decodeText());
+  const once = await pdf.duplicatePages(await save(doc), [0]);
+  for (const [bytes, copies] of [[once, 2], [await pdf.duplicatePages(once, [1]), 3]] as const) {
+    const back = await PDFDocument.load(bytes);
+    assert.deepEqual(options(back, 'terms'), Array.from({ length: copies }, () => ['Agree', 'Disagree']).flat());
+    assert.deepEqual(options(back, 'news'), Array.from({ length: copies }, () => 'Send news'));
+    for (const [i, answer] of ['Agree', 'Disagree'].entries()) {
+      const ticked = await PDFDocument.load(await pdf.fillFields(bytes, { terms: answer }));
+      assert.deepEqual(states(ticked, 'terms'), Array.from({ length: copies }, () => (i ? ['Off', '1'] : ['0', 'Off'])).flat(), answer);
+    }
+  }
+  // Files duplicated by version 3.1.2 and earlier: the list is as short as it was.
+  const old = await PDFDocument.load(once);
+  old.getForm().getCheckBox('terms').acroField.dict.set(N('Opt'), old.context.obj(['Agree', 'Disagree'].map((t) => PDFString.of(t))));
+  const ticked = await PDFDocument.load(await pdf.fillFields(await save(old), { terms: 'Disagree' }));
+  assert.deepEqual(states(ticked, 'terms'), ['Off', '1', 'Off', '1']);
+});
+
+test('the choices of a list are not made longer by a second box', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([300, 300]);
+  const field = doc.getForm().createDropdown('colour');
+  field.setOptions(['Red']);
+  field.addToPage(page, { x: 20, y: 200, width: 100, height: 20 });
+  const out = await PDFDocument.load(await pdf.duplicatePages(await save(doc), [0]));
+  assert.deepEqual(out.getForm().getDropdown('colour').getOptions(), ['Red']);
+});

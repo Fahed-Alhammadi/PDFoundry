@@ -382,7 +382,7 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
         }
         // Development only: a picture of the window, and the end of the self-test (dev.rs).
         #[cfg(debug_assertions)]
-        "devCapture" | "devDone" | "devMenu" => {
+        "devCapture" | "devDone" | "devEdited" | "devMenu" | "devStay" | "devStep" => {
             crate::dev::call(&app, &name, &args).unwrap_or_else(|| Err(not_yet(&name)))
         }
         _ => Err(not_yet(&name)),
@@ -841,14 +841,14 @@ pub fn save_parts(state: &AppState, args: &Value, body: &[u8]) -> Result<Value, 
 }
 
 /// Recover: the kept bytes and their file, which goes back on the recent list so it can be saved (the file itself is
-/// not touched). `missing`: the file is gone, so the bytes can only be saved as a new file.
+/// not touched). `missing`: the file is gone, or no longer a PDF that can be read (a write that was cut short), so the
+/// bytes can only be saved as a new file.
 pub fn recover(state: &AppState, id: &str) -> Result<Vec<u8>, String> {
     let mut store = state.store();
     let (path, bytes) = store.take_recovery(id)?;
-    let value = if Path::new(&path).exists() {
-        json!({ "path": store.remember(&path)?, "bytes": bytes_field(0), "missing": false })
-    } else {
-        json!({ "path": path, "bytes": bytes_field(0), "missing": true })
+    let value = match store.remember(&path) {
+        Ok(file) => json!({ "path": file, "bytes": bytes_field(0), "missing": false }),
+        Err(_) => json!({ "path": path, "bytes": bytes_field(0), "missing": true }),
     };
     Ok(pack(value, &[bytes]))
 }
@@ -1380,6 +1380,26 @@ mod tests {
         assert_eq!(header["value"]["missing"], true);
         t.call("discardRecovery", json!([id])).unwrap();
         assert_eq!(t.call("recoveries", json!([])).unwrap(), json!([]));
+    }
+
+    #[test]
+    fn a_recovered_file_that_is_damaged_can_be_saved_as_a_new_file() {
+        let t = fixture();
+        let a = t.pdf("A.pdf");
+        t.open(json!([a]));
+        t.state.store().set_current(Some(&a));
+        t.state.store().write_recovery(&a, b"%PDF-1.7 edits", false).unwrap();
+        std::fs::write(&a, b"").unwrap(); // cut short by the crash
+        let id = t.call("recoveries", json!([])).unwrap()[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let packed = recover(&t.state, &id).unwrap();
+        let length = u32::from_le_bytes(packed[..4].try_into().unwrap()) as usize;
+        let header: Value = serde_json::from_slice(&packed[4..4 + length]).unwrap();
+        assert_eq!(header["value"]["missing"], true);
+        assert_eq!(&packed[4 + length..], b"%PDF-1.7 edits");
+        assert_eq!(std::fs::read(&a).unwrap(), b"", "the damaged file is not touched");
     }
 
     #[test]

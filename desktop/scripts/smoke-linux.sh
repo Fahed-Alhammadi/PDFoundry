@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts the app of a built Linux package (a release build, so it has none of the self-test's hooks) and checks that
 # it really came up, not only that a process started. CI runs it under a display and a session bus:
-#   xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- bash scripts/smoke-linux.sh <program> [picture.png]
+#   xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- bash scripts/smoke-linux.sh <program> [picture.png] [before]
 # <program> is the AppImage or the binary the .deb installed. Needs xdotool and ImageMagick (import, identify).
 #
 # What it proves, in order:
@@ -13,6 +13,8 @@
 #  4. ten seconds later it still runs and nothing panicked;
 #  5. File > Quit (Ctrl+Q, typed into the window) ends it: the close request goes through the app's queue and, with
 #     nothing unsaved, closes the window without a question.
+# [before] is the program of the version before: it is started first, with the same data folder, and what it saved
+# there must still be there after <program> ran.
 # If it is still running at the end (a failed check), the app is stopped by its own process id. Any failure ends
 # with status 1 and the app's output.
 set -euo pipefail
@@ -26,9 +28,7 @@ export HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" XD
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 APPIMAGE_EXTRACT_AND_RUN=1
 data="$XDG_DATA_HOME/io.pdfoundry.desktop"
 log="$home/app.log"
-
-"$program" >"$log" 2>&1 &
-pid=$!
+pid=
 window_pid=
 
 stop() {
@@ -36,7 +36,7 @@ stop() {
   for p in $window_pid $pid; do
     kill "$p" 2>/dev/null || true
   done
-  wait "$pid" 2>/dev/null || true
+  [ -z "$pid" ] || wait "$pid" 2>/dev/null || true
 }
 trap stop EXIT
 
@@ -49,6 +49,26 @@ fail() {
 alive() {
   kill -0 "$pid" 2>/dev/null || fail "the app ended by itself"
 }
+
+# The version before: starts once, and a setting is changed as its Settings page would.
+if [ -n "${3:-}" ]; then
+  "$3" >"$log" 2>&1 &
+  pid=$!
+  for _ in $(seq 90); do
+    alive
+    grep -Eqs '"welcomed": *true' "$data/settings.json" && [ -s "$data/Documents/Welcome to PDFoundry.pdf" ] && break
+    sleep 1
+  done
+  sleep 5
+  window_pid=$(xdotool getwindowpid "$(xdotool search --onlyvisible --name '^PDFoundry$' | head -n 1)" 2>/dev/null || true)
+  stop
+  pid=
+  window_pid=
+  python3 "$(dirname "$0")/smoke-data.py" change "$data"
+fi
+
+"$program" >"$log" 2>&1 &
+pid=$!
 
 # 1. The window.
 wid=
@@ -121,5 +141,8 @@ if kill -0 "$pid" 2>/dev/null; then
 fi
 if grep -q 'panicked' "$log"; then
   fail "the app panicked"
+fi
+if [ -n "${3:-}" ]; then
+  python3 "$(dirname "$0")/smoke-data.py" check "$data" || fail "what the version before saved is not there any more"
 fi
 echo "ok: $program (quit by Ctrl+Q)"

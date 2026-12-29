@@ -32,6 +32,26 @@ test('the orientation is read in both byte orders, and a file without one is upr
   assert.equal(jpegOrientation(jpeg(6).slice(0, 30)), 1, 'cut short');
 });
 
+test('an orientation is used only when it lies inside its own segment, and never read from beyond the file', () => {
+  // A picture that is a part of a larger buffer, cut in the middle of the entry: the value is there, but not in the file.
+  const whole = jpeg(6);
+  const at = whole.findIndex((v, i) => v === 1 && whole[i + 1] === 0x12); // the entry's tag, 0x0112
+  for (const end of [at + 8, at + 9]) {
+    assert.equal(jpegOrientation(whole.subarray(0, end)), 1, `cut at ${end}`);
+    assert.deepEqual(withoutOrientation(whole.subarray(0, end)), whole.subarray(0, end));
+  }
+  // A directory said to start in the segment after this one: what looks like an entry there is something else.
+  const strayed = jpeg(1);
+  const tiff = strayed.findIndex((v, i) => v === 0x4d && strayed[i + 1] === 0x4d);
+  const next = tiff + 26; // the next segment's marker
+  const view = new DataView(strayed.buffer);
+  view.setUint32(tiff + 4, next + 4 - tiff);
+  view.setUint16(next + 4, 1);
+  view.setUint16(next + 6, 0x0112);
+  view.setUint16(next + 14, 6);
+  assert.equal(jpegOrientation(strayed), 1);
+});
+
 test('withoutOrientation marks the picture upright and changes nothing else', () => {
   const turned = jpeg(6, true);
   const before = turned.slice();

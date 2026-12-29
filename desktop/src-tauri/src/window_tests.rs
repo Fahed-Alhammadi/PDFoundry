@@ -134,7 +134,7 @@ fn every_existing_file_on_the_command_line_is_opened_or_refused_by_name() {
 
 #[test]
 fn the_window_goes_back_to_its_place_only_where_it_can_be_reached() {
-    let screens = [(0.0, 0.0, 1920.0, 1080.0), (-1280.0, 100.0, 1280.0, 1024.0)];
+    let screens = [(0.0, 0.0, 1920.0, 1080.0, 1.0), (-1280.0, 100.0, 1280.0, 1024.0, 1.0)];
     let at = |x: f64, y: f64| Place {
         x,
         y,
@@ -150,6 +150,31 @@ fn the_window_goes_back_to_its_place_only_where_it_can_be_reached() {
     assert!(!reachable(&at(1850.0, 50.0), &screens), "too little of it");
     assert!(!reachable(&at(100.0, 1060.0), &screens), "its title is below the edge");
     assert!(!reachable(&at(100.0, -200.0), &screens), "or above it");
+}
+
+#[test]
+fn on_a_scaled_screen_the_windows_size_counts_in_pixels_too() {
+    // Windows and Linux: the place is in pixels, the size is not. At 200 % a 1100 wide window covers 2200 pixels.
+    let screens = [(0.0, 0.0, 3840.0, 2160.0, 2.0)];
+    let at = |x: f64, y: f64| Place {
+        x,
+        y,
+        width: 1100.0,
+        height: 760.0,
+        maximized: false,
+    };
+    assert!(
+        reachable(&at(-1500.0, 50.0), &screens),
+        "700 pixels of it are on the screen"
+    );
+    assert!(!reachable(&at(-2000.0, 50.0), &screens), "200 pixels are only 100 wide");
+    assert!(!reachable(&at(3640.0, 50.0), &screens), "at the right edge too");
+    assert!(reachable(&at(3590.0, 50.0), &screens));
+    assert!(
+        !reachable(&at(100.0, 2060.0), &screens),
+        "its title is hardly above the edge"
+    );
+    assert!(reachable(&at(100.0, -18.0), &screens));
 }
 
 #[test]

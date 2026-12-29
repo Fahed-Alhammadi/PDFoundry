@@ -1,3 +1,4 @@
-• Check PDFs you made with Extract Pages or Split and shared: hidden layers could be visible in them. Older ones, and files saved after deleting pages, could also still hold the removed pages. Make them again.
-• Documents and signatures are no longer in Google's cloud backup. Use Share to keep copies.
+• Check PDFs you redacted and shared: bookmark titles and hidden document information could still tell something about the page. If that matters, redact the original again.
+• Make Searchable: Arabic text and numbers can now be found and copied. Files you made searchable before: do it again from the original.
+• Compress can be cancelled.
 Bug fixes and performance improvements.

@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 /// The file is read through byte offsets into the one `Data` (no text copies of it), so memory stays close to one
 /// copy of the file plus the one picture being re-encoded. Only pictures that can be re-encoded exactly are taken:
 /// 8 bits per component, DeviceGray, DeviceRGB or ICCBased with 1 or 3 components, Flate (with or without a PNG
-/// predictor) or JPEG, and no /Decode, /ImageMask or /Mask. Everything else (Indexed, Separation, DeviceN, Lab,
-/// CMYK…) is left exactly as it is. A picture with a soft mask keeps it untouched (the mask object is not changed).
+/// predictor) or JPEG, and no /Decode, /ImageMask, /Mask or /OC (a layer). Everything else (Indexed, Separation, DeviceN,
+/// Lab, CMYK…) is left exactly as it is. The new version keeps the colour space as it was written, with its profile. A
+/// picture with a soft mask keeps it untouched (the mask object is not changed).
 nonisolated struct ImageObjects {
     let number: Int
     let generation: Int
@@ -18,6 +19,8 @@ nonisolated struct ImageObjects {
     let predictor: Int
     /// 1 (gray) or 3 (RGB), from the colour space.
     let components: Int
+    /// The colour space as the file says it: a name, an array or a reference.
+    let colorSpace: String
     let smask: String?
     private let file: Data
     private let range: Range<Int>
@@ -27,11 +30,13 @@ nonisolated struct ImageObjects {
 
     // MARK: Finding
 
-    /// One object of the file: where its body starts and its "endobj" begins.
+    /// One object of the file: where its body starts and its "endobj" begins, and, when it has one, where its "stream"
+    /// keyword is and the stream's bytes as told by "endstream".
     struct Object {
         let number: Int
         let generation: Int
         let body: Range<Int>
+        var stream: (keyword: Int, bytes: Range<Int>)?
     }
 
     /// The widths and heights taken as real. A damaged file can claim any number; a picture that claims more is left
@@ -43,7 +48,7 @@ nonisolated struct ImageObjects {
         var masks: Set<Int> = []
         var candidates: [ImageObjects] = []
         for object in objects.values {
-            guard let stream = streamRange(of: object, in: data) else { continue }
+            guard let stream = object.stream else { continue }
             let dictionary = text(data, object.body.lowerBound..<stream.keyword)
             if let mask = match(#"/SMask\s+(\d+)\s+\d+\s+R"#, in: dictionary).flatMap(Int.init) { masks.insert(mask) }
             guard match(#"/Subtype\s*/(Image)\b"#, in: dictionary) != nil,
@@ -51,32 +56,34 @@ nonisolated struct ImageObjects {
                   match(#"/(Mask)\b"#, in: dictionary) == nil,
                   match(#"/(Decode)\b"#, in: dictionary) == nil,
                   match(#"/(SMaskInData)\b"#, in: dictionary) == nil,
+                  match(#"/(OC)\b"#, in: dictionary) == nil,
                   match(#"/BitsPerComponent\s+(\d+)"#, in: dictionary) == "8",
                   let width = match(#"/Width\s+(\d+)"#, in: dictionary).flatMap(Int.init), sides.contains(width),
                   let height = match(#"/Height\s+(\d+)"#, in: dictionary).flatMap(Int.init), sides.contains(height),
                   let filter = match(#"/Filter\s*\[?\s*/(\w+)\s*\]?"#, in: dictionary),
                   filter == "FlateDecode" || filter == "DCTDecode",
                   match(#"/Filter\s*\[\s*/\w+\s+/(\w+)"#, in: dictionary) == nil, // one filter only
-                  let components = colorComponents(dictionary, objects: objects, data: data),
-                  let bytes = exactStream(stream, dictionary: dictionary, objects: objects, data: data) else { continue }
+                  let color = colorSpace(dictionary, objects: objects, data: data),
+                  let predictor = predictor(dictionary, objects: objects, data: data),
+                  !stream.bytes.isEmpty else { continue }
             candidates.append(ImageObjects(
                 number: object.number, generation: object.generation, width: width, height: height, filter: filter,
-                predictor: match(#"/Predictor\s+(\d+)"#, in: dictionary).flatMap(Int.init) ?? 1,
-                components: components,
+                predictor: predictor,
+                components: color.components, colorSpace: color.entry,
                 smask: match(#"/SMask\s+(\d+\s+\d+\s+R)"#, in: dictionary),
-                file: data, range: bytes))
+                file: data, range: stream.bytes))
         }
         return candidates.filter { !masks.contains($0.number) }.sorted { $0.number < $1.number }
     }
 
     /// Every object of the file, keeping only the last version of each object number (an incremental update's
-    /// newer version wins, as it does for any reader).
+    /// newer version wins, as it does for any reader). What looks like an object inside a stream (an attached PDF, stored as
+    /// it is) is not one of this file.
     static func latestObjects(in data: Data) -> [Int: Object] {
         var headers: [(number: Int, generation: Int, start: Int)] = []
         data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
             let bytes = buffer.bindMemory(to: UInt8.self)
             let count = bytes.count
-            func isSpace(_ b: UInt8) -> Bool { b == 0x20 || b == 0x0A || b == 0x0D || b == 0x09 || b == 0x0C || b == 0x00 }
             func isDigit(_ b: UInt8) -> Bool { b >= 0x30 && b <= 0x39 }
             var index = 0
             while index + 3 <= count {
@@ -105,53 +112,106 @@ nonisolated struct ImageObjects {
             }
         }
         let endobj = Data("endobj".utf8)
+        let starts = Dictionary(grouping: headers, by: \.number).mapValues { $0.map(\.start) }
         var objects: [Int: Object] = [:]
-        for (position, header) in headers.enumerated() {
+        /// The end of the last object with a stream.
+        var passed = 0
+        /// Set once there is no "endstream" any more, so a damaged file isn't searched to its end again and again.
+        var hasMoreStreams = true
+        for (position, header) in headers.enumerated() where header.start >= passed {
+            var next = position + 1
             // An object ends at its "endobj" (searched only up to the next object's header).
-            let limit = position + 1 < headers.count ? headers[position + 1].start : data.count
-            guard let end = data.range(of: endobj, in: header.start..<limit)?.lowerBound else { continue }
-            objects[header.number] = Object(number: header.number, generation: header.generation, body: header.start..<end)
+            var limit = next < headers.count ? headers[next].start : data.count
+            var from = header.start
+            var stream: (keyword: Int, bytes: Range<Int>)?
+            if hasMoreStreams, let (keyword, start) = streamStart(in: header.start..<limit, of: data) {
+                let dictionary = text(data, header.start..<keyword)
+                guard let end = streamEnd(from: start, dictionary: dictionary, starts: starts, in: data) else {
+                    hasMoreStreams = false
+                    continue
+                }
+                stream = (keyword, start..<end.bytes)
+                from = end.keyword + 9
+                while next < headers.count, headers[next].start < from { next += 1 }
+                limit = next < headers.count ? headers[next].start : data.count
+                passed = from
+            }
+            guard let end = data.range(of: endobj, in: from..<limit)?.lowerBound else { continue }
+            objects[header.number] = Object(number: header.number, generation: header.generation, body: header.start..<end, stream: stream)
         }
         return objects
     }
 
-    /// Where the "stream" keyword is, and where the stream's bytes are as told by "endstream".
-    private static func streamRange(of object: Object, in data: Data) -> (keyword: Int, bytes: Range<Int>)? {
-        guard let keyword = data.range(of: Data("stream".utf8), in: object.body)?.lowerBound,
-              let endKeyword = data.range(of: Data("endstream".utf8), options: .backwards, in: object.body)?.lowerBound,
-              endKeyword > keyword else { return nil }
-        var start = keyword + 6
-        if start < data.count, data[start] == 0x0D { start += 1 }
-        if start < data.count, data[start] == 0x0A { start += 1 }
-        var end = endKeyword
+    /// The "stream" keyword after an object's dictionary, and where the bytes after it start. `range` ends before the next
+    /// object at the latest.
+    private static func streamStart(in range: Range<Int>, of data: Data) -> (keyword: Int, bytes: Int)? {
+        // A stream's "endobj" comes after its bytes; one before the word means that the word is in another place.
+        let end = data.range(of: Data("endobj".utf8), in: range)?.lowerBound ?? range.upperBound
+        var from = range.lowerBound
+        while let found = data.range(of: Data("stream".utf8), in: from..<end) {
+            from = found.upperBound
+            // After ">>" and before an end of line; the same word in a text or in "endstream" is not it.
+            var before = found.lowerBound - 1
+            while before > range.lowerBound, isSpace(data[before]) { before -= 1 }
+            guard before > range.lowerBound, data[before] == 0x3E, data[before - 1] == 0x3E,
+                  found.upperBound < data.count, isSpace(data[found.upperBound]) else { continue }
+            var start = found.upperBound
+            if data[start] == 0x0D { start += 1 }
+            if start < data.count, data[start] == 0x0A { start += 1 }
+            return (found.lowerBound, start)
+        }
+        return nil
+    }
+
+    /// Where the stream's bytes end, and the "endstream" after them. The stream may hold that word itself, so the one that
+    /// /Length leads to is taken; when /Length can't be used, the first.
+    private static func streamEnd(from start: Int, dictionary: String, starts: [Int: [Int]], in data: Data) -> (bytes: Int, keyword: Int)? {
+        let word = Data("endstream".utf8)
+        var lengths: [Int] = []
+        if let indirect = match(#"/Length\s+(\d+)\s+\d+\s+R"#, in: dictionary).flatMap(Int.init) {
+            // The object may be anywhere, and there may be others with its number inside streams: only a length that leads to
+            // "endstream" is believed.
+            lengths = (starts[indirect] ?? []).compactMap { match(#"^\s*(\d+)"#, in: text(data, $0..<data.count, limit: 32)).flatMap(Int.init) }
+        } else if let direct = match(#"/Length\s+(\d+)"#, in: dictionary).flatMap(Int.init) {
+            lengths = [direct]
+        }
+        for length in lengths where length <= data.count - start {
+            var end = start + length
+            for _ in 0..<2 where end < data.count && (data[end] == 0x0D || data[end] == 0x0A) { end += 1 }
+            if data[end...].starts(with: word) { return (start + length, end) }
+        }
+        guard let keyword = data.range(of: word, in: start..<data.count)?.lowerBound else { return nil }
+        var end = keyword
         if end > start, data[end - 1] == 0x0A { end -= 1 }
         if end > start, data[end - 1] == 0x0D { end -= 1 }
-        guard end >= start else { return nil }
-        return (keyword, start..<end)
+        return (end, keyword)
     }
 
-    /// The stream's bytes: as long as /Length says (direct, or the object it points at), checked against where
-    /// "endstream" is; when /Length can't be used, up to "endstream".
-    private static func exactStream(_ stream: (keyword: Int, bytes: Range<Int>), dictionary: String,
-                                    objects: [Int: Object], data: Data) -> Range<Int>? {
-        let available = stream.bytes
-        var length: Int?
-        if let indirect = match(#"/Length\s+(\d+)\s+\d+\s+R"#, in: dictionary).flatMap(Int.init) {
-            if let object = objects[indirect] {
-                length = Int(text(data, object.body).trimmingCharacters(in: .whitespacesAndNewlines))
+    private static func isSpace(_ b: UInt8) -> Bool { b == 0x20 || b == 0x0A || b == 0x0D || b == 0x09 || b == 0x0C || b == 0x00 }
+
+    /// The predictor from /DecodeParms (or /DP), 1 when there is none. The parameters, or the predictor itself, may be a
+    /// reference to another object. Nil when that can't be followed (it may be in a compressed object stream): without the
+    /// predictor the stored differences would be taken for pixels, so such a picture is left as it is.
+    private static func predictor(_ dictionary: String, objects: [Int: Object], data: Data) -> Int? {
+        guard let start = dictionary.range(of: #"/(DecodeParms|DP)\b"#, options: .regularExpression) else { return 1 }
+        var parameters = String(dictionary[start.upperBound...])
+        // A reference may lead to another one; a broken file could go round in circles.
+        for _ in 0..<4 {
+            guard let reference = match(#"^\s*\[?\s*(\d+)\s+\d+\s+R\b"#, in: parameters).flatMap(Int.init) else {
+                guard let value = match(#"/Predictor\s+(\d+(?:\s+\d+\s+R\b)?)"#, in: parameters) else { return 1 }
+                if let direct = Int(value) { return direct }
+                guard let number = value.split(separator: " ").first.flatMap({ Int($0) }), let object = objects[number] else { return nil }
+                return Int(text(data, object.body, limit: 64).trimmingCharacters(in: .whitespacesAndNewlines))
             }
-        } else {
-            length = match(#"/Length\s+(\d+)"#, in: dictionary).flatMap(Int.init)
+            guard let object = objects[reference] else { return nil }
+            parameters = text(data, object.body, limit: 4096)
         }
-        if let length, length > 0, length <= available.count {
-            // The bytes after /Length's end must be only an end of line before "endstream".
-            if available.count - length <= 2 { return available.lowerBound..<(available.lowerBound + length) }
-        }
-        return available.isEmpty ? nil : available
+        return nil
     }
 
-    /// 1 or 3 when the image's colour space is gray or RGB (DeviceGray, DeviceRGB, ICCBased with N 1 or 3), else nil.
-    private static func colorComponents(_ dictionary: String, objects: [Int: Object], data: Data) -> Int? {
+    /// The image's colour space as written, with 1 or 3 components, when it is gray or RGB (DeviceGray, DeviceRGB, ICCBased
+    /// with N 1 or 3), else nil.
+    private static func colorSpace(_ dictionary: String, objects: [Int: Object], data: Data) -> (entry: String, components: Int)? {
         func components(of space: String, depth: Int) -> Int? {
             let trimmed = space.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.hasPrefix("/DeviceGray") { return 1 }
@@ -166,7 +226,10 @@ nonisolated struct ImageObjects {
             return nil
         }
         guard let start = dictionary.range(of: "/ColorSpace") else { return nil }
-        return components(of: String(dictionary[start.upperBound...].prefix(200)), depth: 0)
+        let written = String(dictionary[start.upperBound...].prefix(200))
+        guard let components = components(of: written, depth: 0),
+              let entry = match(#"^\s*(/\w+|\[[^\[\]]*\]|\d+\s+\d+\s+R\b)"#, in: written) else { return nil }
+        return (entry, components)
     }
 
     private static func text(_ data: Data, _ range: Range<Int>, limit: Int = 16_384) -> String {
@@ -192,7 +255,8 @@ nonisolated struct ImageObjects {
                   image.width == width, image.height == height,
                   let model = image.colorSpace?.model,
                   (components == 3 && model == .rgb) || (components == 1 && model == .monochrome) else { return nil }
-            return image
+            // The PDF's colour space says what the numbers mean, not a profile inside the JPEG: they must not be converted.
+            return image.copy(colorSpace: components == 1 ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB())
         }
         guard stream.count > 2, let inflated = try? (stream.dropFirst(2) as NSData).decompressed(using: .zlib) as Data else { return nil }
         let rowLength = width * components
@@ -257,7 +321,7 @@ nonisolated struct ImageObjects {
         CGImageDestinationAddImage(destination, target, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         guard CGImageDestinationFinalize(destination), Double(output.length) < Double(stream.count) * 0.9 else { return nil }
         var dictionary = "<< /Type /XObject /Subtype /Image /Width \(target.width) /Height \(target.height) "
-        dictionary += "/ColorSpace /\(components == 1 ? "DeviceGray" : "DeviceRGB") /BitsPerComponent 8 /Filter /DCTDecode "
+        dictionary += "/ColorSpace \(colorSpace) /BitsPerComponent 8 /Filter /DCTDecode "
         if let smask { dictionary += "/SMask \(smask) " }
         dictionary += "/Length \(output.length) >>"
         var body = Data("\(number) \(generation) obj\n\(dictionary)\nstream\n".utf8)

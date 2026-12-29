@@ -34,6 +34,8 @@ const dev = {
   capture: (name: string): Promise<void> => bridge.call('devCapture', name),
   /** The menu bar as the system has it. */
   menu: (): Promise<{ enabled: Record<string, boolean>; recent: string[] }> => bridge.call('devMenu'),
+  /** Notes how far the self-test is, for a run that never ends. */
+  step: (name: string): void => void bridge.call('devStep', name).catch(() => {}),
   done: (result: unknown): Promise<void> => bridge.call('devDone', result),
 };
 
@@ -112,7 +114,10 @@ async function blank(width: number, height: number, pages = 1): Promise<Uint8Arr
 }
 
 async function selfTest(checks: { name: string; pass: boolean; detail?: string }[]): Promise<void> {
-  const check = (name: string, pass: boolean, detail?: string) => checks.push({ name, pass, detail });
+  const check = (name: string, pass: boolean, detail?: string) => {
+    dev.step(`after the check “${name}”`);
+    checks.push({ name, pass, detail });
+  };
   const isRed = (c: number[]) => c[0] > 200 && c[1] < 70 && c[2] < 70;
   const isWhite = (c: number[]) => c[0] > 245 && c[1] > 245 && c[2] > 245;
   const red = await solid('#ff0000');
@@ -266,6 +271,7 @@ function noteWindowError(e: ErrorEvent): void {
 
 async function until(test: () => boolean, what: string, seconds = 5): Promise<void> {
   const before = lastWindowError;
+  dev.step(`after or while waiting for ${what}`);
   for (let i = 0; i < seconds * 20; i++) {
     if (test()) return;
     await wait(50);
@@ -274,8 +280,20 @@ async function until(test: () => boolean, what: string, seconds = 5): Promise<vo
   throw new Error(`Timed out waiting for ${what}${thrown}`);
 }
 
+/** Waits up to 10 seconds for something that has to be read from the document; false when it never came. */
+async function becomes(test: () => Promise<boolean>): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    if (await test()) return true;
+    await wait(50);
+  }
+  return false;
+}
+
 async function interfaceTest(checks: { name: string; pass: boolean; detail?: string }[], app: App, info: AppInfo): Promise<void> {
-  const check = (name: string, pass: boolean, detail?: string) => checks.push({ name, pass, detail });
+  const check = (name: string, pass: boolean, detail?: string) => {
+    dev.step(`after the check “${name}”`);
+    checks.push({ name, pass, detail });
+  };
   const isWhite = (c: number[]) => c[0] > 245 && c[1] > 245 && c[2] > 245;
   const original = await blank(300, 500, 2);
   const file = await dev.create('Interface test', original);
@@ -405,6 +423,7 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await overlapTest(check, app);
   await unusualOrderTest(check, app);
   await typedTextTest(check, app);
+  await turnedAndArabicTest(check, app);
   await longListsTest(check, app);
   await photoTest(check);
   await readingTest(check, app);
@@ -413,6 +432,10 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await openingTest(check, app);
   await dialogsTest(check, app);
   await aboutTest(check, app);
+  await toolOnPageTest(check, app);
+  await resizeTest(check, app);
+  await windowLookTest(check, app);
+  await endsTest(check, app);
 
   // The window may touch only files the user opened, and cannot reach the network.
   let refused = false;
@@ -498,6 +521,7 @@ async function menuTest(check: Check, app: App, info: AppInfo): Promise<void> {
   await until(() => findButton(app.settings.el, 'Clear list')?.disabled === false, 'Clear list');
   clickButton(app.settings.el, 'Clear list');
   await until(() => findButton(app.settings.el, 'Clear list')?.disabled === true, 'the empty list');
+  await until(() => !app.library.el.querySelector('.card'), 'Recent without its cards');
   const cleared = !(await api.recent()).length && !(await dev.menu()).recent.length;
   await wait(2600); // the time after which unsaved changes are kept for a crash
   const kept = (await api.recoveries()).some((r) => r.path === file);
@@ -2493,7 +2517,10 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
   pointer(corner, 'pointerup', area.left + area.width * 0.5, from.top + from.height / 2);
   clickButton(cropSheetEl, 'Crop');
   await until(() => !document.querySelector('.dialog.crop') && !reader.classList.contains('busy') && app.reader.dirty, 'the crop');
-  await wait(200);
+  await becomes(async () => {
+    const page = (await PDFDocument.load(app.reader.data)).getPage(1);
+    return JSON.stringify(page.getCropBox()) !== JSON.stringify(page.getMediaBox());
+  });
   const expected = (await PDFDocument.load(await pdf.cropPages(turned, [1], { x: 0.05, y: 0.05, width: 0.45, height: 0.9 }))).getPage(1).getCropBox();
   const cropped = await PDFDocument.load(app.reader.data);
   const box = cropped.getPage(1).getCropBox();
@@ -2507,9 +2534,11 @@ async function saveSafetyTest(check: Check, app: App): Promise<void> {
   await until(() => !!document.querySelector('.dialog.crop'), 'the crop sheet');
   clickButton(document.querySelector('.dialog.crop')!, 'Reset Crop');
   await until(() => !document.querySelector('.dialog.crop') && !reader.classList.contains('busy'), 'the reset');
-  await wait(200);
-  const reset = (await PDFDocument.load(app.reader.data)).getPage(1);
-  check('Reset Crop shows the whole page again', JSON.stringify(reset.getCropBox()) === JSON.stringify(reset.getMediaBox()));
+  check('Reset Crop shows the whole page again', await becomes(async () => {
+    const reset = (await PDFDocument.load(app.reader.data)).getPage(1);
+    return JSON.stringify(reset.getCropBox()) === JSON.stringify(reset.getMediaBox());
+  }));
+  await until(() => !reader.classList.contains('busy'), 'the reset to be shown');
   clickButton(organizerEl, 'Done');
   await leave();
 }
@@ -2806,16 +2835,21 @@ async function unusualOrderTest(check: Check, app: App): Promise<void> {
   const key = (name: string, on: HTMLElement) => on.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
   key('ArrowRight', selection()!);
   key('Delete', selection()!);
-  await wait(200);
+  // The move is written first: on a busy computer that takes a while, and only then does the delete start.
+  const deleted = await becomes(async () => (await pdf.marks(reader.data, 0)).length === 0);
   await settled();
-  check('Delete right after moving a mark deletes it', (await pdf.marks(reader.data, 0)).length === 0 && !selection());
+  check('Delete right after moving a mark deletes it', deleted && !selection());
   await reader.change((bytes) => pdf.comment(bytes, 0, { x: 0.5, y: 0.5 }, 'A note'));
   await settled();
   reader.select(0, (await pdf.marks(reader.data, 0))[0]);
   const remove = findButton(selection()!, 'Delete')!;
   check('Enter on the Delete button of a comment is left to the button', key('Enter', remove) && !document.querySelector('.dialog'));
   reader.deselect();
-  await reader.save();
+  const [open, bytes] = [reader.file, reader.data];
+  const saved = await reader.save();
+  check('the document with the comment is saved', saved && !reader.dirty,
+    JSON.stringify({ saved, dirty: reader.dirty, same: bytes === reader.data, open: open === reader.file, busy: reader.el.classList.contains('busy'), toast: document.querySelector('.toast')?.textContent }));
+  if (reader.dirty) return leaveUnsaved(reader);
   await reader.close();
 }
 
@@ -2915,6 +2949,70 @@ async function typedTextTest(check: Check, app: App): Promise<void> {
   await until(() => !!sheet(), 'the save question');
   clickButton(sheet()!, 'Don’t Save');
   await closing;
+}
+
+/** Text that reads upright on a page stored on its side, and choices in Arabic. */
+async function turnedAndArabicTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const dock = document.querySelector('.dock')!;
+  const leave = async () => {
+    const closing = reader.close();
+    await until(() => !!document.querySelector('.dialog'), 'the save question');
+    clickButton(document.querySelector('.dialog')!, 'Don’t Save');
+    await closing;
+  };
+  const isRed = (c: ArrayLike<number>) => c[0] > 150 && c[1] < 120;
+
+  const sideways = await PDFDocument.create();
+  const page = sideways.addPage([400, 600]);
+  page.setRotation(degrees(90));
+  page.drawText('Upright', { x: 200, y: 150, size: 40, rotate: degrees(90), font: await sideways.embedFont(StandardFonts.Helvetica) });
+  await reader.open(await dev.create('Stored sideways', await sideways.save()));
+  const span = () => [...document.querySelectorAll<HTMLElement>('.reader .textLayer span')].find((s) => s.textContent === 'Upright');
+  await until(() => !!span(), 'the text of the turned page');
+  const box = span()!.getBoundingClientRect();
+  reader.setMode('markup');
+  const range = document.createRange();
+  range.selectNodeContents(span()!);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  let before = reader.data;
+  clickButton(dock, 'Underline');
+  await until(() => reader.data !== before, 'the underline');
+  const px = await pixels(reader.data, 0);
+  const [{ rect: word }] = await pdf.marks(reader.data, 0); // the letters' own box, a little taller than the line's
+  const along = [0.1, 0.3, 0.5, 0.7, 0.9].map((fx) => isRed(px.at(word.x + word.width * fx, word.y + word.height * 0.92)));
+  const above = [0.1, 0.5, 0.9].map((fx) => isRed(px.at(word.x + word.width * fx, word.y + word.height * 0.1)));
+  check('text that reads upright on a turned page is underlined along its foot', box.width > box.height && along.every(Boolean) && !above.some(Boolean), JSON.stringify({ word, along, above }));
+  await leave();
+
+  const doc = await PDFDocument.create();
+  const fields = doc.addPage([600, 400]);
+  const [red, green] = ['أحمر', 'أخضر'];
+  const drop = doc.getForm().createDropdown('colour');
+  drop.addToPage(fields, { x: 50, y: 300, width: 200, height: 28 });
+  drop.setOptions([red, green]);
+  const list = doc.getForm().createOptionList('list');
+  list.addToPage(fields, { x: 50, y: 100, width: 200, height: 80 });
+  list.setOptions([red, green]);
+  await reader.open(await dev.create('Arabic choices', await doc.save({ updateFieldAppearances: false })));
+  const inputs = () => [...document.querySelectorAll<HTMLSelectElement>('.reader .annotationLayer select')];
+  await until(() => inputs().length === 2, 'the choices');
+  for (const at of [0, 1]) {
+    before = reader.data;
+    const input = inputs()[at];
+    input.value = [...input.options].find((o) => o.text === green)!.value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => reader.data !== before, 'the choice');
+    await reader.settle();
+  }
+  const filled = (await PDFDocument.load(reader.data)).getForm();
+  const values = [filled.getDropdown('colour').getSelected(), filled.getOptionList('list').getSelected()];
+  const shown = await pixels(reader.data, 0);
+  const ink = [{ x: 50 / 600, y: 72 / 400, width: 200 / 600, height: 28 / 400 }, { x: 50 / 600, y: 220 / 400, width: 200 / 600, height: 80 / 400 }].map((r) => darkCount(shown, r));
+  check('Arabic choices are saved and drawn', JSON.stringify(values) === JSON.stringify([[green], [green]]) && ink.every((n) => n > 3), JSON.stringify({ values, ink }));
+  await leave();
 }
 
 /** Dialogs with long lists: all of the dialog stays inside the window. */
@@ -3219,7 +3317,9 @@ async function fitPageTest(check: Check, app: App): Promise<void> {
   check('Fit Page fits the page being read, also below one of another size', whole.top >= view.top && whole.bottom < tools.top && reader.currentPage() === 1,
     JSON.stringify({ top: whole.top - view.top, bottom: whole.bottom, tools: tools.top, page: reader.currentPage() }));
 
-  // With the page panel open the Markup tools lose their names, so the bar becomes lower.
+  // In a narrow window with the page panel open the Markup tools lose their names, so the bar becomes lower.
+  const shell = document.getElementById('app')!;
+  shell.style.width = '900px';
   clickButton(bar, 'Page thumbnails');
   await wait(300);
   reader.zoomPage();
@@ -3241,6 +3341,7 @@ async function fitPageTest(check: Check, app: App): Promise<void> {
   check('in Fit Page selected text stays selected when Markup opens, and Underline marks it', before.bar !== after.bar && before.zoom === after.zoom && after.selected === 'Water the plants' && marks === 1,
     JSON.stringify({ before, after, marks }));
   reader.setMode('none');
+  shell.style.width = '';
   clickButton(bar, 'Page thumbnails');
   const closing = reader.close();
   if (reader.dirty) {
@@ -3562,4 +3663,329 @@ async function dialogsTest(check: Check, app: App): Promise<void> {
   await until(() => row()?.textContent === `Signatures${now + 1} saved`, 'the new number').catch(() => undefined);
   check('Settings shows the number of signatures after one is saved', row()?.textContent === `Signatures${now + 1} saved`, row()?.textContent ?? '');
   app.show('documents');
+}
+
+/** A drag with the mouse. `held`: the button does not go up. */
+function dragAcross(el: Element, from: readonly [number, number], to: readonly [number, number], held = false): void {
+  pointer(el, 'pointerdown', ...from);
+  pointer(el, 'pointermove', (from[0] + to[0]) / 2, (from[1] + to[1]) / 2);
+  pointer(el, 'pointermove', ...to);
+  if (!held) pointer(el, 'pointerup', ...to);
+}
+
+const pressEscape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+/** Leaves the open document without saving, whatever is asked on the way. */
+async function leaveUnsaved(reader: Reader): Promise<void> {
+  reader.dropRedactions();
+  reader.setMode('none');
+  const closing = reader.close();
+  await until(() => !reader.file || /Save the changes/.test(lastDialog().textContent ?? ''), 'the save question');
+  if (reader.file) clickButton(lastDialog(), 'Don’t Save');
+  await closing;
+}
+
+/** Tools that work on the page itself: the form's fields are out of the way, and Escape stops a drag. */
+async function toolOnPageTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const el = reader.el;
+  const dock = el.querySelector('.dock')!;
+  const page = () => el.querySelector<HTMLElement>('.page')!;
+  const made = await PDFDocument.load(await formSample());
+  const signature = made.getForm().createTextField('signature'); // pdf-lib can't make a signature field: a text field becomes one
+  signature.addToPage(made.getPage(0), { x: 72, y: 400, width: 200, height: 60 });
+  signature.acroField.dict.set(PDFName.of('FT'), PDFName.of('Sig'));
+  await reader.open(await dev.create('Tools over fields', await made.save({ updateFieldAppearances: false })));
+  const sign = () => page()?.querySelector<HTMLButtonElement>('.sign-field');
+  await until(() => !!sign() && !!page().querySelector('.annotationLayer input'), 'the form fields');
+  const at = (fx: number, fy: number) => {
+    const box = page().getBoundingClientRect();
+    return [box.left + box.width * fx, box.top + box.height * fy] as const;
+  };
+  const choose = async (tool: string) => {
+    if (!hasButton(dock, 'Close Markup')) clickButton(dock, 'Markup');
+    if (findButton(dock, tool)!.getAttribute('aria-pressed') !== 'true') clickButton(dock, tool);
+    if (tool !== 'Shapes') return;
+    await until(() => !!document.querySelector('.menu'), 'the shapes menu');
+    clickButton(document.querySelector('.menu')!, 'Rectangle');
+  };
+  /** What a click, and Tab and Enter, would do to the fields now. */
+  const fields = async () => {
+    const taken = [page().querySelector('.annotationLayer section:has(input)')!, sign()!].map((field) => getComputedStyle(field).pointerEvents !== 'none');
+    const reached = !sign()!.inert;
+    sign()!.click(); // Enter on it
+    await wait(100);
+    const signing = !!document.querySelector('.signature-pad, .signature-list');
+    if (signing) clickButton(lastDialog(), 'Cancel');
+    return JSON.stringify([...taken, reached, signing]);
+  };
+  const seen: Record<string, string> = {};
+  for (const tool of ['Shapes', 'Comment', 'Redact']) {
+    await choose(tool);
+    seen[tool] = await fields();
+    reader.setMode('none');
+    seen[`after ${tool}`] = await fields();
+  }
+  check('while Shapes, Comment or Redact is chosen the form fields take no clicks and can’t be signed with the keyboard',
+    ['Shapes', 'Comment', 'Redact'].every((tool) => seen[tool] === '[false,false,false,false]' && seen[`after ${tool}`] === '[true,true,true,true]'), JSON.stringify(seen));
+
+  // Escape while the button is still down: nothing is added when it goes up.
+  const before = reader.data;
+  const cancelled: Record<string, unknown> = {};
+  for (const tool of ['Shapes', 'Redact']) {
+    await choose(tool);
+    dragAcross(page(), at(0.5, 0.6), at(0.8, 0.8), true);
+    const drawn = !!page().querySelector('.shape-preview, .redact-box.drawing');
+    pressEscape();
+    const cleared = !page().querySelector('.shape-preview, .redact-box.drawing');
+    pointer(page(), 'pointermove', ...at(0.85, 0.85));
+    pointer(page(), 'pointerup', ...at(0.85, 0.85));
+    await wait(300);
+    await until(() => !el.classList.contains('busy'), 'the change to be applied');
+    cancelled[tool] = [drawn, cleared, reader.data === before, reader.pendingCount];
+    reader.dropRedactions();
+    reader.setMode('none');
+  }
+  check('Escape during a drag of a shape or a redaction area cancels it', JSON.stringify(cancelled) === '{"Shapes":[true,true,true,0],"Redact":[true,true,true,0]}', JSON.stringify(cancelled));
+  await leaveUnsaved(reader);
+}
+
+/** Resizing what is being placed, and selected marks: by either direction, and never past the page's edge. */
+async function resizeTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const page = () => reader.el.querySelector<HTMLElement>('.page')!;
+  await reader.open(await dev.create('Resize test', await blank(500, 200)));
+  await until(() => !!page(), 'the page');
+  const box = () => reader.el.querySelector<HTMLElement>('.placement')!.getBoundingClientRect();
+  const grab = (el: Element, dx: number, dy: number) => {
+    const r = el.getBoundingClientRect();
+    const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+    dragAcross(el, [x, y], [x + dx, y + dy]);
+  };
+  const tall = await placedFromPng(await solid('#0000ff', 40, 160));
+  reader.beginPlacement(tall, 0.9); // on this page 1800 points high, if nothing stopped it
+  const sheet = page().getBoundingClientRect();
+  const start = box();
+  const fits = start.height <= sheet.height + 1 && Math.abs(start.height / start.width - 4) < 0.05;
+  const handle = () => reader.el.querySelector('.placement .handle')!;
+  grab(handle(), 0, -sheet.height / 2); // up only
+  const smaller = box();
+  grab(handle(), 0, sheet.height / 4); // down only
+  const larger = box();
+  grab(handle(), sheet.width / 2, 0); // to the right, as far as it goes
+  const most = box();
+  check('something being placed never gets higher than the page, and its corner follows the pointer up and down too',
+    fits && Math.abs(smaller.height - (start.height - sheet.height / 2)) < 3 && Math.abs(larger.height - (smaller.height + sheet.height / 4)) < 3
+    && most.bottom <= sheet.bottom + 1 && most.bottom > sheet.bottom - 3 && Math.abs(most.height / most.width - 4) < 0.05,
+    JSON.stringify({ page: sheet.height, start: start.height, smaller: smaller.height, larger: larger.height, most: [most.width, most.height], over: most.bottom - sheet.bottom }));
+  clickButton(reader.el.querySelector('.dock')!, 'Cancel');
+
+  await reader.change(async (b) => pdf.stamp(b, 0, await solid('#0000ff', 40, 40), { x: 0.2, y: 0.25, width: 0.1, height: 0.25 }));
+  const [mark] = await pdf.marks(reader.data, 0);
+  const rects: number[][] = [];
+  for (const [corner, dx, dy] of [['se', 0, 0.25], ['nw', 0, 0.125], ['se', 1, 0]] as const) {
+    reader.select(0, (await pdf.marks(reader.data, 0))[0]);
+    const was = reader.data;
+    const area = page().getBoundingClientRect();
+    grab(reader.el.querySelector(`.mark-selection .corner.${corner}`)!, dx * area.width, dy * area.height);
+    await until(() => reader.data !== was, 'the resize').catch(() => undefined);
+    await until(() => !reader.el.classList.contains('busy'), 'the change to be applied');
+    await wait(100);
+    const { x, y, width, height } = (await pdf.marks(reader.data, 0)).find((m) => m.id === mark.id)!.rect;
+    rects.push([x, y, width, height].map((v) => Math.round(v * 1000) / 1000));
+  }
+  const close = rects.every((r, i) => r.every((v, k) => Math.abs(v - [[0.2, 0.25, 0.2, 0.5], [0.25, 0.375, 0.15, 0.375], [0.25, 0.375, 0.25, 0.625]][i][k]) < 0.01));
+  check('a corner of a selected mark follows the larger movement, sideways or up and down, and stays on the page', close, JSON.stringify(rects));
+  await leaveUnsaved(reader);
+}
+
+/** Two colours' contrast, as WCAG counts it. `over`: what shows through a see-through one. */
+function contrast(a: string, b: string, over = b): number {
+  const parts = (colour: string) => [...colour.matchAll(/[\d.]+/g)].map(Number);
+  const behind = parts(over);
+  const light = (colour: string) => {
+    const [r, g, bl, alpha = 1] = parts(colour);
+    const [x, y, z] = [r, g, bl].map((v, i) => {
+      const c = (v * alpha + behind[i] * (1 - alpha)) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+  };
+  const [p, q] = [light(a), light(b)];
+  return (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05);
+}
+
+/** Menus that close with their button, the dark appearance, the pressed look, and the names of the tools. */
+async function windowLookTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const bar = reader.el.querySelector('.reader-bar')!;
+  const dock = reader.el.querySelector<HTMLElement>('.dock')!;
+  await reader.open(await dev.create('Look test', await blank(612, 792)));
+  app.show('reader');
+  const zoom = bar.querySelector<HTMLElement>('.zoom-label')!;
+  const click = async (el: HTMLElement) => {
+    pointer(el, 'pointerdown', 0, 0);
+    pointer(el, 'pointerup', 0, 0);
+    el.click();
+    await wait(50);
+  };
+  const seen: unknown[] = [];
+  const state = () => seen.push([document.querySelectorAll('.menu').length, zoom.getAttribute('aria-expanded')].join());
+  await click(zoom);
+  state();
+  await click(zoom);
+  state();
+  await click(zoom);
+  state();
+  pointer(document.body, 'pointerdown', 5, 5);
+  state();
+  await click(zoom);
+  document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  state();
+  await click(zoom);
+  await click(findButton(bar, 'More')!); // another button's menu takes its place
+  state();
+  await click(findButton(bar, 'More')!);
+  check('a second click on the button of an open menu closes it, and the button says whether it is open',
+    JSON.stringify(seen) === '["1,true","0,false","1,true","0,false","0,false","1,false"]' && !document.querySelector('.menu'), JSON.stringify(seen));
+  document.querySelector('.menu')?.remove();
+
+  // The dark appearance: black on dark needs an edge.
+  const root = document.documentElement;
+  const theme = root.dataset.theme;
+  root.dataset.theme = 'dark';
+  const edgeOf = (el: Element) => /rgba?\([^)]*\)/.exec(getComputedStyle(el).boxShadow)?.[0] ?? 'rgba(0, 0, 0, 0)';
+  const surface = (el: Element) => getComputedStyle(el).backgroundColor;
+  clickButton(dock, 'Markup');
+  clickButton(dock, 'Shapes');
+  await until(() => !!document.querySelector('.menu'), 'the shapes menu');
+  const graphite = document.querySelector('.menu .menu-swatch')!;
+  const edges: Record<string, number> = { menu: contrast(edgeOf(graphite), surface(document.querySelector('.menu')!), surface(graphite)) };
+  document.querySelector('.menu')!.remove();
+  clickButton(dock, 'Draw');
+  const black = dock.querySelector('.colour-black')!;
+  edges.pen = contrast(edgeOf(black), surface(dock), surface(black));
+  clickButton(dock, 'Cancel');
+  app.menu('goToPage');
+  await until(() => !!document.querySelector('.dialog'), 'a dialog');
+  const line = document.createElement('i');
+  line.style.color = 'var(--line)';
+  document.body.append(line);
+  const lined = getComputedStyle(lastDialog()).boxShadow.includes(`${getComputedStyle(line).color} 0px 0px 0px 1px`);
+  line.remove();
+  clickButton(lastDialog(), 'Cancel');
+  root.dataset.theme = theme;
+  check('in the dark appearance black swatches and dialogs have an edge that can be seen', edges.menu >= 3 && edges.pen >= 3 && lined, JSON.stringify({ edges, lined }));
+
+  // Pressed: every kind of button and card has a look of its own.
+  const pressed = [...document.styleSheets].flatMap((s) => [...s.cssRules]).flatMap((r) => (r instanceof CSSStyleRule && /:active/.test(r.selectorText) ? [r.selectorText] : []));
+  const kinds = ['button.button', 'button.button.primary', 'button.icon-button', 'button.tool', 'button.nav', 'button.tool-tile', 'button.row', 'button.panel-page', 'button.picker-row', 'article.card'];
+  const without = kinds.filter((kind) => {
+    const [tag, ...classes] = kind.split('.');
+    const el = document.createElement(tag);
+    el.className = classes.join(' ');
+    return !pressed.some((selector) => el.matches(selector.replace(/:not\(:has\([^)]*\)\)/g, '').replace(/:active/g, '')));
+  });
+  check('buttons and cards look pressed while they are', !without.length, without.join());
+
+  // As wide as the window is on the first start (window.rs, SIZE), and as it was before version 3.1.3, whatever this
+  // computer's screen has room for: the bar shows the names of its tools.
+  const shell = document.getElementById('app')!;
+  const widths: Record<string, unknown> = {};
+  /** Does the bar show the names? Notes the room it has, and how much it needs for them. */
+  const named = async (what: string) => {
+    await wait(150);
+    const icons = dock.classList.contains('icons');
+    dock.classList.remove('icons');
+    Object.assign(dock.style, { flexWrap: 'nowrap', width: 'max-content', maxWidth: 'none' });
+    const needed = Math.ceil(dock.getBoundingClientRect().width);
+    Object.assign(dock.style, { flexWrap: '', width: '', maxWidth: '' });
+    dock.classList.toggle('icons', icons);
+    widths[what] = { room: dock.parentElement!.clientWidth, needed, icons };
+    return !icons;
+  };
+  const all: boolean[] = [];
+  shell.style.width = '1100px';
+  reader.setMode('fillSign');
+  all.push(await named('Fill & Sign, 1100'));
+  reader.setMode('markup');
+  all.push(await named('Markup, 1100'));
+  shell.style.width = '1180px';
+  reader.addRedaction(0, { x: 0.1, y: 0.1, width: 0.2, height: 0.1 });
+  all.push(await named('Markup with Apply, 1180'));
+  reader.dropRedactions();
+  shell.style.width = '';
+  check('in a window of the first size the Markup bar shows the names of its tools', all.every(Boolean), JSON.stringify(widths));
+  await leaveUnsaved(reader);
+}
+
+/** Files without pages, the memory of canvases, and an update that could not be installed. */
+async function endsTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const page = () => reader.el.querySelector<HTMLElement>('.page')!;
+  const empty = await (await PDFDocument.create()).save({ addDefaultPage: false });
+  document.querySelector('.toast')?.remove();
+  const opened = await reader.open(await dev.create('No pages', empty));
+  check('a PDF without pages is refused, and the message says why', !opened && !reader.file && /has no pages/.test(toastText()), toastText());
+  if (reader.file) await reader.close();
+
+  const file = await dev.create('Canvas test', await blank(612, 792));
+  await reader.open(file);
+  await until(() => (page()?.querySelector<HTMLCanvasElement>('canvas.sheet')?.width ?? 0) > 400, 'the page');
+  // Every canvas made meanwhile that is large, not on the page any more and still holds its memory.
+  const create = document.createElement;
+  const holding = async (work: () => Promise<unknown>) => {
+    const made: HTMLCanvasElement[] = [...document.querySelectorAll('canvas')];
+    document.createElement = function (this: Document, ...args: [string]) {
+      const el = create.apply(this, args);
+      if (el instanceof HTMLCanvasElement) made.push(el);
+      return el;
+    } as never;
+    try {
+      await work();
+      await wait(600);
+    } finally {
+      document.createElement = create;
+    }
+    return made.filter((c) => !c.isConnected && c.width * c.height > 100_000).map((c) => `${c.width}x${c.height}`);
+  };
+  const busy = () => until(() => !reader.el.classList.contains('busy'), 'the change to be applied', 60);
+  const system = window.print;
+  window.print = (() => Promise.resolve()) as never;
+  const left = {
+    redraw: await holding(async () => {
+      for (const factor of [1.2, 1.1, 1.1]) { // the second comes while the first is being drawn
+        reader.zoomBy(factor);
+        await wait(factor === 1.2 ? 400 : 10);
+      }
+    }),
+    print: await holding(() => reader.print()),
+    ocr: await holding(async () => {
+      const reading = reader.makeSearchable();
+      await until(() => !!document.querySelector('.dialog.ocr'), 'the Make Searchable sheet');
+      clickButton(lastDialog(), 'Make Searchable');
+      await until(() => /No text was found/.test(lastDialog().textContent ?? ''), 'the empty page to be read', 60);
+      clickButton(lastDialog(), 'OK');
+      await reading;
+    }),
+    redaction: await holding(async () => {
+      reader.addRedaction(0, { x: 0.1, y: 0.1, width: 0.2, height: 0.1 });
+      await reader.applyRedactions(false);
+      await busy();
+    }),
+  };
+  window.print = system;
+  check('canvases that are replaced or no longer needed give their memory back', Object.values(left).every((l) => !l.length), JSON.stringify(left));
+
+  // Restart to update, Don't Save, and the update can't be installed: the window stays with its changes.
+  await wait(2600); // the time after which unsaved changes are kept for a crash
+  const kept = async () => (await api.recoveries()).some((r) => r.path === file);
+  const before = [await kept(), await bridge.call('devEdited')];
+  await bridge.call('devStay');
+  await wait(300);
+  const asks = await bridge.call('devEdited');
+  await wait(2600);
+  check('when an update can’t be installed after Don’t Save, closing asks again and the changes are kept for a crash',
+    before.every(Boolean) && reader.dirty && asks === true && (await kept()), JSON.stringify({ before, asks, kept: await kept() }));
+  await leaveUnsaved(reader);
 }

@@ -15,8 +15,10 @@
 #   - tag desktop-X.Y.Z, after all of the above: the macos job signs the Mac app with the Developer ID certificate,
 #     notarizes and staples it, and makes the dmg and the .app.tar.gz (Tauri's updater) (scripts/mac-package.sh).
 #     The release job signs the Mac, Windows and Linux update files and writes latest.json
-#     (desktop/scripts/tauri-update.mjs), then publishes the GitHub release titled vX.Y.Z, marked Latest, with every
-#     package and the feed (scripts/github-release.sh).
+#     (desktop/scripts/tauri-update.mjs), then makes a draft of the GitHub release titled vX.Y.Z with every package and
+#     the feed (scripts/github-release.sh). Installed apps do not see a draft. It is published by hand, after a look at
+#     the files, with scripts/publish-release.sh: the same files, never built again.
+# Every package is also started over the newest published version, whose settings and documents must still be there.
 # Release secrets live in the `desktop-release` environment, which only desktop-* tags may use. The macos job uses it
 # only for a tag; the release job only runs for a tag. The update key reaches exactly one step, the update signatures,
 # and the script refuses a key that does not match the public key in the app. Notarization uses
@@ -374,11 +376,13 @@ jobs:
           smoke() { xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- bash scripts/smoke-linux.sh "$@"; }
           appimage="$PWD/release-files/PDFoundry-$v-$NAME.AppImage"
           chmod +x "$appimage"
-          smoke "$appimage" "$PICTURES/$NAME-appimage.png"
+          before=$(scripts/version-before.sh "$NAME.AppImage" "$RUNNER_TEMP/before")
+          smoke "$appimage" "$PICTURES/$NAME-appimage.png" "$before"
           if [ "$NAME" = linux-x64 ]; then
             deb="$PWD/release-files/PDFoundry-$v-$NAME.deb"
             pkg=$(dpkg-deb -f "$deb" Package)
-            sudo apt-get install -y "$deb"
+            sudo apt-get install -y "$(scripts/version-before.sh "$NAME.deb" "$RUNNER_TEMP/before")"
+            sudo apt-get install -y --allow-downgrades --reinstall "$deb" # over the version before, as a user updates
             files=$(dpkg -L "$pkg")
             program=$(grep -E '^/usr/bin/[^/]+$' <<<"$files" | head -n 1)
             entry=$(grep -E '^/usr/share/applications/[^/]+\.desktop$' <<<"$files" | head -n 1)
@@ -391,6 +395,16 @@ jobs:
             sudo apt-get remove -y "$pkg"
           fi
 
+      # In a step of its own: in PowerShell "bash" can be the one of WSL.
+      - name: Download the version before (Windows)
+        if: matrix.name == 'windows-x64'
+        shell: bash
+        working-directory: desktop
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          before=$(scripts/version-before.sh "$NAME.exe" before)
+          echo "BEFORE=$before" >> "$GITHUB_ENV"
       - name: Install, start and uninstall the package (Windows)
         if: matrix.name == 'windows-x64'
         working-directory: desktop
@@ -400,7 +414,7 @@ jobs:
           PICTURES: ${{ runner.temp }}/smoke
         run: |
           $v = node -p "require('./package.json').version"
-          ./scripts/smoke-windows.ps1 -Installer "release-files/PDFoundry-$v-$env:NAME.exe" -Picture "$env:PICTURES/$env:NAME.png"
+          ./scripts/smoke-windows.ps1 -Installer "release-files/PDFoundry-$v-$env:NAME.exe" -Picture "$env:PICTURES/$env:NAME.png" -Before $env:BEFORE
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.name != 'windows-arm64'
@@ -432,6 +446,12 @@ jobs:
         with:
           name: desktop-windows-arm64
           path: release-files
+      # In a step of its own: in PowerShell "bash" can be the one of WSL.
+      - name: Download the version before (Windows)
+        shell: bash
+        run: |
+          before=$(desktop/scripts/version-before.sh "windows-arm64.exe" before)
+          echo "BEFORE=$before" >> "$GITHUB_ENV"
       - name: Install, start and uninstall the package
         shell: pwsh
         env:
@@ -439,7 +459,7 @@ jobs:
         run: |
           $installer = Get-ChildItem release-files/PDFoundry-*-windows-arm64.exe
           if (@($installer).Count -ne 1) { throw "expected one arm64 installer, found: $installer" }
-          ./desktop/scripts/smoke-windows.ps1 -Installer $installer.FullName -Picture "$env:PICTURES/windows-arm64.png"
+          ./desktop/scripts/smoke-windows.ps1 -Installer $installer.FullName -Picture "$env:PICTURES/windows-arm64.png" -Before $env:BEFORE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -563,7 +583,9 @@ jobs:
 
       # The packaged app is started once, from the file the updater downloads, before the release job can publish it.
       - name: Start the package
-        run: .github/scripts/smoke-mac.sh dist-mac/PDFoundry-*-macos.app.tar.gz desktop/out/ui/welcome.pdf
+        run: |
+          before=$(desktop/scripts/version-before.sh macos.app.tar.gz "$RUNNER_TEMP/before")
+          .github/scripts/smoke-mac.sh dist-mac/PDFoundry-*-macos.app.tar.gz desktop/out/ui/welcome.pdf "$before"
 
       - name: Remove signing keychain
         if: always()
@@ -623,10 +645,17 @@ jobs:
       - name: Write the update feed
         run: node desktop/scripts/tauri-update.mjs latest "${GITHUB_REF_NAME#desktop-}" assets
 
-      - name: GitHub release
+      - name: GitHub release (a draft)
         env:
           GH_TOKEN: ${{ github.token }}
           ASSETS: assets
         run: |
           ls -l assets
+          (cd assets && sha256sum PDFoundry-* latest.json | tee ../SHA256SUMS)
           scripts/github-release.sh "$GITHUB_REF_NAME"
+      # What was checked in this run: publishing compares the draft with it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-files
+          path: SHA256SUMS
+          if-no-files-found: error
