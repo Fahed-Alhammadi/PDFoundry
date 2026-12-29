@@ -18,21 +18,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -54,14 +48,18 @@ import io.pdfoundry.app.data.PdfItem
 import io.pdfoundry.app.data.Settings
 import io.pdfoundry.app.data.SignatureStore
 import io.pdfoundry.app.data.Skipped
+import io.pdfoundry.app.ui.AppScaffold
 import io.pdfoundry.app.ui.LibraryScreen
+import io.pdfoundry.app.ui.LocalBottomRoom
 import io.pdfoundry.app.ui.MergeDialog
 import io.pdfoundry.app.ui.MergeProgress
 import io.pdfoundry.app.ui.PDFoundryTheme
 import io.pdfoundry.app.ui.PhotosProgress
 import io.pdfoundry.app.ui.ReaderScreen
 import io.pdfoundry.app.ui.SettingsScreen
+import io.pdfoundry.app.ui.TabBar
 import io.pdfoundry.app.ui.ToolsScreen
+import io.pdfoundry.app.ui.field
 import io.pdfoundry.app.ui.rememberLatest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -112,7 +110,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) incoming = Incoming.passedOn(intent)
         setContent {
             PDFoundryTheme(app.settings.appearance) {
-                AppRoot(incoming) { incoming = null }
+                Box(Modifier.fillMaxSize().field()) { AppRoot(incoming) { incoming = null } }
             }
         }
     }
@@ -318,27 +316,22 @@ private fun AppRoot(incoming: Incoming?, onIncomingHandled: () -> Unit) {
     // Back goes to Documents first; what a tab has open itself goes before that.
     BackHandler(enabled = tab != 0) { tab = 0 }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Filled.Description, null) }, label = { CappedTextSize { Text("Documents") } })
-                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Filled.GridView, null) }, label = { CappedTextSize { Text("Tools") } })
-                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Filled.Settings, null) }, label = { CappedTextSize { Text("Settings") } })
-            }
-        }
-    ) { padding ->
+    AppScaffold(bottomBar = { TabBar(tab) { tab = it } }) { padding ->
         val direction = LocalLayoutDirection.current
-        // Not the top: each tab has its own bar there. On a phone held sideways the navigation buttons and the camera are at the sides.
-        val room = PaddingValues(start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction), bottom = padding.calculateBottomPadding())
-        Box(Modifier.padding(room).consumeWindowInsets(room)) {
-            tabs.SaveableStateProvider(tab) {
-                when (tab) {
-                    0 -> LibraryScreen(onOpen = { openDocument = it.file.path })
-                    1 -> ToolsScreen(onOpen = { openDocument = it.file.path }, onOpenWith = { item, start ->
-                        openWith = start
-                        openDocument = item.file.path
-                    })
-                    else -> SettingsScreen()
+        // Not the top: each tab has its own bar there. On a phone held sideways the navigation buttons and the camera are at
+        // the sides. Not the bottom: the lists go on below the floating tabs, and keep this room at their end.
+        val room = PaddingValues(start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction))
+        CompositionLocalProvider(LocalBottomRoom provides padding.calculateBottomPadding()) {
+            Box(Modifier.padding(room).consumeWindowInsets(room)) {
+                tabs.SaveableStateProvider(tab) {
+                    when (tab) {
+                        0 -> LibraryScreen(onOpen = { openDocument = it.file.path })
+                        1 -> ToolsScreen(onOpen = { openDocument = it.file.path }, onOpenWith = { item, start ->
+                            openWith = start
+                            openDocument = item.file.path
+                        })
+                        else -> SettingsScreen()
+                    }
                 }
             }
         }

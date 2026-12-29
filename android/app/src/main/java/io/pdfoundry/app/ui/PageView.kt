@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import android.graphics.RectF
 import androidx.compose.runtime.Stable
@@ -94,9 +95,15 @@ internal class ReaderZoom(private val list: LazyListState, start: Int? = null, p
     /** The page most of the screen is showing: edits go to this one. */
     val currentPage: Int by derivedStateOf {
         val info = list.layoutInfo
-        val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
+        val middle = middle(info)
         aimed?.let { if (info.totalItemsCount == 0) it else it.coerceAtMost(info.totalItemsCount - 1) } ?: info.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2 - middle) }?.index ?: 0
     }
+
+    /** What a floating bar covers at the bottom of the window. */
+    private var covered by mutableFloatStateOf(0f)
+
+    /** The middle of the part of the window that can be seen, on the list's own scale. */
+    private fun middle(info: LazyListLayoutInfo) = (info.viewportStartOffset + info.viewportEndOffset - covered) / 2
 
     var zoom by mutableFloatStateOf(1f)
         private set
@@ -107,6 +114,11 @@ internal class ReaderZoom(private val list: LazyListState, start: Int? = null, p
     var width by mutableFloatStateOf(0f)
         private set
     private var height = 0f
+    /**
+     * What was in the middle when the phone was turned, until the user moves the pages. A turn comes in steps (the bar at the
+     * bottom gets its new height after the pages have their new width), and each step, and turning back, goes by this place.
+     */
+    private var kept: Pair<Int, Float>? = null
 
     // The spot under the fingers: a page, and fractions of it.
     private var page = 0
@@ -119,35 +131,43 @@ internal class ReaderZoom(private val list: LazyListState, start: Int? = null, p
     private fun whole(index: Int) = if (width <= 0f || height <= 0f) 1f else (height / pageHeight(index, width)).coerceIn(MIN, 1f)
 
     /** The room for pages is [to] wide and [tall] high now. What was in the middle of the window stays there. */
-    fun resize(to: Float, tall: Float = 0f) {
-        if (to == width && tall == height) return
+    fun resize(to: Float, tall: Float = 0f, covered: Float = 0f) {
+        if (to == width && tall == height && covered == this.covered) return
         val at = if (width > 0f) x * to / width else 0f
         val before = width * zoom
-        val info = list.layoutInfo
-        val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
-        val item = info.visibleItemsInfo.lastOrNull { it.offset <= middle }
-        // At the very start, the start stays.
-        val moved = list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0
+        val place = kept ?: middlePlace()
         width = to
         height = tall
+        this.covered = covered
         zoom = zoom.coerceAtLeast(whole(currentPage))
         x = placed(at)
         // The list keeps its place in pixels, and the pages have another height now.
-        if (before == 0f || width * zoom == before) return
-        if (aimed != null) aim()
-        else if (item != null && moved) {
-            val down = ((middle - item.offset).toFloat() / item.size).coerceIn(0f, 1f)
-            list.requestScrollToItem(item.index, (down * pageHeight(item.index, width * zoom) - height / 2).roundToInt())
+        val resized = width * zoom != before
+        if (before == 0f || !resized && kept == null) return
+        if (aimed != null) { if (resized) aim() } else if (place != null) {
+            kept = place
+            val (index, down) = place
+            list.requestScrollToItem(index, (down * pageHeight(index, width * zoom) - height / 2).roundToInt())
         }
+    }
+
+    /** The page in the middle of the window and how far down it that is (a fraction); null at the very start, which stays. */
+    private fun middlePlace(): Pair<Int, Float>? {
+        if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) return null
+        val middle = middle(list.layoutInfo)
+        val item = list.layoutInfo.visibleItemsInfo.lastOrNull { it.offset <= middle } ?: return null
+        return item.index to ((middle - item.offset) / item.size).coerceIn(0f, 1f)
     }
 
     /** The user moved the pages. */
     fun scrolled() {
         aimed = null
+        kept = null
     }
 
     /** Goes to page [index], [y] (a fraction) down from its top. */
     fun goTo(index: Int, y: Float = 0f) {
+        kept = null
         aimed = index
         aim = { goTo(index, y) }
         list.requestScrollToItem(index, (y * pageHeight(index, width * zoom)).roundToInt())
@@ -158,6 +178,7 @@ internal class ReaderZoom(private val list: LazyListState, start: Int? = null, p
         val page = width * zoom
         if (area.left * page < x || area.right * page > x + width) x = placed(area.centerX() * page - width / 2)
         aimed = index
+        kept = null
         aim = { show(index, area) }
         list.requestScrollToItem(index, (area.top * pageHeight(index, page) - height / 3).roundToInt())
     }
@@ -174,6 +195,7 @@ internal class ReaderZoom(private val list: LazyListState, start: Int? = null, p
     /** Zooms to [to] with the spot last grabbed at [at] in the window. */
     fun zoomTo(to: Float, at: Offset) {
         aimed = null
+        kept = null
         zoom = to.coerceIn(whole(page), MAX)
         x = placed(spot.x * width * zoom - at.x)
         list.requestScrollToItem(page, (spot.y * pageHeight(page, width * zoom) - at.y - list.layoutInfo.viewportStartOffset).roundToInt())
@@ -190,7 +212,7 @@ internal class ReaderZoom(private val list: LazyListState, start: Int? = null, p
     fun start(index: Int): ViewStart? {
         val info = list.layoutInfo
         val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return null
-        val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+        val middle = middle(info)
         return ViewStart(width * zoom, (x + width / 2) / (width * zoom), ((middle - item.offset) / item.size).coerceIn(0f, 1f))
     }
 

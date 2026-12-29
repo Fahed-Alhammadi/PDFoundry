@@ -49,11 +49,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -204,9 +202,9 @@ fun PageEditor(
     }
     androidx.activity.compose.BackHandler { leave() }
 
-    Scaffold(
+    AppScaffold(
         topBar = {
-            TopAppBar(
+            AppBar(
                 title = {
                     Column {
                         Text(title)
@@ -236,7 +234,7 @@ fun PageEditor(
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 3.dp) {
+            BottomPanel {
                 Row(Modifier.fillMaxWidth().windowInsetsPadding(bottomBarInsets()).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                     when (mode) {
                         is EditMode.Ink -> {
@@ -280,7 +278,7 @@ fun PageEditor(
             }
         }
     ) { padding ->
-        BoxWithConstraints(Modifier.padding(padding).fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh).clipToBounds()) {
+        BoxWithConstraints(Modifier.padding(padding).fillMaxSize().clipToBounds()) {
             // Fit the page inside the available space, keeping its shape.
             val fitByWidth = maxWidth / maxHeight < aspect
             val area = androidx.compose.ui.geometry.Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())

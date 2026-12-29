@@ -523,13 +523,16 @@ class ReadingScreenTest {
         }
         assertNotNull(screen.find("3 of 6"))
         assertTrue(page().height() > 0)
+        val place = screen.bounds("Page 4").top
 
         screen.rotate(UiAutomation.ROTATION_FREEZE_0)
         assertNotNull("upright it shows another page", screen.find("3 of 6"))
         screen.rotate(UiAutomation.ROTATION_FREEZE_90)
         assertNotNull("sideways again it shows another page", screen.find("3 of 6"))
-        // Still at the end of the page.
-        assertNotNull(screen.find("Page 4"))
+        // At the very same place, also after several turns.
+        assertEquals(place.toFloat(), screen.bounds("Page 4").top.toFloat(), 6f)
+        repeat(2) { screen.rotate(UiAutomation.ROTATION_FREEZE_0); screen.rotate(UiAutomation.ROTATION_FREEZE_90) }
+        assertEquals(place.toFloat(), screen.bounds("Page 4").top.toFloat(), 6f)
     }
 
     @Test

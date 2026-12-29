@@ -4,6 +4,11 @@ PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS)
 
 ## Unreleased
 
+Android
+
+- A new look: clear panels of glass over a warm background, in light and dark, with the same tools and names as before. The tabs and tool bars float, and lists and pages go on below them.
+- Tool icons use PDFoundry's own colours.
+
 iPhone and iPad
 
 **Check redacted files you shared:** the edges that a crop hides stayed in the picture of a redacted page and showed again after Reset Crop, and bookmarks kept their titles, which often repeat a heading of the page. If you shared a redacted file and that matters, redact the original again with this version.

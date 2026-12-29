@@ -181,6 +181,30 @@ class SystemBarsTest {
         assertTrue("$last is under the keyboard at $keyboard", last.bottom <= keyboard.top)
     }
 
+    @Test
+    fun theEndOfEveryListComesClearOfTheFloatingTabs() {
+        (1..9).forEach { document("Tabs $it") }
+        runBlocking { store.refresh() }
+        settings.update(LibrarySort.Name)
+        val screen = Screen().also { screen = it }
+        val (_, window) = screen.taken(WindowInsetsCompat.Type.systemBars())
+        val tabs = screen.bounds("Tools").top
+        fun end(last: String) {
+            repeat(6) { screen.drag(PointF(window.first / 2f, window.second * 0.6f), 0f, -window.second * 0.5f) }
+            val at = screen.bounds(last)
+            assertTrue("“$last” at $at lies under the tabs, which start at $tabs", at.bottom <= tabs)
+        }
+        end("Tabs 9")
+        screen.tap("Tools")
+        end("Stamp text across pages.")
+        // A tab is where it is drawn: over the list, a tap on it is not one on what lies below.
+        screen.tap("Settings")
+        screen.tap("About PDFoundry")
+        end("© ")
+        screen.tap("Documents", last = true)
+        assertNotNull(screen.find("Sort"))
+    }
+
     @OptIn(ExperimentalMaterial3Api::class)
     @Test
     fun aSheetStaysWhileItIsWorking() {

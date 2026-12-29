@@ -124,7 +124,7 @@ fun ModeBar(
     shapeColor: HighlightColor = ShapeColors.first(),
     onShapeColor: (HighlightColor) -> Unit = {}
 ) {
-    Surface(tonalElevation = 3.dp) {
+    BottomPanel {
         BoxWithConstraints {
             // Two rows on a phone, so every tool has its name. Held sideways it has little height and room for one row.
             val low = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
@@ -179,7 +179,7 @@ fun ModeBar(
 /** What can be done with the text selected in the reader. [onMark] is null when the document can't be changed. */
 @Composable
 internal fun SelectionBar(onClose: () -> Unit, onCopy: () -> Unit, onShare: () -> Unit, onMark: ((TextMark) -> Unit)?) {
-    Surface(tonalElevation = 3.dp) {
+    BottomPanel {
         BoxWithConstraints {
             val twoRows = largeText() && maxWidth < 600.dp && onMark != null
             ToolRows(buildList {
