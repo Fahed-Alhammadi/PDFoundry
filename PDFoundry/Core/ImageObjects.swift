@@ -58,10 +58,11 @@ nonisolated struct ImageObjects {
                   filter == "FlateDecode" || filter == "DCTDecode",
                   match(#"/Filter\s*\[\s*/\w+\s+/(\w+)"#, in: dictionary) == nil, // one filter only
                   let components = colorComponents(dictionary, objects: objects, data: data),
+                  let predictor = predictor(dictionary, objects: objects, data: data),
                   let bytes = exactStream(stream, dictionary: dictionary, objects: objects, data: data) else { continue }
             candidates.append(ImageObjects(
                 number: object.number, generation: object.generation, width: width, height: height, filter: filter,
-                predictor: match(#"/Predictor\s+(\d+)"#, in: dictionary).flatMap(Int.init) ?? 1,
+                predictor: predictor,
                 components: components,
                 smask: match(#"/SMask\s+(\d+\s+\d+\s+R)"#, in: dictionary),
                 file: data, range: bytes))
@@ -148,6 +149,26 @@ nonisolated struct ImageObjects {
             if available.count - length <= 2 { return available.lowerBound..<(available.lowerBound + length) }
         }
         return available.isEmpty ? nil : available
+    }
+
+    /// The predictor from /DecodeParms (or /DP), 1 when there is none. The parameters, or the predictor itself, may be a
+    /// reference to another object. Nil when that can't be followed (it may be in a compressed object stream): without the
+    /// predictor the stored differences would be taken for pixels, so such a picture is left as it is.
+    private static func predictor(_ dictionary: String, objects: [Int: Object], data: Data) -> Int? {
+        guard let start = dictionary.range(of: #"/(DecodeParms|DP)\b"#, options: .regularExpression) else { return 1 }
+        var parameters = String(dictionary[start.upperBound...])
+        // A reference may lead to another one; a broken file could go round in circles.
+        for _ in 0..<4 {
+            guard let reference = match(#"^\s*\[?\s*(\d+)\s+\d+\s+R\b"#, in: parameters).flatMap(Int.init) else {
+                guard let value = match(#"/Predictor\s+(\d+(?:\s+\d+\s+R\b)?)"#, in: parameters) else { return 1 }
+                if let direct = Int(value) { return direct }
+                guard let number = value.split(separator: " ").first.flatMap({ Int($0) }), let object = objects[number] else { return nil }
+                return Int(text(data, object.body, limit: 64).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            guard let object = objects[reference] else { return nil }
+            parameters = text(data, object.body, limit: 4096)
+        }
+        return nil
     }
 
     /// 1 or 3 when the image's colour space is gray or RGB (DeviceGray, DeviceRGB, ICCBased with N 1 or 3), else nil.

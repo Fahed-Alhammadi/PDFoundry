@@ -98,4 +98,56 @@ struct CompressFixTests {
         let result = try Compress.compress(updated, password: nil, level: .smaller, name: "x")
         try expectSameLook(updated, result)
     }
+
+    // MARK: /DecodeParms by reference
+
+    /// `noise` with TIFF predictor 2: each sample is stored as the difference to the one beside it.
+    private func differenced() -> Data {
+        var bytes = [UInt8](RawPDF.noise(width: side, height: side, components: 3))
+        for row in 0..<side {
+            for column in stride(from: side * 3 - 1, through: 3, by: -1) {
+                bytes[row * side * 3 + column] = bytes[row * side * 3 + column] &- bytes[row * side * 3 + column - 3]
+            }
+        }
+        return Data(bytes)
+    }
+
+    private func parmsImage(_ entry: String, _ bytes: Data) -> Data {
+        RawPDF.stream("/Type /XObject /Subtype /Image /Width \(side) /Height \(side) /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode \(entry)",
+                      RawPDF.flate(bytes))
+    }
+
+    @Test(arguments: ["/DecodeParms 9 0 R", "/DecodeParms [9 0 R]", "/DP 9 0 R", "/DecodeParms 10 0 R",
+                      "/DecodeParms << /Predictor 11 0 R /Colors 3 /Columns 500 >>", "/DecodeParms 77 0 R"])
+    func aPredictorBehindAReferenceNeverRuinsThePicture(entry: String) throws {
+        let source = RawPDF.imagePage(parmsImage(entry, differenced()), extra: [
+            9: RawPDF.object("<< /Predictor 2 /Colors 3 /Columns \(side) >>"), 10: RawPDF.object("9 0 R"), 11: RawPDF.object("2"),
+        ])
+        #expect(ImageObjects.find(in: source).allSatisfy { $0.recompressed(maximumSide: 300, quality: 0.4) == nil }, "left as it is")
+    }
+
+    @Test(arguments: ["/DecodeParms 9 0 R", "/DecodeParms [9 0 R]", "/DecodeParms null", "/DecodeParms [null]"])
+    func harmlessParametersBehindAReferenceStillCompress(entry: String) throws {
+        let source = RawPDF.imagePage(parmsImage(entry, RawPDF.noise(width: side, height: side, components: 3)),
+                                      extra: [9: RawPDF.object("<< /Predictor 1 >>")])
+        let result = try Compress.compress(source, password: nil, level: .smaller, name: "x")
+        #expect(result != nil)
+        try expectSameLook(source, result)
+    }
+
+    /// A PNG predictor behind a reference is undone like one in the picture's own dictionary.
+    @Test func aPNGPredictorBehindAReferenceIsUndone() throws {
+        let row = side * 3
+        let pixels = [UInt8](RawPDF.noise(width: side, height: side, components: 3))
+        var filtered: [UInt8] = []
+        for index in 0..<side {
+            filtered.append(1)
+            for column in 0..<row { filtered.append(pixels[index * row + column] &- (column >= 3 ? pixels[index * row + column - 3] : 0)) }
+        }
+        let source = RawPDF.imagePage(parmsImage("/DecodeParms 9 0 R", Data(filtered)),
+                                      extra: [9: RawPDF.object("<< /Predictor 15 /Colors 3 /Columns \(side) >>")])
+        let result = try Compress.compress(source, password: nil, level: .smaller, name: "x")
+        #expect(result != nil)
+        try expectSameLook(source, result)
+    }
 }

@@ -859,7 +859,7 @@ final class ReaderModel {
             return false
         }
         pendingRedactions = [:]
-        replacePages(swaps)
+        replacePages(swaps, hidingTitles: true)
         return true
     }
 
@@ -1371,7 +1371,8 @@ final class ReaderModel {
     // MARK: Replacing pages
 
     /// Puts each swap's new page in place of its old one, carrying the listed annotations over, as one Undo step.
-    func replacePages(_ swaps: [PageSwap]) {
+    /// `hidingTitles` (Redact): contents entries that lead to these pages lose their titles.
+    func replacePages(_ swaps: [PageSwap], hidingTitles: Bool = false) {
         guard let document, !swaps.isEmpty else { return }
         syncFields()
         selectedAnnotation = nil
@@ -1388,6 +1389,7 @@ final class ReaderModel {
             Self.swap(in: document, at: index, with: swap.new)
         }
         before.leadLinks(from: swaps.map(\.old), to: swaps.map(\.new))
+        if hidingTitles { before.hideTitles(of: swaps.map(\.old), replacedBy: swaps.map(\.new), in: document) }
         pagesReplaced()
         record(.replaced(swaps, before))
     }
@@ -1443,6 +1445,7 @@ final class ReaderModel {
             }
         }
         links.leadLinks()
+        links.restoreTitles()
         pagesReplaced()
     }
 
