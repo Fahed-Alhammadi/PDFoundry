@@ -3317,7 +3317,9 @@ async function fitPageTest(check: Check, app: App): Promise<void> {
   check('Fit Page fits the page being read, also below one of another size', whole.top >= view.top && whole.bottom < tools.top && reader.currentPage() === 1,
     JSON.stringify({ top: whole.top - view.top, bottom: whole.bottom, tools: tools.top, page: reader.currentPage() }));
 
-  // With the page panel open the Markup tools lose their names, so the bar becomes lower.
+  // In a narrow window with the page panel open the Markup tools lose their names, so the bar becomes lower.
+  const shell = document.getElementById('app')!;
+  shell.style.width = '900px';
   clickButton(bar, 'Page thumbnails');
   await wait(300);
   reader.zoomPage();
@@ -3339,6 +3341,7 @@ async function fitPageTest(check: Check, app: App): Promise<void> {
   check('in Fit Page selected text stays selected when Markup opens, and Underline marks it', before.bar !== after.bar && before.zoom === after.zoom && after.selected === 'Water the plants' && marks === 1,
     JSON.stringify({ before, after, marks }));
   reader.setMode('none');
+  shell.style.width = '';
   clickButton(bar, 'Page thumbnails');
   const closing = reader.close();
   if (reader.dirty) {
