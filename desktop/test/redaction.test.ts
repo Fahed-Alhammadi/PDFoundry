@@ -3,7 +3,8 @@
 // old content stream, an annotation, a form field or an object nothing refers to any more.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFString, StandardFonts, degrees } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFString, StandardFonts, degrees } from '@cantoo/pdf-lib';
+import type { PDFObject } from '@cantoo/pdf-lib';
 import * as pdf from '../src/core/pdf.ts';
 import { redact } from '../src/core/redaction.ts';
 import { annotations, pageTexts, png, traces } from './helpers.ts';
@@ -113,4 +114,128 @@ test('nothing to redact, or a page that is not there, is refused', async () => {
   const bytes = await secret();
   await assert.rejects(redact(bytes, new Map()), /nothing to redact/i);
   await assert.rejects(redact(bytes, new Map([[7, picture()]])), /no page 8/);
+});
+
+const N = (name: string) => PDFName.of(name);
+
+/** Three pages, changed by `build`; page 2 is redacted. Every object of the result as text, streams decoded. */
+async function leftBehind(build: (doc: PDFDocument) => void): Promise<{ before: string; after: string; out: PDFDocument }> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (const line of ['one', 'two', 'three']) doc.addPage([612, 792]).drawText(line, { x: 72, y: 700, size: 18, font });
+  await doc.flush();
+  build(doc);
+  const bytes = await doc.save({ useObjectStreams: false });
+  const saved = await redact(bytes, new Map([[1, picture()]]));
+  const all = async (file: Uint8Array) => {
+    const read = await PDFDocument.load(file, { updateMetadata: false });
+    const objects = read.context.enumerateIndirectObjects().map(([, o]) => o.toString()).join('\n');
+    return [...(await traces(file, WORD)), ...(objects.includes(WORD) ? ['object'] : [])].join(', ');
+  };
+  return { before: await all(bytes), after: await all(saved), out: await PDFDocument.load(saved, { updateMetadata: false }) };
+}
+
+/** A drawing that holds the word. */
+const drawing = (doc: PDFDocument) => doc.context.register(doc.context.flateStream(`BT (${WORD}) Tj ET`, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 9, 9] }));
+
+const places: Record<string, (doc: PDFDocument) => void> = {
+  'resources that all pages take from the page tree': (doc) => {
+    const resources = doc.context.obj({ XObject: { Fm: drawing(doc) } });
+    for (const page of doc.getPages()) page.node.delete(N('Resources'));
+    doc.catalog.Pages().set(N('Resources'), resources);
+    doc.getPage(1).node.set(N('Contents'), doc.context.register(doc.context.flateStream('/Fm Do')));
+  },
+  'a resource list shared with another page': (doc) => {
+    const resources = doc.context.register(doc.context.obj({ XObject: { Fm: drawing(doc) } }));
+    for (const page of doc.getPages()) page.node.set(N('Resources'), resources);
+  },
+  'the private data another app keeps for the whole document': (doc) => {
+    doc.catalog.set(N('PieceInfo'), doc.context.obj({ App: { Private: doc.context.register(doc.context.flateStream(WORD)) } }));
+  },
+  'the XMP metadata': (doc) => {
+    doc.catalog.set(N('Metadata'), doc.context.register(doc.context.stream(`<x>${WORD}</x>`, { Type: 'Metadata', Subtype: 'XML' })));
+  },
+  'a form field whose box names the page, but is not on its list': (doc) => {
+    const box = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Tx', T: PDFString.of('a'), V: PDFString.of(WORD), P: doc.getPage(1).ref, Rect: [0, 0, 9, 9] }));
+    doc.catalog.set(N('AcroForm'), doc.context.obj({ Fields: [box] }));
+  },
+  'a comment that a reply on another page answers': (doc) => {
+    const comment = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Text', Contents: PDFString.of(WORD), Rect: [0, 0, 9, 9] }));
+    const reply = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Text', IRT: comment, Rect: [0, 0, 9, 9] }));
+    doc.getPage(1).node.set(N('Annots'), doc.context.obj([comment]));
+    doc.getPage(0).node.set(N('Annots'), doc.context.obj([reply]));
+  },
+  'a layer only that page uses': (doc) => {
+    const layer = doc.context.register(doc.context.obj({ Type: 'OCG', Name: PDFString.of(WORD) }));
+    doc.getPage(1).node.set(N('Resources'), doc.context.obj({ Properties: { L: layer } }));
+    doc.catalog.set(N('OCProperties'), doc.context.obj({ OCGs: [layer], D: { Order: [layer] } }));
+  },
+  'article threads': (doc) => {
+    const thread = doc.context.register(doc.context.obj({ Type: 'Thread', I: { Title: PDFString.of(WORD) } }));
+    doc.catalog.set(N('Threads'), doc.context.obj([thread]));
+  },
+};
+for (const [place, build] of Object.entries(places)) {
+  test(`redaction leaves nothing in ${place}`, async () => {
+    const { before, after } = await leftBehind(build);
+    assert.notEqual(before, '', 'the word was there');
+    assert.equal(after, '');
+  });
+}
+
+test('what the other pages draw from a shared resource list stays', async () => {
+  const { out } = await leftBehind((doc) => {
+    const kept = doc.context.register(doc.context.flateStream('0 0 9 9 re f % KEPT', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 9, 9] }));
+    const resources = doc.context.register(doc.context.obj({ XObject: { Kept: kept, Gone: drawing(doc) } }));
+    for (const [i, page] of doc.getPages().entries()) {
+      page.node.set(N('Resources'), resources);
+      page.node.set(N('Contents'), doc.context.register(doc.context.flateStream(i === 1 ? '/Gone Do /Kept Do' : '/Kept Do')));
+    }
+  });
+  for (const i of [0, 2]) {
+    const drawings = out.getPage(i).node.Resources()!.lookup(N('XObject'), PDFDict);
+    assert.deepEqual(drawings.keys().map((k) => k.decodeText()), ['Kept']);
+  }
+});
+
+test('a bookmark to a redacted page keeps its place and target but not its title; the others stay', async () => {
+  const { after, out } = await leftBehind((doc) => {
+    const { context } = doc;
+    const root = context.nextRef();
+    const named = PDFString.of('there');
+    doc.catalog.set(N('Names'), context.obj({ Dests: { Names: [named, [doc.getPage(1).ref, 'Fit']] } }));
+    const targets: [string, Record<string, PDFObject>][] = [
+      ['First page', { Dest: context.obj([doc.getPage(0).ref, 'Fit']) }],
+      [WORD, { Dest: context.obj([doc.getPage(1).ref, 'Fit']) }],
+      [`${WORD} by action`, { A: context.obj({ S: 'GoTo', D: [doc.getPage(1).ref, 'Fit'] }) }],
+      [`${WORD} by name`, { Dest: named }],
+    ];
+    const refs = targets.map(() => context.nextRef());
+    targets.forEach(([title, target], i) => context.assign(refs[i], context.obj({
+      Title: PDFHexString.fromText(title), Parent: root, ...target, ...(refs[i + 1] ? { Next: refs[i + 1] } : {}),
+    })));
+    context.assign(root, context.obj({ Type: 'Outlines', First: refs[0], Last: refs.at(-1)!, Count: refs.length }));
+    doc.catalog.set(N('Outlines'), root);
+  });
+  assert.equal(after, '');
+  const titles: string[] = [];
+  const pages: number[] = [];
+  for (let entry = out.catalog.lookup(N('Outlines'), PDFDict).lookupMaybe(N('First'), PDFDict); entry; entry = entry.lookupMaybe(N('Next'), PDFDict)) {
+    titles.push(entry.lookup(N('Title'), PDFString, PDFHexString).decodeText());
+    const target = entry.lookup(N('Dest'), PDFArray).get(0);
+    pages.push(out.getPages().findIndex((p) => p.ref === target));
+  }
+  assert.deepEqual(titles, ['First page', 'Page 2', 'Page 2', 'Page 2']);
+  assert.deepEqual(pages, [0, 1, 1, 1]);
+});
+
+test('a link to a redacted page still goes there, and a named place on it is still found', async () => {
+  const { out } = await leftBehind((doc) => {
+    const link = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 9, 9], Dest: [doc.getPage(1).ref, 'Fit'] }));
+    doc.getPage(0).node.set(N('Annots'), doc.context.obj([link]));
+    doc.catalog.set(N('Names'), doc.context.obj({ Dests: { Names: [PDFString.of('there'), [doc.getPage(1).ref, 'Fit']] } }));
+  });
+  assert.equal(annotations(out, 0)[0].lookup(N('Dest'), PDFArray).get(0), out.getPage(1).ref);
+  const names = out.catalog.lookup(N('Names'), PDFDict).lookup(N('Dests'), PDFDict).lookup(N('Names'), PDFArray);
+  assert.equal(names.lookup(1, PDFArray).get(0), out.getPage(1).ref);
 });
