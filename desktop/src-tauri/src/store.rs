@@ -32,13 +32,15 @@ impl Appearance {
     }
 }
 
-/// `autoUpdate`: look for a new version once a day and download it (off: only when the user asks).
+/// `autoUpdate`: look for a new version once a day and download it (off: only when the user asks). `narrowSidebar`: the
+/// sidebar shows only its icons.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub appearance: Appearance,
     pub welcomed: bool,
     pub auto_update: bool,
+    pub narrow_sidebar: bool,
 }
 
 impl Default for Settings {
@@ -47,6 +49,7 @@ impl Default for Settings {
             appearance: Appearance::System,
             welcomed: false,
             auto_update: true,
+            narrow_sidebar: false,
         }
     }
 }
@@ -1208,6 +1211,7 @@ impl Store {
             },
             welcomed: saved.get("welcomed") == Some(&Value::Bool(true)),
             auto_update: saved.get("autoUpdate") != Some(&Value::Bool(false)),
+            narrow_sidebar: saved.get("narrowSidebar") == Some(&Value::Bool(true)),
         }
     }
 

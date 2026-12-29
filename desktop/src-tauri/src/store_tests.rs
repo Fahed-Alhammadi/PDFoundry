@@ -1033,13 +1033,16 @@ fn settings_are_kept_with_defaults_for_anything_missing_or_wrong() {
     let next = t.store.update(|s| s.appearance = Appearance::Dark).unwrap();
     assert_eq!(next.appearance, Appearance::Dark);
     assert!(next.auto_update);
+    assert!(!next.narrow_sidebar);
     t.store.update(|s| s.auto_update = false).unwrap();
+    t.store.update(|s| s.narrow_sidebar = true).unwrap();
     let again = t.restart().settings();
     assert_eq!(again.appearance, Appearance::Dark);
     assert!(!again.auto_update);
+    assert!(again.narrow_sidebar);
     fs::write(
         t.root.join("data").join("settings.json"),
-        r#"{"appearance":"blue","welcomed":"yes"}"#,
+        r#"{"appearance":"blue","welcomed":"yes","narrowSidebar":"yes"}"#,
     )
     .unwrap();
     assert_eq!(t.store.settings(), Settings::default());

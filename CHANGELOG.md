@@ -19,6 +19,12 @@ iPhone and iPad
 - A signature from a picture with a see-through background keeps its lighter ink.
 - Saving, protecting and recovering a document that another app changes at the same moment is safer.
 
+## Desktop 3.2.0 (2026-12-30)
+
+- A new look: clear panels of glass over a warm background, in light and dark, with the same colours, tools and names as before.
+- The sidebar can be made narrow, with only its icons, for more room beside it. It stays that way at the next start.
+- Light, dark or as the computer is set can also be chosen at the foot of the sidebar.
+
 ## Android 1.4.3 (2026-12-29)
 
 **Check redacted files you shared:** bookmarks to a redacted page kept their titles, which often repeat a heading of the page, and hidden document information stayed in the file. If you shared a redacted file and that matters, redact the original again with this version.

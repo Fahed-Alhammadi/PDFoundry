@@ -47,6 +47,8 @@ export const api = {
   /** Puts plain text on the clipboard (About's version number). */
   copyText: (text: string): Promise<void> => bridge.call('copyText', text),
   setAppearance: (appearance: Settings['appearance']): Promise<Settings> => bridge.call('setAppearance', appearance),
+  /** The sidebar with only its icons, also at the next start. */
+  setNarrowSidebar: (narrow: boolean): Promise<Settings> => bridge.call('setNarrowSidebar', narrow),
 
   recent: (): Promise<RecentFile[]> => bridge.call('recent'),
   openDialog: (): Promise<Opened> => bridge.call('openDialog'),

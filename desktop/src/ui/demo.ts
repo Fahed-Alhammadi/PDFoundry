@@ -435,6 +435,7 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await toolOnPageTest(check, app);
   await resizeTest(check, app);
   await windowLookTest(check, app);
+  await sidebarTest(check, app);
   await endsTest(check, app);
 
   // The window may touch only files the user opened, and cannot reach the network.
@@ -2099,6 +2100,19 @@ async function screenshots(app: App): Promise<void> {
   await until(() => !!document.querySelector('.dialog.watermark .preview-watermark'), 'the Watermark sheet');
   await shot('20-watermark');
   clickButton(lastDialog(), 'Cancel');
+
+  // Dark, with the narrow sidebar and the page panel.
+  await api.setAppearance('dark');
+  clickButton(document.querySelector('.rail')!, 'Show only icons');
+  app.reader.toggleThumbnails();
+  app.reader.setMode('markup');
+  await wait(900);
+  await shot('21-reader-dark');
+  app.reader.toggleThumbnails();
+  app.reader.setMode('none');
+  clickButton(document.querySelector('.rail')!, 'Show the names');
+  await api.setAppearance('light');
+  await wait(400);
   const closing = app.reader.close();
   await until(() => !!document.querySelector('.dialog'), 'the save question');
   clickButton(lastDialog(), 'Don’t Save');
@@ -3917,6 +3931,57 @@ async function windowLookTest(check: Check, app: App): Promise<void> {
   shell.style.width = '';
   check('in a window of the first size the Markup bar shows the names of its tools', all.every(Boolean), JSON.stringify(widths));
   await leaveUnsaved(reader);
+}
+
+/** The sidebar with only its icons, and the appearance chosen there and in Settings. */
+async function sidebarTest(check: Check, app: App): Promise<void> {
+  const rail = document.querySelector<HTMLElement>('.rail')!;
+  const main = document.querySelector<HTMLElement>('main')!;
+  const settings = async () => (await api.info()).settings;
+  await app.reader.open(await dev.create('Sidebar test', await blank(612, 792)));
+  app.show('reader');
+  await wait(100);
+  const shown = () => [...rail.querySelectorAll<HTMLElement>('.nav-label, .open-name')].filter((el) => el.getClientRects().length).length;
+  const wide = { room: main.clientWidth, names: shown() };
+  clickButton(rail, 'Show only icons');
+  await wait(100);
+  const kept = (await settings()).narrowSidebar;
+  const buttons = [...rail.querySelectorAll<HTMLElement>('button:not([hidden])')];
+  const box = rail.getBoundingClientRect();
+  const narrow = {
+    room: main.clientWidth, names: shown(), kept,
+    unnamed: buttons.filter((b) => !b.getAttribute('aria-label') || !b.title).length,
+    outside: buttons.filter((b) => { const r = b.getBoundingClientRect(); return r.left < box.left || r.right > box.right || r.bottom > box.bottom; }).length,
+  };
+  clickButton(rail, 'Settings');
+  const switched = !app.reader.el.getClientRects().length;
+  clickButton(rail, 'Show the names');
+  await wait(100);
+  const again = { room: main.clientWidth, names: shown(), kept: (await settings()).narrowSidebar };
+  check('the sidebar shows only its icons when asked to, which leaves more room, and remembers it',
+    wide.names >= 5 && narrow.names === 0 && narrow.room >= wide.room + 140 && narrow.kept && !narrow.unnamed && !narrow.outside && switched
+      && again.room === wide.room && again.names === wide.names && !again.kept, JSON.stringify({ wide, narrow, switched, again }));
+
+  const root = document.documentElement;
+  const view = document.querySelector('.view.settings')!;
+  const chosen = () => [rail, view].map((el) => el.querySelector('[aria-label="Appearance"] [aria-checked="true"]')?.textContent).join();
+  const was = (await settings()).appearance;
+  const seen: string[] = [];
+  const choose = async (scope: ParentNode, label: string) => {
+    clickButton(scope.querySelector('[aria-label="Appearance"]')!, label);
+    await wait(400);
+    seen.push(`${chosen()},${(await settings()).appearance},${label === 'Auto' || label === 'System' ? '' : root.dataset.theme}`);
+  };
+  await until(() => !!view.querySelector('[aria-label="Appearance"]'), 'the settings');
+  await choose(rail, 'Dark');
+  await choose(view, 'Light');
+  await choose(rail, 'Auto');
+  await choose(view, 'Dark');
+  await choose(view, 'System');
+  check('the appearance can be chosen in the sidebar and in Settings, and both show the same',
+    seen.join(' ') === 'Dark,Dark,dark,dark Light,Light,light,light Auto,System,system, Dark,Dark,dark,dark Auto,System,system,', seen.join(' '));
+  await api.setAppearance(was);
+  await leaveUnsaved(app.reader);
 }
 
 /** Files without pages, the memory of canvases, and an update that could not be installed. */
