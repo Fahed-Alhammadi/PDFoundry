@@ -127,6 +127,8 @@ let timedOut = false;
 const timer = setTimeout(() => {
   timedOut = true;
   console.error(`The self-test did not finish within ${LIMIT_MS / 60_000} minutes.`);
+  const step = path.join(work, 'result.step');
+  if (existsSync(step)) console.error(`It stopped ${readFileSync(step, 'utf8')}.`);
   stop();
 }, LIMIT_MS);
 // Ctrl+C: stop the app, then the exit handler exits (130). A second Ctrl+C leaves at once.

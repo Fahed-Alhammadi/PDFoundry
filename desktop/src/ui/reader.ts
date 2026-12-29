@@ -11,7 +11,7 @@ import { SaveConflict, api, revealLabel, title } from './api.ts';
 import type { MenuState, RecoveryRecord } from './api.ts';
 import { button, choose, confirm, dialog, h, icon, iconButton, message, promptPassword, showMenu, toast, topDialog } from './dom.ts';
 import type { MenuItem } from './dom.ts';
-import { TEXT_INK, fieldListPng, fieldTextPng, isRtl, markPng, paintStrokes, placedFromPng, textImage, toPng } from './images.ts';
+import { TEXT_INK, emptyCanvas, fieldListPng, fieldTextPng, isRtl, markPng, paintStrokes, placedFromPng, textImage, toPng } from './images.ts';
 import type { Placed, Stroke } from './images.ts';
 import { HIGHLIGHT_COLOURS, MARK_RED, SHAPE_COLOURS, SHAPE_NAMES, modeBar } from './modebar.ts';
 import type { ShapeTool, TextTool, ToolMode } from './modebar.ts';
@@ -97,7 +97,7 @@ async function redactedPicture(doc: PDFDocumentProxy, index: number, size: Size,
     const top = Math.floor(r.y * canvas.height);
     ctx.fillRect(left, top, Math.ceil((r.x + r.width) * canvas.width) - left, Math.ceil((r.y + r.height) * canvas.height) - top);
   }
-  return toPng(canvas);
+  return toPng(canvas).finally(() => emptyCanvas(canvas));
 }
 
 /** `rect` moved by (dx, dy), kept on the page. */
@@ -106,31 +106,25 @@ function moved(rect: PageRect, dx: number, dy: number): PageRect {
 }
 
 /**
- * `rect` resized by dragging one corner (nw, ne, sw, se) by (dx, dy), kept on the page and at least a few points big.
- * `keep`: the proportions stay as they are (`aspect` is the page's width over its height, to compare like with like).
+ * `rect` resized by dragging one corner (nw, ne, sw, se) by (dx, dy), kept on the page and at least `min` wide.
+ * `keep`: the proportions stay as they are, and the size follows the larger of the two movements.
  */
-function resized(rect: PageRect, corner: string, dx: number, dy: number, keep: boolean, aspect: number): PageRect {
-  const min = 0.01;
+function resized(rect: PageRect, corner: string, dx: number, dy: number, keep: boolean, min = 0.01): PageRect {
   let left = rect.x, top = rect.y, right = rect.x + rect.width, bottom = rect.y + rect.height;
-  if (corner.includes('w')) left = Math.min(right - min, Math.max(0, left + dx));
-  else right = Math.max(left + min, Math.min(1, right + dx));
-  if (corner.includes('n')) top = Math.min(bottom - min, Math.max(0, top + dy));
-  else bottom = Math.max(top + min, Math.min(1, bottom + dy));
+  const [west, north] = [corner.includes('w'), corner.includes('n')];
   if (keep) {
-    // The width decides; the height follows it, from the corner opposite the one dragged.
-    const ratio = (rect.height / rect.width) * aspect;
-    let width = right - left;
-    let height = (width * ratio) / aspect;
-    const room = corner.includes('n') ? rect.y + rect.height : 1 - rect.y;
-    if (height > room) {
-      height = room;
-      width = (height * aspect) / ratio;
-      if (corner.includes('w')) left = right - width;
-      else right = left + width;
-    }
-    if (corner.includes('n')) top = bottom - height;
-    else bottom = top + height;
+    const ratio = rect.height / rect.width;
+    const sideways = west ? -dx : dx;
+    const upDown = (north ? -dy : dy) / ratio; // as a change of the width, to compare like with like
+    const room = Math.min(west ? right : 1 - left, (north ? bottom : 1 - top) / ratio);
+    const width = Math.max(min, Math.min(room, rect.width + (Math.abs(sideways) >= Math.abs(upDown) ? sideways : upDown)));
+    // The corner opposite the one dragged stays where it is.
+    return { x: west ? right - width : left, y: north ? bottom - width * ratio : top, width, height: width * ratio };
   }
+  if (west) left = Math.min(right - min, Math.max(0, left + dx));
+  else right = Math.max(left + min, Math.min(1, right + dx));
+  if (north) top = Math.min(bottom - min, Math.max(0, top + dy));
+  else bottom = Math.max(top + min, Math.min(1, bottom + dy));
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
@@ -198,6 +192,8 @@ export class Reader {
   private commentTool = false;
   /** Markup › Redact: drags on a page (or selected text) mark areas to redact. */
   private redactTool = false;
+  /** Ends the drag of a shape or an area under way, with nothing added. */
+  private cancelDrag: (() => void) | null = null;
   /**
    * Areas marked for redaction and not yet applied, per page. Held here only, never written to the file: Apply turns
    * them into a redaction (one change), and leaving asks about them.
@@ -570,8 +566,8 @@ export class Reader {
     return !this.busy;
   }
 
-  /** Shows whether there are unsaved changes, here and in the window's title bar. */
-  private report(): void {
+  /** Shows whether there are unsaved changes, here and in the window's title bar, and keeps them for a crash. */
+  report(): void {
     this.edited.hidden = !this.dirty;
     this.saveButton.disabled = !this.dirty;
     this.saveButton.classList.toggle('primary', this.dirty);
@@ -918,16 +914,18 @@ export class Reader {
     const job: { task?: RenderTask } = {};
     this.paints.set(page, job);
     const outdated = () => doc !== this.doc || this.paints.get(page) !== job; // drawn again, or let go
+    const fresh = h('canvas.sheet');
     try {
       const index = Number(page.dataset.index);
-      const fresh = h('canvas.sheet');
       // An editable document gets its form fields as inputs; otherwise they are drawn as saved.
       const forms = this.editable ? new Map<string, HTMLCanvasElement>() : undefined;
       job.task = await renderPage(doc, index, fresh, page.clientWidth, undefined, forms);
       if (outdated()) job.task.cancel();
       await job.task.promise;
       if (outdated()) return;
-      page.querySelector('canvas.sheet')?.replaceWith(fresh); // swapped in when ready, so a redraw never flashes blank
+      const old = page.querySelector<HTMLCanvasElement>('canvas.sheet');
+      old?.replaceWith(fresh); // swapped in when ready, so a redraw never flashes blank
+      if (old) emptyCanvas(old);
       // The selectable text over the picture, sized by the page box's pixels per point.
       const layer = h('div');
       const pixelsPerPoint = page.clientWidth / this.sizes[index].width;
@@ -945,6 +943,8 @@ export class Reader {
       page.append(...links.map((link) => this.linkButton(link)));
     } catch {
       if (!outdated()) delete page.dataset.painted;
+    } finally {
+      if (!fresh.isConnected) emptyCanvas(fresh); // never shown: a newer drawing took its place
     }
   }
 
@@ -955,7 +955,7 @@ export class Reader {
     delete page.dataset.painted;
     page.querySelectorAll('.textLayer, .annotationLayer, .sign-field, .page-link').forEach((el) => el.remove());
     const canvas = page.querySelector<HTMLCanvasElement>('canvas.sheet');
-    if (canvas) canvas.width = canvas.height = 0; // gives its memory back at once
+    if (canvas) emptyCanvas(canvas);
     void this.doc?.getPage(Number(page.dataset.index) + 1).then((p) => p.cleanup()).catch(() => {});
   }
 
@@ -1429,6 +1429,7 @@ export class Reader {
     this.el.classList.toggle('marking', !!this.textTool && free);
     this.el.classList.toggle('picking', (!!this.shapeTool || this.commentTool) && free);
     this.el.classList.toggle('redacting', this.redactTool && free);
+    this.scroller.querySelectorAll<HTMLElement>('.sign-field').forEach((field) => (field.inert = this.toolInUse)); // nor with Tab
     this.fitDock();
   }
 
@@ -1459,6 +1460,7 @@ export class Reader {
 
   /** Puts away whichever Markup tool was waiting for the page (text, shape, comment). */
   private disarm(): void {
+    this.cancelDrag?.();
     this.deselect();
     this.textTool = null;
     this.shapeTool = null;
@@ -1765,10 +1767,18 @@ export class Reader {
       end = this.pointOn(page, ev);
       update();
     };
-    const up = (ev: PointerEvent) => {
+    const stop = () => {
       page.removeEventListener('pointermove', move);
       page.removeEventListener('pointerup', up);
       page.removeEventListener('pointercancel', up);
+      this.cancelDrag = null;
+    };
+    this.cancelDrag = () => {
+      stop();
+      svg.remove();
+    };
+    const up = (ev: PointerEvent) => {
+      stop();
       end = this.pointOn(page, ev);
       const size = this.sizes[index];
       const dx = (end.x - start.x) * size.width;
@@ -1905,7 +1915,7 @@ export class Reader {
     const move = (ev: PointerEvent) => {
       const dx = (ev.clientX - start.x) / page.width;
       const dy = (ev.clientY - start.y) / page.height;
-      rect = corner ? resized(from, corner, dx, dy, keep, page.width / page.height) : moved(from, dx, dy);
+      rect = corner ? resized(from, corner, dx, dy, keep) : moved(from, dx, dy);
       this.placeSelection(rect);
     };
     const up = () => {
@@ -2061,11 +2071,15 @@ export class Reader {
       Object.assign(outline.style, { left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` });
     };
     try { page.setPointerCapture(e.pointerId); } catch { /* not a live pointer */ }
-    const up = (ev: PointerEvent) => {
+    const stop = (this.cancelDrag = () => {
       page.removeEventListener('pointermove', update);
       page.removeEventListener('pointerup', up);
       page.removeEventListener('pointercancel', up);
       outline.remove();
+      this.cancelDrag = null;
+    });
+    const up = (ev: PointerEvent) => {
+      stop();
       if (ev.type === 'pointercancel') return;
       update(ev);
       const size = this.sizes[index];
@@ -2221,12 +2235,15 @@ export class Reader {
     p.width *= this.sizes[p.page].width / this.sizes[index].width; // as large as before on a page of another size
     p.page = index;
     this.pageEls()[index].append(p.box);
+    this.setPlacement(0, 0, p.width); // the size it can have there
     this.setPlacement(cx - p.width / 2, cy - this.placementHeight(p) / 2, p.width);
   }
 
   private setPlacement(x: number, y: number, width: number): void {
     const p = this.placement!;
-    p.width = Math.min(1, Math.max(SMALLEST / this.sizes[p.page].width, width));
+    const size = this.sizes[p.page];
+    const most = Math.min(1, (p.item.aspect * size.height) / size.width); // as wide, or as high, as the page
+    p.width = Math.min(most, Math.max(SMALLEST / size.width, width));
     const height = this.placementHeight(p);
     p.x = Math.min(1 - p.width, Math.max(0, x));
     p.y = Math.min(Math.max(0, 1 - height), Math.max(0, y));
@@ -2242,13 +2259,14 @@ export class Reader {
     e.stopPropagation();
     const page = this.pageEls()[p.page].getBoundingClientRect();
     const resizing = (e.target as HTMLElement).classList.contains('handle');
-    const start = { x: e.clientX, y: e.clientY, px: p.x, py: p.y, width: p.width };
+    const start = { x: e.clientX, y: e.clientY };
+    const from = { x: p.x, y: p.y, width: p.width, height: this.placementHeight(p) };
     try { p.box.setPointerCapture(e.pointerId); } catch { /* not a live pointer */ }
     const move = (ev: PointerEvent) => {
       const dx = (ev.clientX - start.x) / page.width;
       const dy = (ev.clientY - start.y) / page.height;
-      if (resizing) this.setPlacement(start.px, start.py, Math.min(start.width + dx, 1 - start.px));
-      else this.setPlacement(start.px + dx, start.py + dy, start.width);
+      if (resizing) this.setPlacement(from.x, from.y, resized(from, 'se', dx, dy, true, SMALLEST / this.sizes[p.page].width).width);
+      else this.setPlacement(from.x + dx, from.y + dy, from.width);
     };
     const up = () => {
       p.box.removeEventListener('pointermove', move);
@@ -2377,7 +2395,7 @@ export class Reader {
     after.after(layer);
     if (moved) this.goOnTyping(typed, moved, focused);
     for (const field of signing) {
-      const box = h('button.sign-field', { type: 'button', title: `Sign ${field.name}`, 'aria-label': `Sign here (${field.name})`, onclick: () => this.signField(field) },
+      const box = h('button.sign-field', { type: 'button', inert: this.toolInUse, title: `Sign ${field.name}`, 'aria-label': `Sign here (${field.name})`, onclick: () => this.signField(field) },
         icon('sign', 16), h('span', 'Sign here'));
       Object.assign(box.style, { left: `${field.rect.x * 100}%`, top: `${field.rect.y * 100}%`, width: `${field.rect.width * 100}%`, height: `${field.rect.height * 100}%` });
       layer.after(box);
@@ -2403,7 +2421,7 @@ export class Reader {
 
   /** A signature field: the chosen signature is stamped to fit its box (the field itself stays an unsigned field). */
   private signField(field: FieldInfo): void {
-    if (this.busy || this.ink || this.placement || this.textTool) return;
+    if (this.busy || this.toolInUse) return;
     const { session } = this;
     void signatureDialog(async (signature) => {
       if (session !== this.session) return;
@@ -2785,6 +2803,7 @@ export class Reader {
         const turned = width > height;
         await (await renderPage(this.doc, index, canvas, turned ? height : width, 2.5, undefined, turned ? 270 : 0)).promise;
         const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+        emptyCanvas(canvas);
         if (!blob) continue;
         const url = URL.createObjectURL(blob);
         urls.push(url);

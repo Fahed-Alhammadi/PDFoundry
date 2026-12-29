@@ -12,6 +12,11 @@ export async function toPng(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+/** Gives a canvas's memory back at once: some web views keep it long after the last use. */
+export function emptyCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = canvas.height = 0;
+}
+
 export function pngUrl(png: Uint8Array): string {
   return URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' }));
 }

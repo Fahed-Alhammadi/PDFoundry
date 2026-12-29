@@ -151,10 +151,16 @@ export type MenuItem = { label: string; icon?: string; swatch?: string; danger?:
 /** The button the open menu belongs to: it gets the keyboard back. */
 let menuAnchor: HTMLElement | null = null;
 
-/** A pop-up menu anchored under (or above) a button. Up, Down, Home and End move in it; Escape and Tab close it. */
+/**
+ * A pop-up menu anchored under (or above) a button. Up, Down, Home and End move in it; Escape, Tab and a second click
+ * on the button close it.
+ */
 export function showMenu(anchor: HTMLElement, items: MenuItem[]): void {
-  closeMenu();
+  const open = !!document.querySelector('.menu') && menuAnchor === anchor;
+  closeMenu(open);
+  if (open) return;
   menuAnchor = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
   const menu = h('div.menu', { role: 'menu' });
   for (const item of items) {
     if (item === 'separator') {
@@ -190,7 +196,8 @@ function swatchDot(colour: string): HTMLElement {
 }
 
 function outside(e: Event): void {
-  if (!(e.target as HTMLElement).closest('.menu')) closeMenu();
+  // (The menu's own button closes it with the click that follows, or that click would open it again.)
+  if (!(e.target as HTMLElement).closest('.menu') && !menuAnchor?.contains(e.target as Node)) closeMenu();
 }
 function menuKey(e: KeyboardEvent): void {
   if (e.key === 'Tab' || !document.querySelector('.menu')) return closeMenu(e.key === 'Tab');
@@ -206,6 +213,7 @@ function menuKey(e: KeyboardEvent): void {
 /** `keyboard`: the button the menu belongs to gets the keyboard back (not after a click somewhere else). */
 export function closeMenu(keyboard = false): void {
   document.querySelector('.menu')?.remove();
+  if (menuAnchor?.hasAttribute('aria-expanded')) menuAnchor.setAttribute('aria-expanded', 'false');
   document.removeEventListener('pointerdown', outside, true);
   document.removeEventListener('keydown', menuKey, true);
   if (keyboard) menuAnchor?.focus({ preventScroll: true });

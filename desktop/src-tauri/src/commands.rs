@@ -382,7 +382,7 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
         }
         // Development only: a picture of the window, and the end of the self-test (dev.rs).
         #[cfg(debug_assertions)]
-        "devCapture" | "devDone" | "devMenu" => {
+        "devCapture" | "devDone" | "devEdited" | "devMenu" | "devStay" | "devStep" => {
             crate::dev::call(&app, &name, &args).unwrap_or_else(|| Err(not_yet(&name)))
         }
         _ => Err(not_yet(&name)),

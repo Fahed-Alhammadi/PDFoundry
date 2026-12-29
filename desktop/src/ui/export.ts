@@ -2,6 +2,7 @@
 // picks. Names that are taken ask once: Replace, Keep Both or Cancel (as Split does). The source is only read.
 import { api, title } from './api.ts';
 import { button, choose, dialog, h, message, toast } from './dom.ts';
+import { emptyCanvas } from './images.ts';
 import { folderName } from './extract.ts';
 import { unlockSource } from './protect.ts';
 import { openPdf, renderPage } from './pdfview.ts';
@@ -25,6 +26,7 @@ async function picture(doc: Awaited<ReturnType<typeof openPdf>>, index: number, 
   const canvas = document.createElement('canvas');
   await (await renderPage(doc, index, canvas, pixelSize(size, dpi).width, 1)).promise;
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, format === 'png' ? 'image/png' : 'image/jpeg', 0.9));
+  emptyCanvas(canvas);
   if (!blob) throw new Error('A page could not be drawn.');
   return new Uint8Array(await blob.arrayBuffer());
 }

@@ -170,12 +170,26 @@ pub fn dev_read(path: String) -> Result<Response, String> {
     fs::read(path).map(Response::new).map_err(|e| e.to_string())
 }
 
-/// The `call` names of this module: `devCapture` name, `devMenu` (what the menu bar shows), `devDone` result.
+/// The `call` names of this module: `devCapture` name, `devMenu` (what the menu bar shows), `devStay` (the window is let
+/// go without saving and then stays, as when an update can't be installed), `devEdited` (does the app side know of
+/// unsaved changes), `devStep` name (how far the self-test is, beside its result), `devDone` result.
 pub fn call<R: Runtime>(app: &AppHandle<R>, name: &str, args: &Value) -> Option<Result<Value, String>> {
     let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
     match name {
         "devCapture" => Some(capture_to_file(app, arg(0).as_str().unwrap_or("")).map(|_| Value::Null)),
         "devMenu" => Some(Ok(crate::menu::describe(app))),
+        "devStay" => {
+            window::close_now(&app.state::<AppState>());
+            window::stay(app);
+            Some(Ok(Value::Null))
+        }
+        "devEdited" => Some(Ok(json!(app.state::<AppState>().document().edited))),
+        "devStep" => {
+            if let Some(result) = env_path("PDFOUNDRY_SELFTEST") {
+                let _ = fs::write(result.with_extension("step"), arg(0).as_str().unwrap_or(""));
+            }
+            Some(Ok(Value::Null))
+        }
         "devDone" => {
             done(app, arg(0));
             Some(Ok(Value::Null))

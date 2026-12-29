@@ -1,8 +1,10 @@
 // Document Info: what the document says about itself (its Info dictionary). Title, Author, Subject and Keywords can
-// be changed; an empty one is removed. Every other key, and the XMP metadata stream, is kept as it is.
+// be changed; an empty one is removed. The same facts in the XMP metadata follow (xmp.ts). Every other key, and the rest
+// of the metadata, is kept as it is.
 import { PDFDict, PDFHexString, PDFName, PDFString } from '@cantoo/pdf-lib';
 import type { PDFDocument } from '@cantoo/pdf-lib';
-import { open, save } from './pdf.ts';
+import { changeMetadata, open, save } from './pdf.ts';
+import { updateXmp } from './xmp.ts';
 
 export type EditableInfo = { title: string; author: string; subject: string; keywords: string };
 export type DocumentInfo = EditableInfo & { creator: string; producer: string; created: Date | null; modified: Date | null };
@@ -45,7 +47,8 @@ export async function setDocumentInfo(bytes: Uint8Array, change: EditableInfo): 
   const doc = await open(bytes);
   let dict = infoDict(doc);
   const wanted = (Object.keys(KEYS) as (keyof EditableInfo)[]).map((k) => [KEYS[k], (change[k] ?? '').replace(/[\r\n]+/g, ' ').trim()] as const);
-  if (wanted.every(([key, value]) => text(dict, key) === value)) return bytes;
+  const before = Object.fromEntries(wanted.map(([key]) => [key, text(dict, key)]));
+  if (wanted.every(([key, value]) => before[key] === value)) return bytes;
   if (!dict) {
     dict = doc.context.obj({}) as PDFDict;
     doc.context.trailerInfo.Info = doc.context.register(dict);
@@ -54,5 +57,8 @@ export async function setDocumentInfo(bytes: Uint8Array, change: EditableInfo): 
     if (value) dict.set(PDFName.of(key), PDFHexString.fromText(value));
     else dict.delete(PDFName.of(key));
   }
+  // Only what was changed: the metadata may say more than the Info dictionary (several authors, other languages).
+  const changed = Object.fromEntries(wanted.flatMap(([key, value], i) => (before[key] === value ? [] : [[Object.keys(KEYS)[i], value]])));
+  changeMetadata(doc, (xmp) => updateXmp(xmp, changed));
   return save(doc);
 }

@@ -799,6 +799,13 @@ function copyDictWithin(doc: PDFDocument, value: PDFDict, copies: Map<PDFRef, PD
   return dict;
 }
 
+/** Checkboxes and radio buttons with a list of answers, one for each of their `boxes`: one more box stands for the same as box `at`. */
+function addAnswer(field: PDFDict, at: number, boxes: number): void {
+  const list = field.lookup(N('Opt'));
+  const answers = list instanceof PDFArray ? list.asArray() : list ? [list] : [];
+  if (at >= 0 && answers.length === boxes) field.set(N('Opt'), field.context.obj([...answers, answers[at]]));
+}
+
 /** Makes `copy` (the copied box) a second box of the field that `widget` shows. */
 function addBox(doc: PDFDocument, widgetRef: PDFRef, widget: PDFDict, copyRef: PDFRef, copy: PDFDict): void {
   const { context, catalog } = doc;
@@ -825,7 +832,9 @@ function addBox(doc: PDFDocument, widgetRef: PDFRef, widget: PDFDict, copyRef: P
 
   if (!own) {
     const kids = (parent as PDFDict).lookup(N('Kids'));
-    if (kids instanceof PDFArray) kids.push(copyRef);
+    if (!(kids instanceof PDFArray)) return;
+    if (type === N('Btn')) addAnswer(parent as PDFDict, kids.asArray().indexOf(widgetRef), kids.size());
+    kids.push(copyRef);
     return;
   }
   const siblings = parent instanceof PDFDict ? parent.lookup(N('Kids')) : fields;
@@ -839,6 +848,7 @@ function addBox(doc: PDFDocument, widgetRef: PDFRef, widget: PDFDict, copyRef: P
     widget.delete(key);
     copy.delete(key);
   }
+  if (type === N('Btn')) addAnswer(field, 0, 1);
   field.set(N('Kids'), context.obj([widgetRef, copyRef]));
   widget.set(N('Parent'), fieldRef);
   copy.set(N('Parent'), fieldRef);

@@ -165,7 +165,7 @@ fn install_update(app: &AppHandle, api: &tauri::CloseRequestApi) {
         Ok(()) => restart(app),
         Err(e) => {
             eprintln!("pdfoundry: the update could not be installed: {e}");
-            app.state::<AppState>().clear_closing();
+            window::stay(app);
         }
     }
 }

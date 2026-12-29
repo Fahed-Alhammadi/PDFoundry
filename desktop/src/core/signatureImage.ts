@@ -50,22 +50,33 @@ export function paperLevel(data: Uint8ClampedArray, width: number, height: numbe
   return Math.max(MIN_PAPER, level);
 }
 
+/** The picture laid on white paper, opaque: what is see-through is paper, whatever colour is stored under it. */
+function onWhite(data: Uint8ClampedArray): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(data.length).fill(255);
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3] / 255;
+    for (let c = i; c < i + 3; c++) out[c] = Math.round(data[c] * alpha + 255 * (1 - alpha));
+  }
+  return out;
+}
+
 /**
- * Makes the paper transparent. Each pixel's alpha follows its darkness against the paper (0 up to PAPER_DARKNESS,
- * 255 from INK_DARKNESS, linear in between), times its own alpha, and an alpha below MIN_ALPHA becomes 0. Its colour
- * keeps its hue with the paper's tint taken out (`c * 255 / paper`), so blue ink stays blue and grey paper leaves no
- * grey halo. Returns a new buffer.
+ * Makes the paper transparent, once the picture is laid on white (`onWhite`). Each pixel's alpha follows its darkness
+ * against the paper (0 up to PAPER_DARKNESS, 255 from INK_DARKNESS, linear in between), and an alpha below MIN_ALPHA
+ * becomes 0. Its colour keeps its hue with the paper's tint taken out (`c * 255 / paper`), so blue ink stays blue and
+ * grey paper leaves no grey halo. Returns a new buffer.
  */
-export function removeBackground(data: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
+export function removeBackground(picture: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
+  const data = onWhite(picture);
   const paper = paperLevel(data, width, height);
   const out = new Uint8ClampedArray(width * height * 4);
   const lift = 255 / paper;
   const ramp = INK_DARKNESS - PAPER_DARKNESS;
   for (let i = 0; i < width * height * 4; i += 4) {
-    const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+    const r = data[i], g = data[i + 1], b = data[i + 2];
     const darkness = paper - luminance(r, g, b);
     const coverage = darkness <= PAPER_DARKNESS ? 0 : darkness >= INK_DARKNESS ? 1 : (darkness - PAPER_DARKNESS) / ramp;
-    const alpha = Math.round(coverage * a);
+    const alpha = Math.round(coverage * 255);
     if (alpha < MIN_ALPHA) continue; // transparent (and black, as a canvas keeps it)
     out[i] = Math.min(255, Math.round(r * lift));
     out[i + 1] = Math.min(255, Math.round(g * lift));

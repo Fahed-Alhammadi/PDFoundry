@@ -67,17 +67,21 @@ function metadata(doc: PDFDocument): { ref: PDFObject; text: string } | null {
   }
 }
 
-/** Takes out the claim to follow PDF/A, which no protected file may make. The rest of the metadata stays. */
-function dropArchivalClaim(doc: PDFDocument): void {
+/** Changes the text of the XMP metadata. A document without any, or with metadata that can't be read, stays as it is. */
+export function changeMetadata(doc: PDFDocument, change: (text: string) => string): void {
   const found = metadata(doc);
-  if (!found) return;
-  const text = found.text
-    .replace(/\s+pdfaid:\w+\s*=\s*(?:"[^"]*"|'[^']*')/g, '')
-    .replace(/<pdfaid:(\w+)(?:\s[^>]*)?>[\s\S]*?<\/pdfaid:\1\s*>/g, '');
-  if (text === found.text) return;
+  const text = found && change(found.text);
+  if (!found || text === null || text === found.text) return;
   const stream = doc.context.stream(new TextEncoder().encode(text), { Type: 'Metadata', Subtype: 'XML' });
   if (found.ref instanceof PDFRef) doc.context.assign(found.ref, stream);
   else doc.catalog.set(PDFName.of('Metadata'), doc.context.register(stream));
+}
+
+/** Takes out the claim to follow PDF/A, which no protected file may make. The rest of the metadata stays. */
+function dropArchivalClaim(doc: PDFDocument): void {
+  changeMetadata(doc, (text) => text
+    .replace(/\s+pdfaid:\w+\s*=\s*(?:"[^"]*"|'[^']*')/g, '')
+    .replace(/<pdfaid:(\w+)(?:\s[^>]*)?>[\s\S]*?<\/pdfaid:\1\s*>/g, ''));
 }
 
 export function check(doc: PDFDocument, pages: number[]): number[] {
@@ -873,7 +877,8 @@ function checkBox(field: PDFCheckBox, value: string): void {
   const widgets = field.acroField.getWidgets();
   const states = widgets.map((widget) => widget.getOnValue());
   const exports = field.acroField.getExportValues() ?? [];
-  let at = exports.length === widgets.length ? exports.findIndex((e) => e.decodeText() === value) : -1;
+  // (Files from before version 3.1.3 can have more boxes than answers: those of the copies of a page.)
+  let at = exports.length <= widgets.length ? exports.findIndex((e) => e.decodeText() === value) : -1;
   if (at < 0) at = states.findIndex((state) => state?.decodeText() === value);
   const chosen = states[at];
   if (!chosen) return value === 'false' ? field.uncheck() : field.check(); // no box is called that: just on or off

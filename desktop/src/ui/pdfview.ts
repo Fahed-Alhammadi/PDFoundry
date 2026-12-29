@@ -36,13 +36,17 @@ export async function openPdf(bytes: Uint8Array, password?: (wrong: boolean) => 
       else update(answer);
     });
   };
+  let doc: PDFDocumentProxy;
   try {
-    return await task.promise;
+    doc = await task.promise;
   } catch (e) {
     const name = (e as { name?: string })?.name;
     if (name === 'PasswordException' || /destroyed|password/i.test(String((e as Error)?.message))) throw new PasswordNeeded('This PDF needs its password.');
     throw new Error('This file is not a PDF that PDFoundry can read.');
   }
+  if (doc.numPages) return doc;
+  void task.destroy();
+  throw new Error('This PDF has no pages, so there is nothing to show.');
 }
 
 /** Every page's size in points, as displayed (after rotation). */

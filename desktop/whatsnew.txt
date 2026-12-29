@@ -1,4 +1,9 @@
-PDFoundry 3.1.2 for Mac, Windows and Linux:
+PDFoundry 3.1.3 for Mac, Windows and Linux:
+• Check redacted files you shared: pictures and drawings of a redacted page could stay hidden in the file, and so could bookmark titles and hidden document information. If that matters, redact the original again.
+• Make Searchable: numbers in Arabic text can now be found and copied. Files you made searchable before keep the wrong numbers: do it again from the original.
+Bug fixes and performance improvements.
+
+From 3.1.2:
 • Print asks about redaction boxes that are not applied yet. Before, the text under them was printed. If you printed such a document, check the copies.
 • Mac: Quit from the Dock, logging out and shutting down now ask about unsaved changes. Before, they closed the app without asking.
 • Mac: “Restart to update” no longer leaves a second icon in the Dock. This update is still started by the old version, so you may see it one last time: quit PDFoundry and open it from your own icon.

@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use serde_json::{json, Value};
-use tauri::{LogicalPosition, LogicalSize, Monitor, PhysicalPosition, Position, Runtime, WebviewWindow};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, Monitor, PhysicalPosition, Position, Runtime, WebviewWindow,
+};
 
-use crate::commands::{AppState, Fifo, Job, OpenDocument};
+use crate::commands::{send, AppState, Fifo, Job, OpenDocument};
 use crate::store::{resolve, Place, Store};
 
 /// The title bar: the open document's name (with "(edited)" where the system shows no edited mark), then the app.
@@ -27,11 +29,12 @@ fn file_name(file: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The window's size on the first start, without the frame.
-pub const SIZE: (f64, f64) = (1100.0, 760.0);
+/// The window's size on the first start, without the frame: wide enough for the names of all Markup tools, also while
+/// Apply is beside them (the self-test measures it).
+pub const SIZE: (f64, f64) = (1180.0, 760.0);
 
-/// A screen, or the window on it: left, top, width, height.
-type Area = (f64, f64, f64, f64);
+/// A screen: left, top, width and height in the coordinates places are kept in, and how many of them make one point.
+type Area = (f64, f64, f64, f64, f64);
 
 /// Places are kept in the coordinates that mean the same on every screen: points on macOS, pixels elsewhere.
 fn position(at: &PhysicalPosition<i32>, scale: f64) -> (f64, f64) {
@@ -47,14 +50,16 @@ fn area(screen: &Monitor) -> Area {
         1.0
     };
     let size = screen.size();
-    (x, y, f64::from(size.width) / scale, f64::from(size.height) / scale)
+    let (width, height) = (f64::from(size.width) / scale, f64::from(size.height) / scale);
+    (x, y, width, height, screen.scale_factor() / scale)
 }
 
-/// Can the window be seen and moved there: is enough of its top edge on one of the screens?
+/// Can the window be seen and moved there: is enough of its top edge on one of the screens? (A window's size is kept in
+/// points on every system.)
 pub fn reachable(place: &Place, screens: &[Area]) -> bool {
-    screens.iter().any(|&(x, y, width, height)| {
-        let across = (place.x + place.width).min(x + width) - place.x.max(x);
-        across >= 120.0 && place.y >= y - 10.0 && place.y <= y + height - 60.0
+    screens.iter().any(|&(x, y, width, height, point)| {
+        let across = (place.x + place.width * point).min(x + width) - place.x.max(x);
+        across >= 120.0 * point && place.y >= y - 10.0 * point && place.y <= y + height - 60.0 * point
     })
 }
 
@@ -278,6 +283,13 @@ pub fn close_now(state: &AppState) {
         document.redactions = 0;
     }
     state.set_closing();
+}
+
+/// The window was let go (`close_now`) and stays after all: the update could not be installed. The next close asks again,
+/// and the window reports once more what is not saved in it, so it is asked about and kept for a crash as before.
+pub fn stay<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<AppState>().clear_closing();
+    send(app, "stayed", Value::Null);
 }
 
 /// Where the window may go: only its own pages, served by the app (Electron's `will-navigate` guard). The app's

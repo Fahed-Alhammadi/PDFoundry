@@ -254,6 +254,26 @@ test('Compress leaves a picture alone whose pixels are stored as differences, ho
   }
 });
 
+test('Compress leaves a picture alone whose mask gives colours to leave out, or whose soft mask was mixed with a backdrop', async () => {
+  // A colour-key /Mask as a list or by reference; an SMask with /Matte (its picture's pixels must stay as they are).
+  for (const [form, expected] of [['none', 1], ['list', 0], ['reference', 0], ['soft', 1], ['matte', 0]] as const) {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 300]);
+    const [w, h] = [200, 200];
+    const colours = doc.context.obj([0, 5, 0, 5, 0, 5]);
+    const soft = () => doc.context.register(doc.context.flateStream(new Uint8Array(w * h).fill(200), {
+      Type: 'XObject', Subtype: 'Image', Width: w, Height: h, ColorSpace: 'DeviceGray', BitsPerComponent: 8, ...(form === 'matte' ? { Matte: [0, 0, 0] } : {}),
+    }));
+    page.node.setXObject(PDFName.of('Im1'), doc.context.register(doc.context.flateStream(randomBytes(w * h * 3), {
+      Type: 'XObject', Subtype: 'Image', Width: w, Height: h, ColorSpace: 'DeviceRGB', BitsPerComponent: 8,
+      ...(form === 'list' ? { Mask: colours } : form === 'reference' ? { Mask: doc.context.register(colours) } : form === 'none' ? {} : { SMask: soft() }),
+    } as never)));
+    let asked = 0;
+    await compress(await doc.save(), 'smallest', async () => { asked++; return null; });
+    assert.equal(asked, expected, form);
+  }
+});
+
 test('a very long name is cut, never what tells the files apart', () => {
   for (const base of ['x'.repeat(200), `${'x'.repeat(111)}😀😀😀`]) {
     const names = exportNames(base, Array.from({ length: 12 }, (_, i) => i), 12, 'png').map((n) => n.replace(/\.png$/, ''));
