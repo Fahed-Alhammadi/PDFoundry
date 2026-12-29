@@ -2,8 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { PDFDocument, PDFName, StandardFonts, degrees } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, PDFStream, StandardFonts, degrees } from '@cantoo/pdf-lib';
 import { displayedSize, userPoint } from '../src/core/geometry.ts';
+import { streamText } from './helpers.ts';
 import * as pdf from '../src/core/pdf.ts';
 
 /** A PDF whose pages are 100, 200, 300… points wide, so every page can be told apart after an operation. */
@@ -159,4 +160,39 @@ test('a crop box larger than the page counts only as far as the page goes, as it
   assert.deepEqual(displayedSize(page), { width: 400, height: 400 }, 'nothing of it on the page: the whole page');
   page.node.set(PDFName.of('CropBox'), doc.context.obj([100, 50, 300, 250]));
   assert.deepEqual(userPoint(page, { x: 0, y: 1 }), [100, 50]);
+});
+
+/** A page that says it follows PDF/A, the way the claim is written (`pdfaid` as attributes or as elements). */
+async function archival(part: number, level: string, elements = false): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.addPage([300, 400]);
+  const claim = elements
+    ? `<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/"><pdfaid:part>${part}</pdfaid:part><pdfaid:conformance>${level}</pdfaid:conformance></rdf:Description>`
+    : `<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/" pdfaid:part="${part}" pdfaid:conformance="${level}"/>`;
+  const xmp = `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">`
+    + `<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Zoë</dc:creator></rdf:Description>${claim}</rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
+  doc.catalog.set(PDFName.of('Metadata'), doc.context.register(doc.context.stream(Buffer.from(xmp, 'utf8'), { Type: 'Metadata', Subtype: 'XML' })));
+  return doc.save({ useObjectStreams: false });
+}
+
+test('a PDF/A-1 file can be changed, and is saved without the object streams it forbids', async () => {
+  for (const elements of [false, true]) {
+    const out = await pdf.rotatePages(await archival(1, 'B', elements), [0], 90);
+    assert.equal((await PDFDocument.load(out)).getPage(0).getRotation().angle, 90);
+    assert.doesNotMatch(Buffer.from(out).toString('latin1'), /\/ObjStm|\/XRef/);
+  }
+  assert.match(Buffer.from(await pdf.rotatePages(await archival(2, 'B'), [0], 90)).toString('latin1'), /\/ObjStm/, 'other files stay small');
+});
+
+test('a PDF/A file can get a password; it no longer says it is PDF/A, and its other metadata stays', async () => {
+  for (const [part, level] of [[1, 'B'], [2, 'B'], [3, 'U']] as const) {
+    for (const elements of [false, true]) {
+      const open = (await pdf.unlock(await pdf.protect(await archival(part, level, elements), 'pw'), 'pw'))!;
+      const doc = await PDFDocument.load(open.bytes, { updateMetadata: false });
+      const xmp = streamText(doc.catalog.lookup(PDFName.of('Metadata'), PDFStream));
+      assert.doesNotMatch(xmp, /pdfaid:(part|conformance)/);
+      assert.match(Buffer.from(xmp, 'latin1').toString('utf8'), /<dc:creator>Zoë<\/dc:creator>/);
+      await pdf.protect(await pdf.rotatePages(open.bytes, [0], 90), 'pw');
+    }
+  }
 });

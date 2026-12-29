@@ -405,6 +405,7 @@ async function interfaceTest(checks: { name: string; pass: boolean; detail?: str
   await overlapTest(check, app);
   await unusualOrderTest(check, app);
   await typedTextTest(check, app);
+  await turnedAndArabicTest(check, app);
   await longListsTest(check, app);
   await photoTest(check);
   await readingTest(check, app);
@@ -498,6 +499,7 @@ async function menuTest(check: Check, app: App, info: AppInfo): Promise<void> {
   await until(() => findButton(app.settings.el, 'Clear list')?.disabled === false, 'Clear list');
   clickButton(app.settings.el, 'Clear list');
   await until(() => findButton(app.settings.el, 'Clear list')?.disabled === true, 'the empty list');
+  await until(() => !app.library.el.querySelector('.card'), 'Recent without its cards');
   const cleared = !(await api.recent()).length && !(await dev.menu()).recent.length;
   await wait(2600); // the time after which unsaved changes are kept for a crash
   const kept = (await api.recoveries()).some((r) => r.path === file);
@@ -2915,6 +2917,70 @@ async function typedTextTest(check: Check, app: App): Promise<void> {
   await until(() => !!sheet(), 'the save question');
   clickButton(sheet()!, 'Don’t Save');
   await closing;
+}
+
+/** Text that reads upright on a page stored on its side, and choices in Arabic. */
+async function turnedAndArabicTest(check: Check, app: App): Promise<void> {
+  const { reader } = app;
+  const dock = document.querySelector('.dock')!;
+  const leave = async () => {
+    const closing = reader.close();
+    await until(() => !!document.querySelector('.dialog'), 'the save question');
+    clickButton(document.querySelector('.dialog')!, 'Don’t Save');
+    await closing;
+  };
+  const isRed = (c: ArrayLike<number>) => c[0] > 150 && c[1] < 120;
+
+  const sideways = await PDFDocument.create();
+  const page = sideways.addPage([400, 600]);
+  page.setRotation(degrees(90));
+  page.drawText('Upright', { x: 200, y: 150, size: 40, rotate: degrees(90), font: await sideways.embedFont(StandardFonts.Helvetica) });
+  await reader.open(await dev.create('Stored sideways', await sideways.save()));
+  const span = () => [...document.querySelectorAll<HTMLElement>('.reader .textLayer span')].find((s) => s.textContent === 'Upright');
+  await until(() => !!span(), 'the text of the turned page');
+  const box = span()!.getBoundingClientRect();
+  reader.setMode('markup');
+  const range = document.createRange();
+  range.selectNodeContents(span()!);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  let before = reader.data;
+  clickButton(dock, 'Underline');
+  await until(() => reader.data !== before, 'the underline');
+  const px = await pixels(reader.data, 0);
+  const [{ rect: word }] = await pdf.marks(reader.data, 0); // the letters' own box, a little taller than the line's
+  const along = [0.1, 0.3, 0.5, 0.7, 0.9].map((fx) => isRed(px.at(word.x + word.width * fx, word.y + word.height * 0.92)));
+  const above = [0.1, 0.5, 0.9].map((fx) => isRed(px.at(word.x + word.width * fx, word.y + word.height * 0.1)));
+  check('text that reads upright on a turned page is underlined along its foot', box.width > box.height && along.every(Boolean) && !above.some(Boolean), JSON.stringify({ word, along, above }));
+  await leave();
+
+  const doc = await PDFDocument.create();
+  const fields = doc.addPage([600, 400]);
+  const [red, green] = ['أحمر', 'أخضر'];
+  const drop = doc.getForm().createDropdown('colour');
+  drop.addToPage(fields, { x: 50, y: 300, width: 200, height: 28 });
+  drop.setOptions([red, green]);
+  const list = doc.getForm().createOptionList('list');
+  list.addToPage(fields, { x: 50, y: 100, width: 200, height: 80 });
+  list.setOptions([red, green]);
+  await reader.open(await dev.create('Arabic choices', await doc.save({ updateFieldAppearances: false })));
+  const inputs = () => [...document.querySelectorAll<HTMLSelectElement>('.reader .annotationLayer select')];
+  await until(() => inputs().length === 2, 'the choices');
+  for (const at of [0, 1]) {
+    before = reader.data;
+    const input = inputs()[at];
+    input.value = [...input.options].find((o) => o.text === green)!.value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => reader.data !== before, 'the choice');
+    await reader.settle();
+  }
+  const filled = (await PDFDocument.load(reader.data)).getForm();
+  const values = [filled.getDropdown('colour').getSelected(), filled.getOptionList('list').getSelected()];
+  const shown = await pixels(reader.data, 0);
+  const ink = [{ x: 50 / 600, y: 72 / 400, width: 200 / 600, height: 28 / 400 }, { x: 50 / 600, y: 220 / 400, width: 200 / 600, height: 80 / 400 }].map((r) => darkCount(shown, r));
+  check('Arabic choices are saved and drawn', JSON.stringify(values) === JSON.stringify([[green], [green]]) && ink.every((n) => n > 3), JSON.stringify({ values, ink }));
+  await leave();
 }
 
 /** Dialogs with long lists: all of the dialog stays inside the window. */

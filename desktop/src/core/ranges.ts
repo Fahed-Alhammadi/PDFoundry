@@ -30,13 +30,26 @@ export function parseRanges(text: string, pageCount: number): Ranges {
   return { parts };
 }
 
+/** The longest name a file gets, as `clean_name` in store.rs cuts it. */
+const MAX_NAME = 120;
+
+/** "<name><ending>" for one of several files: a very long name is cut, never the ending that tells them apart. */
+export function numberedName(base: string, ending: string): string {
+  let short = base;
+  if (base.length + ending.length > MAX_NAME) {
+    short = base.slice(0, MAX_NAME - ending.length);
+    if (/[\uD800-\uDBFF]$/.test(short)) short = short.slice(0, -1); // not half an emoji
+  }
+  return `${short.trimEnd()}${ending}`;
+}
+
 /**
  * Export as Images: "<name> page 1.png" … for the chosen pages (0-based). With more than 9 pages in the document the
  * numbers are padded to the width of the page count ("page 01"), so the files sort in page order.
  */
 export function exportNames(base: string, pages: number[], pageCount: number, extension: 'png' | 'jpg'): string[] {
   const width = pageCount > 9 ? String(pageCount).length : 1;
-  return pages.map((p) => `${base} page ${String(p + 1).padStart(width, '0')}.${extension}`);
+  return pages.map((p) => `${numberedName(base, ` page ${String(p + 1).padStart(width, '0')}`)}.${extension}`);
 }
 
 /** A page's picture size in pixels at `dpi` dots per inch (`size` in points, 72 to the inch). */

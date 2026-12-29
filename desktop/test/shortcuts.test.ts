@@ -26,3 +26,10 @@ test('every key the menu uses on Windows is known', () => {
     assert.ok(/^[A-Z0-9]$/.test(key) || shortcutOf([['it', key]], press({ ',': 188, '-': 189, '=': 187, PageUp: 33, PageDown: 34, F11: 122 }[key] ?? -1)), name);
   }
 });
+
+test('zooming also works with Shift, as "+" is typed on many keyboards, and on the number pad', () => {
+  const menu: Shortcut[] = [['zoomIn', 'CmdOrCtrl+='], ['zoomOut', 'CmdOrCtrl+-'], ['zoomFit', 'CmdOrCtrl+0']];
+  assert.equal(shortcutOf(menu, press(187, 'CS')), 'zoomIn');
+  assert.deepEqual([107, 109, 96].map((code) => shortcutOf(menu, press(code, 'C'))), ['zoomIn', 'zoomOut', 'zoomFit']);
+  for (const [code, held] of [[187, ''], [187, 'S'], [187, 'CA'], [189, 'CS'], [107, '']] as const) assert.equal(shortcutOf(menu, press(code, held)), null, `${code} ${held}`);
+});

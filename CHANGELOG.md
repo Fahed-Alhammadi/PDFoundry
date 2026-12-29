@@ -2,6 +2,39 @@
 
 PDFoundry ships three apps with their own version numbers: iPhone and iPad (iOS), Android, and desktop (macOS, Windows and Linux). Newest first.
 
+## Unreleased
+
+**Check redacted files you shared (all apps):** Redact made the page a picture, as it should, but parts of the file around it could still give something away. Bookmarks kept their titles, which often repeat a heading of the page, and hidden document information stayed. On the computer it was worse: when several pages share one list of pictures and drawings, as in many PDFs, the redacted page's pictures and drawings could stay hidden in the file. On iPhone and iPad, the edges that a crop hides stayed in the picture and showed again after Reset Crop. If you shared a redacted file and that matters, redact the original again with the new version.
+
+All apps
+
+- **Redact:** a bookmark to a redacted page is now called "Page 5", after the page's number, and still leads there.
+
+iPhone and iPad
+
+- **Redact** leaves out what the crop hides.
+- **Compress** no longer damages pictures that are stored in one unusual way.
+
+Android
+
+- **Make Searchable:** Arabic text, and numbers in it, can now be found and copied correctly, and no word is left out. A file you made searchable before keeps its wrong text: do it again from the original.
+- **Redact** also removes hidden document information, the names of layers only that page used, and the choices of form buttons on it.
+- **Export as Images:** Cancel also works while the pictures are being saved in a folder.
+- **Make Searchable** and **Compress** say when there is not enough memory instead of closing the app.
+
+Mac, Windows and Linux
+
+- **Redact** leaves nothing of the page in the file: no shared pictures or drawings, form fields, replies' comments, layer names or hidden document information.
+- Deleting a signature or text you placed also removes the hidden outline of its letters. A file saved before keeps it.
+- **Split** and **Export as Images** with a very long file name: the files no longer replace each other.
+- PDF/A files, as used for archives, can be changed and protected with a password. A protected file no longer says it is PDF/A.
+- **Make Searchable:** numbers in Arabic text can now be found and copied correctly. A file you made searchable before keeps its wrong numbers: do it again from the original. The text recognition also frees its memory when it is done.
+- **Underline** and **Strikethrough** follow the text on pages that are stored on their side.
+- Choices in Arabic and other scripts show in form lists instead of question marks.
+- After a crash, unsaved changes can also be recovered when the file itself was damaged: they are saved as a new file.
+- **Clear list** in Settings also empties the Recent page at once.
+- Windows: zooming in works with Ctrl and + on every keyboard, and with the number pad.
+
 ## Android 1.4.2 (2026-12-25)
 
 - **Android 8:** one password-protected or damaged PDF no longer keeps all other documents from opening.

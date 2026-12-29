@@ -31,6 +31,25 @@ export async function pagesWithoutText(doc: TextSource): Promise<number[]> {
 
 const RTL = /[֐-ࣿﭐ-﷿ﹰ-﻾]/;
 
+/** Read from left to right also inside Arabic or Hebrew: numbers with their separators, and Latin words. */
+const LTR_RUN = /\p{Nd}+(?:[.,:/٫٬\-+]\p{Nd}+)*|\p{Script=Latin}+/gu;
+
+/**
+ * A word's characters in the order they are seen, from left to right. Right-to-left words are written like this (as
+ * PDF writers lay out Arabic), and readers turn them back into reading order when text is searched or copied.
+ */
+export function visualOrder(text: string): string[] {
+  if (!RTL.test(text)) return Array.from(text);
+  const runs: string[][] = [];
+  let at = 0;
+  for (const run of text.matchAll(LTR_RUN)) {
+    runs.push(Array.from(text.slice(at, run.index)).reverse(), Array.from(run[0]));
+    at = run.index + run[0].length;
+  }
+  runs.push(Array.from(text.slice(at)).reverse());
+  return runs.reverse().flat();
+}
+
 /** Every glyph of the glyphless font is half an em wide. */
 const ADVANCE = 0.5;
 
@@ -89,9 +108,7 @@ export async function addInvisibleText(bytes: Uint8Array, pageIndex: number, wor
   const [cos, sin] = [Math.round(Math.cos(angle)), Math.round(Math.sin(angle))];
   const ops: PDFOperator[] = [pushGraphicsState(), beginText(), setTextRenderingMode(TextRenderingMode.Invisible)];
   for (const word of chosen) {
-    // Right-to-left words are written in the order they are seen (as PDF writers lay out Arabic), which readers
-    // turn back into reading order when text is searched or copied.
-    const glyphs = RTL.test(word.text) ? Array.from(word.text).reverse() : Array.from(word.text);
+    const glyphs = visualOrder(word.text);
     const height = word.box.height * size.height;
     const width = word.box.width * size.width;
     // The baseline along the foot of the box, the text as tall as the box and stretched to its width.

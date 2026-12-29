@@ -61,7 +61,7 @@ async function start(): Promise<void> {
       return reader.unsaved(file) ?? (await api.read(file));
     },
   });
-  const settings = new SettingsView(info);
+  const settings = new SettingsView(info, () => library.refresh());
   const tools = new ToolsView({
     library,
     openWith: async (file, tool) => {

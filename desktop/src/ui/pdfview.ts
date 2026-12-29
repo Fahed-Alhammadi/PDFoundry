@@ -85,6 +85,8 @@ export type Widget = {
   fieldType: 'Tx' | 'Btn' | 'Ch' | 'Sig';
   rect: [number, number, number, number];
   multiLine?: boolean;
+  /** A choice shown as a dropdown, not as a list. */
+  combo?: boolean;
   checkBox?: boolean;
   radioButton?: boolean;
   buttonValue?: string | null;

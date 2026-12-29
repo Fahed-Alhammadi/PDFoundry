@@ -204,3 +204,32 @@ test('marks and stamps are not moved by what a page leaves in its graphics state
     for (const a of annotations(doc)) assert.deepEqual(numbers(appearance(doc, a)!.dict, 'Matrix'), identity);
   }
 });
+
+test('lines follow the text, not the page: text that reads upright on a turned page', async () => {
+  // The page is stored on its side and shown upright, as scanners and landscape exports do. `turn` is how far the
+  // text itself is turned as it is shown.
+  const word = { x: 0.2, y: 0.4, width: 0.5, height: 0.1 };
+  for (const angle of [0, 90, 180, 270]) {
+    const source = await page(200, 400, (p) => p.setRotation(degrees(angle)));
+    const shown = (await PDFDocument.load(source)).getPage(0);
+    for (const [mark, middle] of [['underline', 0.92], ['strikethrough', 0.5]] as const) {
+      const [line] = await rectangles(await pdf.markText(source, 0, [{ ...word, turn: 0 }], mark, RED));
+      const strip = { ...word, y: word.y + word.height * (middle - 0.035), height: word.height * 0.07 };
+      near(line, pdf.userRect(shown, strip), `${mark} at ${angle}`);
+    }
+  }
+});
+
+test('lines and corners follow text turned each way on an upright page', async () => {
+  const source = await page(200, 400);
+  const box = { x: 0.25, y: 0.25, width: 0.5, height: 0.25 }; // the page's x 50…150, y 200…300
+  // Where the foot of the text is: below, left, above, right.
+  const feet: Box[] = [{ x: 50, y: 204.5, width: 100, height: 7 }, { x: 54.5, y: 200, width: 7, height: 100 }, { x: 50, y: 288.5, width: 100, height: 7 }, { x: 138.5, y: 200, width: 7, height: 100 }];
+  // The first corner is where the text starts.
+  const starts = [[50, 300], [150, 300], [150, 200], [50, 200]];
+  for (const turn of [0, 1, 2, 3] as const) {
+    const out = await pdf.markText(source, 0, [{ ...box, turn }], 'underline', RED);
+    near((await rectangles(out))[0], feet[turn], `underline, turned ${turn}`);
+    assert.deepEqual(numbers(annotations(await PDFDocument.load(out))[0], 'QuadPoints').slice(0, 2), starts[turn], `corner, turned ${turn}`);
+  }
+});

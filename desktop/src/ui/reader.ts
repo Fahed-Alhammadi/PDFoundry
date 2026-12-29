@@ -11,7 +11,7 @@ import { SaveConflict, api, revealLabel, title } from './api.ts';
 import type { MenuState, RecoveryRecord } from './api.ts';
 import { button, choose, confirm, dialog, h, icon, iconButton, message, promptPassword, showMenu, toast, topDialog } from './dom.ts';
 import type { MenuItem } from './dom.ts';
-import { TEXT_INK, fieldTextPng, isRtl, markPng, paintStrokes, placedFromPng, textImage, toPng } from './images.ts';
+import { TEXT_INK, fieldListPng, fieldTextPng, isRtl, markPng, paintStrokes, placedFromPng, textImage, toPng } from './images.ts';
 import type { Placed, Stroke } from './images.ts';
 import { HIGHLIGHT_COLOURS, MARK_RED, SHAPE_COLOURS, SHAPE_NAMES, modeBar } from './modebar.ts';
 import type { ShapeTool, TextTool, ToolMode } from './modebar.ts';
@@ -69,6 +69,8 @@ const MARK_HINTS: Record<TextMark, string> = {
 /** `order`: the page of each stroke, in the order they were drawn. */
 type Ink = { marker: boolean; color: string; strokes: Map<number, Stroke[]>; order: number[] };
 /** `typed`: the item is typed text, `points` wide as it was made (its size follows when it is resized). */
+/** The rows of a dropdown or list as the form shows them. */
+type Choices = { list: boolean; rows: { text: string; chosen: boolean }[] };
 type Placement = { item: Placed; page: number; x: number; y: number; width: number; box: HTMLElement; typed?: TypedText; points: number };
 
 export type ReaderHost = {
@@ -448,7 +450,7 @@ export class Reader {
     try {
       const found = await api.recover(record.id);
       if (!found.missing) return await this.load(found.path, found.bytes);
-      // The file is gone: the changes can only become a new file.
+      // The file is gone or damaged: the changes can only become a new file.
       const saved = await api.saveAs(title(record.name), found.bytes);
       if (!saved) return false;
       await api.discardRecovery(record.id);
@@ -1511,13 +1513,13 @@ export class Reader {
   }
 
   /** The selected text as boxes on each page (fractions of the page), one box per line. Empty when nothing is selected. */
-  private selectedBoxes(): Map<number, PageRect[]> {
-    const found = new Map<number, PageRect[]>();
+  private selectedBoxes(): Map<number, pdf.TextRect[]> {
+    const found = new Map<number, pdf.TextRect[]>();
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed) return found;
-    // Boxes are joined per page and per direction of the text, which comes from the page's rotation plus the span's
+    // Boxes are joined per page and per turn of the text, which comes from the page's rotation plus the span's
     // own (pdf.js sets --rotate on rotated runs); a box's shape says nothing about it.
-    const byLine = new Map<string, { index: number; direction: TextDirection; boxes: PageRect[] }>();
+    const byLine = new Map<string, { index: number; turn: number; boxes: PageRect[] }>();
     const pages = this.pageEls();
     for (let r = 0; r < selection.rangeCount; r++) {
       const range = selection.getRangeAt(r);
@@ -1530,10 +1532,10 @@ export class Reader {
         const page = layer?.closest<HTMLElement>('.page');
         if (!layer || !page || !range.intersectsNode(node)) continue;
         const index = pages.indexOf(page);
-        const turn = Number(layer.getAttribute('data-main-rotation') || 0) + (parseFloat(node.parentElement!.style.getPropertyValue('--rotate')) || 0);
-        const direction: TextDirection = Math.round(turn / 90) % 2 ? 'down' : 'across';
-        const key = `${index}:${direction}`;
-        const line = byLine.get(key) ?? { index, direction, boxes: [] };
+        const degrees = Number(layer.getAttribute('data-main-rotation') || 0) + (parseFloat(node.parentElement!.style.getPropertyValue('--rotate')) || 0);
+        const turn = ((Math.round(degrees / 90) % 4) + 4) % 4;
+        const key = `${index}:${turn}`;
+        const line = byLine.get(key) ?? { index, turn, boxes: [] };
         byLine.set(key, line);
         const part = document.createRange();
         part.selectNodeContents(node);
@@ -1549,8 +1551,9 @@ export class Reader {
         }
       }
     }
-    for (const { index, direction, boxes } of byLine.values()) {
-      const joined = joinBoxes(boxes, direction);
+    for (const { index, turn, boxes } of byLine.values()) {
+      const direction: TextDirection = turn % 2 ? 'down' : 'across';
+      const joined = joinBoxes(boxes, direction).map((box) => ({ ...box, turn }));
       if (joined.length) found.set(index, [...(found.get(index) ?? []), ...joined]);
     }
     return found;
@@ -1565,7 +1568,7 @@ export class Reader {
     if (page?.dataset.text === '0') toast(NO_TEXT);
   }
 
-  private async applyMark(boxes: Map<number, PageRect[]>): Promise<void> {
+  private async applyMark(boxes: Map<number, pdf.TextRect[]>): Promise<void> {
     const tool = this.textTool;
     if (!tool) return;
     window.getSelection()?.removeAllRanges();
@@ -2079,7 +2082,7 @@ export class Reader {
     const boxes = this.selectedBoxes();
     if (!boxes.size) return;
     window.getSelection()?.removeAllRanges();
-    for (const [index, rects] of boxes) for (const rect of rects) this.addRedaction(index, rect);
+    for (const [index, rects] of boxes) for (const { x, y, width, height } of rects) this.addRedaction(index, { x, y, width, height });
   }
 
   /** The red outlines of the areas waiting to be redacted, each with a button that takes it away again. */
@@ -2422,7 +2425,9 @@ export class Reader {
     if (!drawn || !this.editable || drawn.widget.readOnly) return;
     const { widget, doc } = drawn;
     let value: FieldValue;
+    let choices: Choices | null = null;
     if (input instanceof HTMLSelectElement) {
+      choices = { list: widget.combo !== true, rows: [...input.options].map((o) => ({ text: o.text, chosen: o.selected })) };
       const chosen = [...input.selectedOptions].map((o) => o.value); // export values: what the form stores
       value = input.multiple ? chosen : chosen[0] ?? '';
       this.repeatChoice(input, widget, doc);
@@ -2437,7 +2442,7 @@ export class Reader {
     this.typing = false;
     this.pendingFields++;
     this.report();
-    this.fieldWork = this.fieldWork.then(() => this.writeField(name, value, size, !!widget.multiLine, doc)).finally(() => {
+    this.fieldWork = this.fieldWork.then(() => this.writeField(name, value, size, !!widget.multiLine, doc, choices)).finally(() => {
       this.pendingFields--;
       this.report();
     });
@@ -2457,7 +2462,7 @@ export class Reader {
     }).catch(() => {});
   }
 
-  private async writeField(name: string, value: FieldValue, size: { width: number; height: number }, multiline: boolean, doc: PDFDocumentProxy): Promise<void> {
+  private async writeField(name: string, value: FieldValue, size: { width: number; height: number }, multiline: boolean, doc: PDFDocumentProxy, choices: Choices | null): Promise<void> {
     const { file } = this;
     await this.idle(); // after any change under way
     if (!this.doc || file !== this.file) return; // closed meanwhile
@@ -2470,7 +2475,12 @@ export class Reader {
         const images: Record<string, Uint8Array> = {};
         // Text the standard font can't show (Arabic, say) is drawn here and becomes the field's appearance; the
         // field's value is still the text itself.
-        if (typeof value === 'string' && value && !pdf.canEncode(value)) images[name] = await fieldTextPng(value, size, multiline);
+        if (choices) {
+          const { list, rows } = choices;
+          const chosen = rows.filter((r) => r.chosen).map((r) => r.text);
+          const drawn = pdf.drawnChoices({ multiple: list, options: rows.map((r) => r.text) }, chosen);
+          if (!pdf.canEncode(drawn.join(' '))) images[name] = await (list ? fieldListPng(rows, size) : fieldTextPng(drawn.join(' '), size, false));
+        } else if (typeof value === 'string' && value && !pdf.canEncode(value)) images[name] = await fieldTextPng(value, size, multiline);
         written = await this.change((bytes) => pdf.fillFields(bytes, { [name]: value }, images), undefined, quiet); // errors are shown
       } catch (e) {
         toast(message(e), true);

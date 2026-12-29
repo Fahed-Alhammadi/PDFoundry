@@ -10,7 +10,7 @@ import { compress } from '../src/core/compress.ts';
 import type { CompressImage } from '../src/core/compress.ts';
 import { addPageNumbers, addWatermark } from '../src/core/pagestamps.ts';
 import * as pdf from '../src/core/pdf.ts';
-import { exportNames, pixelSize } from '../src/core/ranges.ts';
+import { exportNames, numberedName, pixelSize } from '../src/core/ranges.ts';
 import { everyStream, pageContent, pageTexts, png } from './helpers.ts';
 
 /** Where pdf.js puts each piece of text, on the page as displayed: its middle and whether it reads across. */
@@ -252,4 +252,17 @@ test('Compress leaves a picture alone whose pixels are stored as differences, ho
     await compress(await doc.save(), 'smallest', async () => { asked++; return null as never; });
     assert.equal(asked, 0, form);
   }
+});
+
+test('a very long name is cut, never what tells the files apart', () => {
+  for (const base of ['x'.repeat(200), `${'x'.repeat(111)}😀😀😀`]) {
+    const names = exportNames(base, Array.from({ length: 12 }, (_, i) => i), 12, 'png').map((n) => n.replace(/\.png$/, ''));
+    const parts = Array.from({ length: 12 }, (_, i) => numberedName(base, ` (part ${i + 1})`));
+    for (const list of [names, parts]) {
+      assert.equal(new Set(list).size, 12);
+      for (const n of list) assert.ok(n.length <= 120 && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(n), n);
+    }
+    assert.ok(names[11].endsWith(' page 12') && parts[11].endsWith(' (part 12)'));
+  }
+  assert.equal(numberedName('Report', ' (part 1)'), 'Report (part 1)');
 });

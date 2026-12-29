@@ -47,10 +47,13 @@ They run in GitHub Actions on every change to the app they belong to.
 - **Undo and Revert** work only while a document is open. After that you can still select a mark and choose
   **Delete**, but page numbers, watermarks, redactions and page changes stay.
 - **iPhone and iPad:** passwords use AES-128 (the other apps use AES-256). Removing a password loses page labels.
-  Merged, split and extracted PDFs lose the table of contents. Saving drops custom metadata (XMP and unknown Info keys).
+  Merged, split and extracted PDFs lose the table of contents. Saving drops unknown Info keys.
+  Hidden document information (XMP metadata, such as a title or author another app wrote) stays in the file, also after **Redact**:
+  Apple's PDF library has no way to remove it. The other apps remove it.
 - **Android:** extracted and split PDFs have no table of contents. Very long pages look soft when zoomed in far.
 - **Text placed with Android 1.3.2 or older** can be moved and deleted, but not edited.
 - **Android and computer:** a signature with a certificate in a copied page keeps its picture, but is no longer a digital signature.
+- **Android and computer:** the names some programs give to places in a document stay after **Redact**. They are not shown, but can repeat a heading.
 - **Mac, Windows and Linux:** deleting pages removes the accessibility tags of the document, because they can repeat the deleted text.
 - **Mac, Windows and Linux:** no document scanning. The Windows installer is not code-signed. The `.deb` package does not update
   itself. Linux packages need glibc 2.35 or later.

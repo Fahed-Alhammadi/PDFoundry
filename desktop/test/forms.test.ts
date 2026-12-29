@@ -238,3 +238,29 @@ test('the ticked box of a field with a box for each answer is the one that is sa
     assert.deepEqual(await states(await pdf.fillFields(first, { smoker: false })), ['/Off', '/Off', '/Off']);
   }
 });
+
+test('a choice the standard font can’t show is drawn by the window, never as question marks', async () => {
+  const [red, green] = ['أحمر', 'أخضر'];
+  const doc = await PDFDocument.load(await form());
+  doc.getForm().getDropdown('colour').setOptions([red, green, 'Blue']);
+  const list = doc.getForm().createOptionList('list');
+  list.setOptions([red, 'Blue']);
+  list.addToPage(doc.getPage(0), { x: 50, y: 300, width: 150, height: 60 });
+  const source = await doc.save({ updateFieldAppearances: false });
+  const drawn = async (bytes: Uint8Array, name: string) => {
+    const out = await PDFDocument.load(bytes);
+    const field = out.getForm().getField(name);
+    const look = out.context.lookup(field.acroField.getWidgets()[0].getNormalAppearance() as never) as PDFStream;
+    return !!look.dict.lookup(PDFName.of('Resources'), PDFDict).lookupMaybe(PDFName.of('XObject'), PDFDict)?.keys().length;
+  };
+  await assert.rejects(pdf.fillFields(source, { colour: green }), /drawn by the window/);
+  const filled = await pdf.fillFields(source, { colour: green }, { colour: png(120, 20) });
+  assert.deepEqual((await PDFDocument.load(filled)).getForm().getDropdown('colour').getSelected(), [green]);
+  assert.ok(await drawn(filled, 'colour'));
+  assert.ok(!(await drawn(await pdf.fillFields(source, { colour: 'Blue' }), 'colour')), 'Latin text stays text');
+  // A list shows all its rows, whichever is chosen.
+  await assert.rejects(pdf.fillFields(source, { list: 'Blue' }), /drawn by the window/);
+  const listed = await pdf.fillFields(source, { list: 'Blue' }, { list: png(120, 40) });
+  assert.deepEqual((await PDFDocument.load(listed)).getForm().getOptionList('list').getSelected(), ['Blue']);
+  assert.ok(await drawn(listed, 'list'));
+});

@@ -196,7 +196,9 @@ export function ocrSheet(doc: PDFDocumentProxy, pages: number[], pageCount: numb
           const canvas = document.createElement('canvas');
           const size = (await doc.getPage(index + 1)).getViewport({ scale: 1 });
           await (await renderPage(doc, index, canvas, (size.width * 300) / 72, 1)).promise;
-          const words = await api.ocrPage(await toPng(canvas));
+          const png = await toPng(canvas);
+          if (cancelled) return; // or the engine would start again
+          const words = await api.ocrPage(png);
           if (cancelled) return;
           if (words.length) found.set(index, words);
           progress.value = n + 1;
@@ -206,6 +208,7 @@ export function ocrSheet(doc: PDFDocumentProxy, pages: number[], pageCount: numb
         return;
       } finally {
         running = false;
+        if (!cancelled) void api.ocrStop(); // its memory is only needed while pages are read; Cancel stopped it already
       }
       if (!found.size) return done('No text was found on these pages.');
       result = found;

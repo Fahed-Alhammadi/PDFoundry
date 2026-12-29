@@ -200,6 +200,8 @@ export function markPng(mark: 'check' | 'cross', side = 512): Promise<Uint8Array
   return toPng(canvas);
 }
 
+const FIELD_FONT = '-apple-system, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "Noto Sans Arabic", sans-serif';
+
 /**
  * A form field's text drawn by the window, for text the standard PDF font cannot show (Arabic, say): the image is the
  * field's size (`size` in points), so it can be its appearance. One line is sized to the field's height and shrunk
@@ -213,25 +215,53 @@ export function fieldTextPng(text: string, size: { width: number; height: number
   const ctx = canvas.getContext('2d')!;
   const rtl = isRtl(text);
   const pad = 2 * scale;
-  const family = '-apple-system, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "Noto Sans Arabic", sans-serif';
   ctx.fillStyle = TEXT_INK;
   ctx.direction = rtl ? 'rtl' : 'ltr';
   ctx.textAlign = rtl ? 'right' : 'left';
   const x = rtl ? canvas.width - pad : pad;
   if (!multiline) {
     let points = Math.max(6, Math.min(size.height * 0.62, 14));
-    ctx.font = `${points * scale}px ${family}`;
+    ctx.font = `${points * scale}px ${FIELD_FONT}`;
     const wide = ctx.measureText(text).width;
     if (wide > canvas.width - 2 * pad) points = Math.max(4, (points * (canvas.width - 2 * pad)) / wide);
-    ctx.font = `${points * scale}px ${family}`;
+    ctx.font = `${points * scale}px ${FIELD_FONT}`;
     ctx.textBaseline = 'middle';
     ctx.fillText(text, x, canvas.height / 2);
   } else {
     const points = Math.min(11, size.height * 0.62);
-    ctx.font = `${points * scale}px ${family}`;
+    ctx.font = `${points * scale}px ${FIELD_FONT}`;
     ctx.textBaseline = 'top';
     const lines = wrapped(ctx, text, canvas.width - 2 * pad);
     lines.forEach((line, i) => ctx.fillText(line, x, pad + i * points * scale * 1.25));
   }
+  return toPng(canvas);
+}
+
+/** The rows of a list field drawn by the window, the chosen ones marked: see `fieldTextPng`. Starts at the first chosen row when it would not fit. */
+export function fieldListPng(rows: { text: string; chosen: boolean }[], size: { width: number; height: number }): Promise<Uint8Array> {
+  const scale = Math.min(4, 4000 / Math.max(size.width, size.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(size.width * scale));
+  canvas.height = Math.max(1, Math.round(size.height * scale));
+  const ctx = canvas.getContext('2d')!;
+  const pad = 2 * scale;
+  const points = Math.min(11, size.height * 0.62);
+  const row = points * scale * 1.3;
+  const fits = Math.max(1, Math.floor(canvas.height / row));
+  const first = rows.findIndex((r) => r.chosen);
+  const from = first < fits ? 0 : Math.min(first, rows.length - fits);
+  ctx.font = `${points * scale}px ${FIELD_FONT}`;
+  ctx.textBaseline = 'middle';
+  rows.slice(from, from + fits).forEach(({ text, chosen }, i) => {
+    if (chosen) {
+      ctx.fillStyle = 'rgb(153, 193, 218)'; // as PDF readers mark it
+      ctx.fillRect(0, i * row, canvas.width, row);
+    }
+    const rtl = isRtl(text);
+    ctx.fillStyle = TEXT_INK;
+    ctx.direction = rtl ? 'rtl' : 'ltr';
+    ctx.textAlign = rtl ? 'right' : 'left';
+    ctx.fillText(text, rtl ? canvas.width - pad : pad, (i + 0.5) * row, canvas.width - 2 * pad);
+  });
   return toPng(canvas);
 }
