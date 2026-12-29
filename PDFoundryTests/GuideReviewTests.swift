@@ -88,12 +88,12 @@ struct GuideReviewTests {
         model.addRedaction(CGRect(x: 10, y: 10, width: 50, height: 50), page: 1)
 
         // The second page's picture can't be made.
-        #expect(!model.applyRedactions { Array(Redaction.replacements(in: $0, boxes: $1).prefix(1)) })
+        #expect(await !model.applyRedactions { Array(try await Redaction.replacements(in: $0, password: $1, boxes: $2, progress: $3).prefix(1)) })
         #expect(model.redactionFailed && model.pendingRedactionCount == 2 && !model.canUndo)
         #expect(try Data(contentsOf: url) == before, "nothing is written")
 
         model.redactionFailed = false
-        #expect(model.applyRedactions())
+        #expect(await model.applyRedactions())
         #expect(!model.redactionFailed && model.pendingRedactionCount == 0 && model.canUndo)
     }
 

@@ -89,6 +89,48 @@ struct SignatureImageTests {
         #expect(SignatureImage.removeBackground(source).alpha(x: 7, y: 7) == 0)
     }
 
+    /// See-through pixels are white paper, whatever colour is stored in them: the paper level is measured on what is seen.
+    @Test func aSeeThroughPictureCountsAsWhitePaper() {
+        // Ink of luminance 200 on nothing. On white paper it is 55 darker: a ramp of (55 - 18) / 42, alpha 225.
+        let source = bitmap(100, 50, fill: [0, 0, 0, 0], ink: [200, 200, 200, 255], inkRect: (20..<30, 10..<15))
+        let onWhite = bitmap(100, 50, fill: [255, 255, 255, 255], ink: [200, 200, 200, 255], inkRect: (20..<30, 10..<15))
+        let cleaned = SignatureImage.removeBackground(source)
+        #expect(cleaned == SignatureImage.removeBackground(onWhite))
+        #expect(cleaned.pixel(x: 25, y: 12) == (200, 200, 200, 225))
+        #expect(cleaned.alpha(x: 0, y: 0) == 0)
+    }
+
+    /// Half see-through black is grey 127 on paper: far darker than the paper, so it is ink, and opaque.
+    @Test func softEdgesAreLaidOnWhite() {
+        let source = bitmap(40, 40, fill: [0, 0, 0, 0], ink: [0, 0, 0, 128], inkRect: (5..<10, 5..<10))
+        #expect(SignatureImage.removeBackground(source).pixel(x: 7, y: 7) == (127, 127, 127, 255))
+        // Nearly invisible ink is paper.
+        let faint = bitmap(40, 40, fill: [0, 0, 0, 0], ink: [0, 0, 0, 10], inkRect: (5..<10, 5..<10))
+        #expect(SignatureImage.process(faint, removeBackground: true) == nil)
+    }
+
+    /// The same from a picture file: decoding keeps colours apart from how see-through they are.
+    @Test func aSeeThroughFileIsCleanedLikeOneOnWhite() throws {
+        func file(_ paper: UIColor?) throws -> Data {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            return UIGraphicsImageRenderer(size: CGSize(width: 120, height: 60), format: format).pngData { context in
+                if let paper {
+                    paper.setFill()
+                    context.fill(CGRect(x: 0, y: 0, width: 120, height: 60))
+                }
+                UIColor(red: 0.1, green: 0.2, blue: 0.8, alpha: 0.5).setFill()
+                context.fill(CGRect(x: 30, y: 20, width: 50, height: 10))
+            }
+        }
+        let clearFile = try #require(SignatureImage.decode(try file(nil))), whiteFile = try #require(SignatureImage.decode(try file(.white)))
+        let clear = try #require(SignatureImage.process(clearFile, removeBackground: true))
+        let white = try #require(SignatureImage.process(whiteFile, removeBackground: true))
+        #expect(clear.width == white.width && clear.height == white.height && clear.width == 62)
+        #expect(zip(clear.pixels, white.pixels).allSatisfy { abs(Int($0) - Int($1)) <= 2 })
+    }
+
     @Test func anAllWhiteImageLeavesNothing() {
         let source = bitmap(64, 64, fill: [255, 255, 255, 255])
         #expect(SignatureImage.process(source, removeBackground: true) == nil)

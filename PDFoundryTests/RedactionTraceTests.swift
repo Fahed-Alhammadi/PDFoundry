@@ -53,7 +53,7 @@ struct RedactionTraceTests {
 
         let box = CGRect(x: 300, y: 200, width: 100, height: 40)
         model.addRedaction(box, page: 0)
-        model.applyRedactions()
+        await model.applyRedactions()
 
         let saved = try #require(PDFDocument(url: url)?.page(at: 0))
         #expect(saved.rotation == rotation)
@@ -118,7 +118,7 @@ struct RedactionTraceTests {
         let (model, _) = await MarkupFixture.open(url)
         #expect(contents(model.document) == Self.before)
         model.addRedaction(CGRect(x: 100, y: 100, width: 200, height: 40), page: 1)
-        model.applyRedactions()
+        await model.applyRedactions()
 
         #expect(contents(model.document) == Self.after)
         #expect(contents(PDFDocument(url: url)) == Self.after)

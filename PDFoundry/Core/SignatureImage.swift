@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 /// Turns a picture of a signature (a photo or a scan) into a transparent PNG like a drawn one.
 ///
 /// The steps match the Android and desktop apps (spec 2026-12-16 "Signature from an image"): decode with the EXIF
-/// orientation applied, downscale to at most 1600 px, take the paper level as the 90th percentile of luminance, fade
-/// pixels near the paper to transparent with a soft ramp (faint results below alpha 32 dropped), undo the paper's tint, then trim to the ink plus a margin.
+/// orientation applied, downscale to at most 1600 px, lay see-through pixels on white, take the paper level as the 90th
+/// percentile of luminance, fade pixels near the paper to transparent with a soft ramp (faint results below alpha 32 dropped), undo the paper's tint, then trim to the ink plus a margin.
 nonisolated enum SignatureImage {
     /// The longer side of a picked image, in pixels, after downscaling (never upscaled).
     static let maxSide = 1600
@@ -38,11 +38,24 @@ nonisolated enum SignatureImage {
 
     // MARK: Pure steps
 
+    /// Every pixel laid on white and opaque (channel * alpha + 255 * (1 - alpha)), before anything is measured: the
+    /// see-through parts of a picture are paper, whatever colour is stored in them.
+    private static func onWhite(_ pixels: [UInt8]) -> [UInt8] {
+        var out = pixels
+        for p in stride(from: 0, to: out.count, by: 4) where out[p + 3] < 255 {
+            let alpha = Int(out[p + 3])
+            // Rounded to the nearest whole number.
+            for c in 0..<3 { out[p + c] = UInt8((Int(out[p + c]) * alpha + 255 * (255 - alpha) + 127) / 255) }
+            out[p + 3] = 255
+        }
+        return out
+    }
+
     /// Ink kept, paper made transparent. The same size as `bitmap`.
     static func removeBackground(_ bitmap: Bitmap) -> Bitmap {
         let count = bitmap.width * bitmap.height
         guard count > 0 else { return bitmap }
-        let source = bitmap.pixels
+        let source = onWhite(bitmap.pixels)
 
         // Paper level: the 90th percentile of luminance over all pixels, at least 140.
         var histogram = [Int](repeating: 0, count: 256)
@@ -65,7 +78,7 @@ nonisolated enum SignatureImage {
             let p = i * 4
             let darkness = paper - luminance(source, at: p)
             let ramp: Double = darkness <= 18 ? 0 : darkness >= 60 ? 1 : (darkness - 18) / 42
-            let alpha = (ramp * Double(source[p + 3])).rounded()
+            let alpha = (ramp * 255).rounded()
             // Faint shading (uneven light on the paper) is dropped rather than kept as a pale haze.
             guard alpha >= minimumAlpha else { continue }
             for c in 0..<3 {

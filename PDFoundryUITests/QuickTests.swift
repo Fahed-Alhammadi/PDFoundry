@@ -124,6 +124,54 @@ final class QuickTests: XCTestCase {
         XCTAssertTrue(app.buttons["Page 1 of 4"].firstMatch.waitForExistence(timeout: 10))
     }
 
+    /// Boxes on several pages: the pages are counted while they are made, and what was asked for comes after that.
+    @MainActor func testRedactingSeveralPages() {
+        let window = app.windows.firstMatch
+        func box(onPage number: Int) {
+            goToPage(number)
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.4)))
+            // Tapping on at once sometimes leaves the test waiting a minute for an animation to end.
+            sleep(1)
+        }
+        // On a copy, which is deleted at the end: the other tests need the sample's text.
+        let copy = "Welcome to PDFoundry copy"
+        tap("Documents")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for Welcome to PDFoundry'")).firstMatch.tap()
+        tap("Duplicate")
+        let cards = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", copy))
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 10))
+        let count = cards.count
+        cards.firstMatch.tap()
+
+        tap("Markup")
+        tap("Redact")
+        for number in 1...4 { box(onPage: number) }
+        tap("Apply (4)")
+        sleep(1)
+        app.alerts.buttons["Apply"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Redacting page'")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Apply (4)"].firstMatch.waitForNonExistence(timeout: 30))
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 2))
+        tap("Undo")
+        XCTAssertFalse(app.buttons["Undo"].firstMatch.isEnabled, "All pages are one step")
+
+        // Back, with boxes on two pages: Apply makes them and then closes the document.
+        for number in 1...2 { box(onPage: number) }
+        XCTAssertTrue(app.buttons["Apply (2)"].firstMatch.waitForExistence(timeout: 10))
+        tap("Back")
+        sleep(1)
+        app.alerts.buttons["Apply"].firstMatch.tap()
+        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for \(copy)")).firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 30))
+        actions.tap()
+        tap("Delete")
+        sleep(1)
+        // The question, over the menu that is closing.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).allElementsBoundByIndex.last?.tap()
+        wait(for: [expectation(for: NSPredicate { _, _ in MainActor.assumeIsolated { cards.count == count - 1 } }, evaluatedWith: nil)], timeout: 10)
+    }
+
     /// The QUICK TEST of the review notes, in its order. A step that names a button which isn't there fails here first.
     @MainActor func testTheReviewNotesStepByStep() {
         let window = app.windows.firstMatch

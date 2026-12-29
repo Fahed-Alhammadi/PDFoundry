@@ -34,6 +34,8 @@ struct ReaderView: View {
     @State private var showContents = false
     @State private var barHeight: CGFloat = 0
     @State private var showInfo = false
+    /// The sheet with the progress of Apply is closing: what comes next is shown after that.
+    @State private var isRedactionSheetClosing = false
     /// Another document is waiting and what covers the page is closing: the question comes after that.
     @State private var isMakingWay = false
 
@@ -130,20 +132,17 @@ struct ReaderView: View {
                 Text("Anyone who has the file will be able to open it.")
             }
             .alert("Apply Redactions?", isPresented: $askToApplyRedactions) {
-                Button("Apply", role: .destructive) { model.applyRedactions() }
+                Button("Apply", role: .destructive) { applyRedactions() }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text(ReaderModel.redactionWarning)
             }
             .alert("Apply the redactions?", isPresented: Binding(get: { model.leaveRequest != nil }, set: { if !$0 { model.leaveRequest = nil } }), presenting: model.leaveRequest) { request in
                 Button("Apply") {
-                    // Not redacted: the reader says so, and stays with the boxes.
-                    guard model.applyRedactions() else {
-                        store.stay()
-                        return
+                    applyRedactions {
+                        // Undo right after Apply would only take the redactions back again.
+                        if request != .undo, request != .redo { finishLeaving(request) }
                     }
-                    // Undo right after Apply would only take the redactions back again.
-                    if request != .undo, request != .redo { finishLeaving(request) }
                 }
                 Button("Discard", role: .destructive) {
                     model.discardRedactions()
@@ -153,10 +152,18 @@ struct ReaderView: View {
             } message: { request in
                 Text(ReaderModel.redactionQuestion(before: request))
             }
-            .alert("Nothing Was Redacted", isPresented: $model.redactionFailed) {
+            .alert("Nothing Was Redacted", isPresented: Binding(get: { model.redactionFailed && !isRedactionSheetClosing }, set: { model.redactionFailed = $0 })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text("A page couldn't be redacted, so the document wasn't changed. Your boxes are still there. Close other apps and try again.")
+            }
+            // One page is done at once, as it always was. Many take a while, so they are counted and can be cancelled.
+            .sheet(isPresented: Binding(get: { (model.redactionProgress?.total ?? 0) > 1 }, set: { _ in })) {
+                RedactionProgressSheet(model: model).presentationDetents([.medium])
+            }
+            .overlay {
+                // Taps on the page and the bar wait until the pages are made.
+                if model.isRedacting { Color.clear.contentShape(.rect).ignoresSafeArea() }
             }
             .sheet(item: $model.commentDraft) { draft in
                 CommentSheet(text: draft.comment?.contents ?? "", isNew: draft.comment == nil) { text in
@@ -263,12 +270,13 @@ struct ReaderView: View {
             .onChange(of: model.wantsToLeave) { _, wants in
                 guard wants else { return }
                 model.wantsToLeave = false
-                let wasCovered = closeSheets()
+                let wasCovered = closeSheets() || model.isRedacting
                 if wasCovered {
                     isMakingWay = true
                     model.showSaveProblem = false
                 }
                 Task {
+                    while model.isRedacting { try? await Task.sleep(for: .milliseconds(100)) }
                     // A question can't be shown while a sheet is still closing.
                     if wasCovered { try? await Task.sleep(for: .milliseconds(600)) }
                     isMakingWay = false
@@ -329,6 +337,7 @@ struct ReaderView: View {
 
     /// Whether the document can be changed; if not, the reader says why.
     private func mayChange() -> Bool {
+        guard !model.isRedacting else { return false }
         if !model.canEdit { model.show(hint: "This document's owner doesn't allow changes, so it's read-only.", for: .seconds(4)) }
         return model.canEdit
     }
@@ -340,6 +349,20 @@ struct ReaderView: View {
             model.beginRedaction()
         } else {
             toolSheet = tool
+        }
+    }
+
+    /// Applies the redaction boxes, then goes on with `next`. When it didn't happen (cancelled, or a page couldn't be made) the
+    /// reader stays, with the boxes.
+    private func applyRedactions(then next: @escaping () -> Void = {}) {
+        let hasSheet = model.pendingRedactions.count > 1
+        isRedactionSheetClosing = hasSheet
+        Task {
+            let isApplied = await model.applyRedactions()
+            // Nothing can be shown while the sheet is still closing.
+            if hasSheet { try? await Task.sleep(for: .milliseconds(600)) }
+            isRedactionSheetClosing = false
+            if isApplied { next() } else { store.stay() }
         }
     }
 
@@ -685,6 +708,47 @@ struct ReaderView: View {
                 }
                 .disabled(model.canEdit && !model.canRevert)
             }
+        }
+    }
+}
+
+/// How far Apply is with the redacted pages, and Cancel, which changes nothing.
+struct RedactionProgressSheet: View {
+    let model: ReaderModel
+    /// What was seen last, so that the sheet doesn't change while it closes.
+    @State private var shown = (done: 0, total: 1)
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Image(systemName: "rectangle.dashed.badge.record")
+                    .font(.system(size: 44, weight: .medium))
+                    .foregroundStyle(.tint)
+                    .padding(.top, 24)
+                Text("The marked pages are being turned into images.")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                ProgressView(value: Double(shown.done), total: Double(max(shown.total, 1)))
+                    .padding(.horizontal, 40)
+                Text("Redacting page \(min(shown.done + 1, shown.total)) of \(shown.total)…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+            .navigationTitle("Redact")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { model.cancelRedactions() }
+                }
+            }
+        }
+        .interactiveDismissDisabled()
+        .onChange(of: model.redactionProgress?.done, initial: true) {
+            if let progress = model.redactionProgress { shown = progress }
         }
     }
 }

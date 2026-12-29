@@ -785,23 +785,32 @@ final class DocumentStore {
         await refresh()
     }
 
+    /// The file is compared, inside the coordinated write, with what was read here: a version another app or device wrote in
+    /// between is left alone. `read` is replaced in tests.
     @concurrent
-    private nonisolated static func protectFile(at url: URL, named name: String, password: String, atomic: Bool,
-                                                recovery: Recovery?) async throws {
-        guard let data = await readCoordinated(url), let document = PDFDocument(data: data) else {
+    nonisolated static func protectFile(at url: URL, named name: String, password: String, atomic: Bool, recovery: Recovery?,
+                                        read: @Sendable (URL) async -> Data? = readCoordinated) async throws {
+        guard let data = await read(url), let document = PDFDocument(data: data) else {
             throw PDFoundryError.unreadable(name)
         }
         guard !document.isEncrypted else { throw PDFoundryError.alreadyProtected(name) }
-        let written: Bool = FileAccess.with(url) {
-            var written = false
+        // Without a stamp: the bytes decide, whatever date the file had when it was read.
+        let baseline = FileBaseline(data: data, stamp: nil)
+        let failure: PDFoundryError? = FileAccess.with(url) {
+            var failure: PDFoundryError? = .writeFailed
             var error: NSError?
             // Coordinated, as the reader's saves are, so iCloud Drive and other apps see one complete change.
             NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { target in
-                written = PDFOperations.writeInPlace(document, to: target, password: password, atomic: atomic, recovery: recovery)
+                switch FileCheck.check(target, against: baseline) {
+                case .changed: failure = .changedElsewhere(name)
+                case .missing: failure = .unreadable(name)
+                case .unchanged:
+                    if PDFOperations.writeInPlace(document, to: target, password: password, atomic: atomic, recovery: recovery) { failure = nil }
+                }
             }
-            return written
+            return failure
         }
-        guard written else { throw PDFoundryError.writeFailed }
+        if let failure { throw failure }
     }
 
     func rename(_ item: PDFItem, to newName: String) async throws {

@@ -101,7 +101,7 @@ struct RedactionTests {
         model.addRedaction(try box(around: Self.secret, on: page), page: 1)
         #expect(model.pendingRedactionCount == 1)
         #expect(!Self.contains("Redact", inFile: try Data(contentsOf: url)), "pending boxes are never written")
-        model.applyRedactions()
+        await model.applyRedactions()
         #expect(model.pendingRedactionCount == 0)
 
         let data = try Data(contentsOf: url)
@@ -132,7 +132,7 @@ struct RedactionTests {
         let (model, _) = await MarkupFixture.open(url)
         let page = try #require(model.document?.page(at: 0))
         model.addRedaction(CGRect(x: 60, y: 670, width: 320, height: 40), page: 0)
-        model.applyRedactions()
+        await model.applyRedactions()
         _ = page
 
         let data = try Data(contentsOf: url)
@@ -150,7 +150,7 @@ struct RedactionTests {
         let shownBefore = try #require(PageImage.image(of: page, dpi: 72))
         let mark = try box(around: "page", on: page)
         model.addRedaction(try box(around: Self.secret, on: page), page: 0)
-        model.applyRedactions()
+        await model.applyRedactions()
 
         let saved = try #require(PDFDocument(url: url)?.page(at: 0))
         #expect(saved.rotation == 90)
@@ -175,7 +175,7 @@ struct RedactionTests {
         #expect(model.canEdit)
         let page = try #require(model.document?.page(at: 0))
         model.addRedaction(try box(around: Self.secret, on: page), page: 0)
-        model.applyRedactions()
+        await model.applyRedactions()
 
         let saved = try #require(PDFDocument(url: url))
         #expect(saved.isEncrypted && saved.isLocked)
@@ -189,7 +189,7 @@ struct RedactionTests {
         let (model, _) = await MarkupFixture.open(url)
         let page = try #require(model.document?.page(at: 1))
         model.addRedaction(try box(around: Self.secret, on: page), page: 1)
-        model.applyRedactions()
+        await model.applyRedactions()
         #expect(model.canUndo)
         #expect(!Self.mentions(model.document?.page(at: 1)?.string))
         #expect(!Self.mentions(PDFDocument(url: url)?.string))
@@ -244,7 +244,7 @@ struct RedactionTests {
 
         let (model, _) = await MarkupFixture.open(url)
         model.addRedaction(CGRect(x: 0, y: 0, width: 612, height: 792), page: 1)
-        model.applyRedactions()
+        await model.applyRedactions()
 
         let data = try Data(contentsOf: url)
         for place in places { #expect(!Self.contains(place, inFile: data), "\(place) is gone") }
@@ -255,7 +255,7 @@ struct RedactionTests {
         #expect(saved.page(at: 2)?.string?.contains("Last") == true)
     }
 
-    @Test func largePagesAreRenderedAtALowerResolution() throws {
+    @Test func largePagesAreRenderedAtALowerResolution() async throws {
         #expect(Redaction.dpi(for: CGSize(width: 612, height: 792)) == 300)
         let a0 = CGSize(width: 2384, height: 3370)
         let dpi = Redaction.dpi(for: a0)
@@ -265,8 +265,8 @@ struct RedactionTests {
 
         let data = MarkupFixture.textPDF(["Huge \(Self.secret) poster"], size: a0)
         let document = try #require(PDFDocument(data: data))
-        let page = try #require(document.page(at: 0))
-        let redacted = try #require(Redaction.redactedPage(page, boxes: [CGRect(x: 80, y: 3200, width: 800, height: 60)]))
+        let made = try await Redaction.replacements(in: document, password: nil, boxes: [0: [CGRect(x: 80, y: 3200, width: 800, height: 60)]]) { _, _ in }
+        let redacted = try #require(made.first?.1)
         #expect(redacted.bounds(for: .mediaBox).size == a0)
     }
 

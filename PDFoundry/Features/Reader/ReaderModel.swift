@@ -185,6 +185,9 @@ final class ReaderModel {
         return !document.isEncrypted || (!document.isLocked && document.permissionsStatus == .owner)
     }
 
+    /// Changes are taken now: not in a read-only document, and not while Apply makes redacted pages.
+    private var mayEdit: Bool { canEdit && !isRedacting }
+
     /// Does no work: SwiftUI may create a model more than once for the same screen. `load` reads the file.
     /// `savesInBackground`: autosaves write the file away from the main thread, one after another (the app). Tests
     /// that read the file straight after an edit pass false, so each save is finished when the edit returns.
@@ -265,7 +268,7 @@ final class ReaderModel {
     /// file couldn't be written.
     @discardableResult
     func protect(with newPassword: String) -> Bool {
-        guard canEdit, password == nil, !newPassword.isEmpty else { return false }
+        guard mayEdit, password == nil, !newPassword.isEmpty else { return false }
         syncFields()
         setPassword(newPassword)
         guard saveNow() else {
@@ -281,7 +284,7 @@ final class ReaderModel {
     /// the document. The steps so far can't be undone one by one after that (their pages are gone).
     @discardableResult
     func removePassword() -> Bool {
-        guard canEdit, let old = password, !askAboutRedactions(before: .removePassword) else { return false }
+        guard mayEdit, let old = password, !askAboutRedactions(before: .removePassword) else { return false }
         selectedAnnotation = nil
         syncFields()
         guard let document else { return false }
@@ -584,7 +587,7 @@ final class ReaderModel {
     /// Changes placed text as one Undo step. It keeps its top left corner, as the page is shown, and stands upright.
     func updateText(_ mark: AnnotationSelection, to typed: TypedText) {
         let page = mark.page
-        guard canEdit, let old = mark.typed, old != typed, !typed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard mayEdit, let old = mark.typed, old != typed, !typed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               page.annotations.contains(where: { $0 === mark.annotation }) else { return }
         selectedAnnotation = nil
         let shown = PageStamps.shownTransform(of: page)
@@ -737,7 +740,7 @@ final class ReaderModel {
 
     func addRedaction(_ rect: CGRect, page index: Int) {
         let box = rect.standardized
-        guard box.width >= 2, box.height >= 2, let document, index >= 0, index < document.pageCount else { return }
+        guard !isRedacting, box.width >= 2, box.height >= 2, let document, index >= 0, index < document.pageCount else { return }
         pendingRedactions[index, default: []].append(box)
     }
 
@@ -764,12 +767,13 @@ final class ReaderModel {
     }
 
     func removeRedaction(page index: Int, at position: Int) {
-        guard var boxes = pendingRedactions[index], boxes.indices.contains(position) else { return }
+        guard !isRedacting, var boxes = pendingRedactions[index], boxes.indices.contains(position) else { return }
         boxes.remove(at: position)
         pendingRedactions[index] = boxes.isEmpty ? nil : boxes
     }
 
     func discardRedactions() {
+        guard !isRedacting else { return }
         pendingRedactions = [:]
     }
 
@@ -787,8 +791,10 @@ final class ReaderModel {
     }
 
     /// Before something that changes or swaps pages, or hands the document on, while redaction boxes wait: asks "Apply the redactions?" and
-    /// returns true (the caller stops; the reader carries on once the question is answered). False when no boxes wait.
+    /// returns true (the caller stops; the reader carries on once the question is answered). False when no boxes wait. While
+    /// they are being applied the caller stops too, and nothing is asked.
     func askAboutRedactions(before request: LeaveRequest) -> Bool {
+        guard !isRedacting else { return true }
         guard pendingRedactionCount > 0 else { return false }
         leaveRequest = request
         return true
@@ -812,6 +818,7 @@ final class ReaderModel {
 
     /// The bar's close button. With boxes waiting in Redact, asks first.
     func closeToolMode() {
+        guard !isRedacting else { return }
         if toolMode == .redact, pendingRedactionCount > 0 {
             leaveRequest = .closeRedact
         } else {
@@ -843,18 +850,45 @@ final class ReaderModel {
         if mode == .drawing { commitDrawing() } else { cancelMode() }
     }
 
+    typealias RedactionMaker = @MainActor (PDFDocument, String?, [Int: [CGRect]], @escaping (Int, Int) -> Void) async throws -> [(Int, PDFPage)]
+
+    /// How many pages Apply has made, and of how many; nil when it isn't running.
+    private(set) var redactionProgress: (done: Int, total: Int)?
+    @ObservationIgnored private var redactionWork: Task<Void, Never>?
+
+    /// Apply is making pages. Until it is done nothing else changes the document.
+    var isRedacting: Bool { redactionProgress != nil }
+
+    /// Stops Apply: nothing changes and the boxes stay.
+    func cancelRedactions() { redactionWork?.cancel() }
+
     /// Blacks out every pending box for good, as one Undo step, and saves (with the password, if there is one).
     /// Undo and Revert can bring the old pages back only while the document is open: they are held in memory.
-    /// Returns false, with `redactionFailed` set, nothing changed and the boxes still there, when even one page
-    /// couldn't be made: a page left as it was must never pass for a redacted one. `make` is replaced in tests.
+    /// The pages are made away from the main thread and put in all together at the end. Returns false, with nothing
+    /// changed and the boxes still there, when it was cancelled or when even one page couldn't be made (then
+    /// `redactionFailed` is set): a page left as it was must never pass for a redacted one. `make` is replaced in tests.
     @discardableResult
-    func applyRedactions(make: @MainActor (PDFDocument, [Int: [CGRect]]) -> [(Int, PDFPage)] = Redaction.replacements(in:boxes:)) -> Bool {
-        guard canEdit, let document, !pendingRedactions.isEmpty else { return false }
+    func applyRedactions(make: @escaping RedactionMaker = Redaction.replacements(in:password:boxes:progress:)) async -> Bool {
+        guard mayEdit, let document, !pendingRedactions.isEmpty else { return false }
+        selectedAnnotation = nil
         syncFields()
-        let swaps = make(document, pendingRedactions).compactMap { index, page in
+        let boxes = pendingRedactions, password = password, before = edits
+        redactionProgress = (0, boxes.count)
+        // Time to finish when the app leaves the foreground.
+        let background = backgroundGuard.begin {}
+        defer { background.finish() }
+        var made: [(Int, PDFPage)] = []
+        let work = Task { made = (try? await make(document, password, boxes) { self.redactionProgress = ($0, $1) }) ?? [] }
+        redactionWork = work
+        await work.value
+        redactionWork = nil
+        redactionProgress = nil
+        // Reloaded meanwhile: the boxes went with the old document.
+        guard !work.isCancelled, self.document === document else { return false }
+        let swaps = made.compactMap { index, page in
             document.page(at: index).map { PageSwap(old: $0, new: page) }
         }
-        guard swaps.count == pendingRedactions.count else {
+        guard swaps.count == boxes.count, edits == before else {
             redactionFailed = true
             return false
         }
@@ -938,7 +972,7 @@ final class ReaderModel {
             commentDraft = CommentDraft(point: point)
             return
         }
-        guard mode == .reading, canEdit, let pdfView else { return }
+        guard mode == .reading, mayEdit, let pdfView else { return }
         if let page = pdfView.page(for: point, nearest: false),
            let annotation = page.annotation(at: pdfView.convert(point, to: page)),
            FormFields.isSignatureField(annotation), !annotation.isReadOnly {
@@ -950,7 +984,7 @@ final class ReaderModel {
 
     /// Selects the mark under `point` (in the page view), or clears the selection when there is none.
     func select(at point: CGPoint) {
-        guard canEdit, let pdfView, let page = pdfView.page(for: point, nearest: false) else {
+        guard mayEdit, let pdfView, let page = pdfView.page(for: point, nearest: false) else {
             selectedAnnotation = nil
             return
         }
@@ -1173,7 +1207,7 @@ final class ReaderModel {
     /// Finds the fields the user has changed since the last save and saves them as one undo step. Called when a
     /// text field stops editing, after taps, and before anything else is saved.
     func syncFields() {
-        guard canEdit, !fieldValues.isEmpty else { return }
+        guard mayEdit, !fieldValues.isEmpty else { return }
         // PDFView changes only the radio button that was tapped. Setting it through FormFields turns the others
         // off explicitly too, so each button is written with its own value (see FormFields.repair).
         for entry in fieldValues.values where entry.widget.widgetControlType == .radioButtonControl
@@ -1198,7 +1232,7 @@ final class ReaderModel {
     /// an (unsigned) field; the signature is a stamp on top of it, like any placed signature.
     func sign(_ field: PDFAnnotation, with image: PlatformImage) {
         signingField = nil
-        guard canEdit, let page = field.page, image.size.height > 0 else { return }
+        guard mayEdit, let page = field.page, image.size.height > 0 else { return }
         let bounds = FormFields.fit(aspect: image.size.width / image.size.height, in: field.bounds, rotation: page.rotation)
         if let annotation = PDFOperations.stamp(image, on: page, bounds: bounds) {
             commit([(page, annotation)])
@@ -1293,7 +1327,7 @@ final class ReaderModel {
     }
 
     private func rearrange(_ change: (inout [PageArrangement.Item]) -> Void) {
-        guard canEdit, let document else { return }
+        guard mayEdit, let document else { return }
         // First: a field being typed in may be on a page that goes.
         syncFields()
         selectedAnnotation = nil
@@ -1329,13 +1363,13 @@ final class ReaderModel {
 
     /// Numbers the pages, as one Undo step.
     func addPageNumbers(_ style: PageNumberStyle) {
-        guard canEdit, let document else { return }
+        guard mayEdit, let document else { return }
         commit(PageStamps.addNumbers(document, style: style))
     }
 
     /// Stamps the watermark on every page, as one Undo step.
     func addWatermark(_ style: WatermarkStyle) {
-        guard canEdit, let document else { return }
+        guard mayEdit, let document else { return }
         commit(PageStamps.addWatermark(document, style: style))
     }
 
@@ -1352,7 +1386,7 @@ final class ReaderModel {
     /// Reads the pages without text and adds invisible text over the words, as one Undo step. Returns how many
     /// pages got text (0: nothing was found, nothing changed). Cancelling the task changes nothing.
     func makeSearchable(progress: @escaping (Int, Int) -> Void) async throws -> Int {
-        guard canEdit, let document else { return 0 }
+        guard mayEdit, let document else { return 0 }
         syncFields()
         guard let source = OCR.unshown(document, password: password) else { throw PDFoundryError.unreadable(title) }
         let pages = OCR.pagesNeedingText(source)
@@ -1519,10 +1553,10 @@ final class ReaderModel {
     @ObservationIgnored private var queuedData: Data?
     @ObservationIgnored private var writer: Task<Void, Never>?
 
-    private func job(_ data: Data, force: Bool) -> SaveChannel.Job {
+    private func job(_ data: Data, force: Bool, generation: Int? = nil) -> SaveChannel.Job {
         let atomic = PDFOperations.isInsideFolder(url, URL.documentsDirectory)
         // Files in PDFoundry's folder are swapped in whole; only overwrites need a recovery copy.
-        return SaveChannel.Job(data: data, url: url, atomic: atomic, recovery: atomic ? nil : recovery, force: force)
+        return SaveChannel.Job(data: data, url: url, atomic: atomic, recovery: atomic ? nil : recovery, force: force, generation: generation)
     }
 
     /// Writes now, on the calling thread, after any write in progress (explicit actions that need the result:
@@ -1568,6 +1602,9 @@ final class ReaderModel {
     @discardableResult
     private func apply(_ outcome: SaveChannel.Outcome) -> Bool {
         switch outcome {
+        case .superseded:
+            // Something newer is in the file.
+            break
         case .written:
             canRevert = original != nil
             if saveProblem?.pausesSaving == false {
@@ -1665,7 +1702,10 @@ final class ReaderModel {
         defer { task.finish() }
         while !timeIsUp, let data = queuedData, saveProblem?.pausesSaving != true {
             queuedData = nil
-            let outcome = await channel.writeInBackground(job(data, force: false))
+            let generation = channel.generation
+            let outcome = await channel.writeInBackground(job(data, force: false, generation: generation))
+            // Revert, Protect or Reload came in between: how this older write went no longer says anything.
+            guard channel.generation == generation else { continue }
             guard apply(outcome) else { break }
         }
         writer = nil
@@ -1715,6 +1755,8 @@ final class ReaderModel {
     /// Reload: drops the edits and shows the file as it is now. Undo and Redo start again, and Revert goes back
     /// to this version.
     func reloadFromSource() async {
+        // A write still on its way would land over the version read here.
+        channel.outdateWrites()
         let data = await Self.coordinatedData(at: url)
         guard let data, let loaded = PDFDocument(data: data) else {
             report(.unreachable)
@@ -1774,8 +1816,9 @@ final class ReaderModel {
         showSaveProblem = false
     }
 
-    /// Puts the file back as it was when it was opened, and shows it. A password set here since then stays: the
-    /// original contents are written with it (as on Android), so Revert never quietly unprotects a file.
+    /// Puts the file back as it was when it was opened, and shows it. An original without a password is written with the one
+    /// set here since then, so Revert never quietly unprotects a file. An original that had a password goes back byte for
+    /// byte, with that password, also when another one was set here since.
     @discardableResult
     func revertToOriginal() -> Bool {
         guard let original, canRevert, !askAboutRedactions(before: .revert),
@@ -1796,7 +1839,7 @@ final class ReaderModel {
         case .changed:
             report(.changedElsewhere)
             return false
-        case .missing:
+        case .missing, .superseded:
             report(.unreachable)
             return false
         case .failed(let failure):
@@ -1871,7 +1914,7 @@ final class ReaderModel {
     /// Saves the editable information as one Undo step. Empty fields remove their entry; every other entry of
     /// the document's information is kept.
     func setInfo(_ editable: DocumentInfo.Editable) {
-        guard canEdit, let document else { return }
+        guard mayEdit, let document else { return }
         let before = document.documentAttributes ?? [:]
         let after = DocumentInfo.attributes(before, setting: editable)
         guard DocumentInfo.Editable(after) != DocumentInfo.Editable(before) else { return }
@@ -1884,7 +1927,7 @@ final class ReaderModel {
     /// Crops the pages at `pages` to `rect`, given as a fraction of the whole page as it is shown (top left
     /// origin, rotation applied), as one Undo step. The crop box is set in each page's own coordinates.
     func crop(pages: [Int], toDisplay rect: CGRect) {
-        guard canEdit, let document else { return }
+        guard mayEdit, let document else { return }
         var before: [(PDFPage, CGRect)] = []
         for index in pages {
             guard let page = document.page(at: index) else { continue }
@@ -1900,7 +1943,7 @@ final class ReaderModel {
 
     /// Reset Crop: the pages show their whole media box again, as one Undo step.
     func resetCrop(pages: [Int]) {
-        guard canEdit, let document else { return }
+        guard mayEdit, let document else { return }
         var before: [(PDFPage, CGRect)] = []
         for index in pages {
             guard let page = document.page(at: index) else { continue }

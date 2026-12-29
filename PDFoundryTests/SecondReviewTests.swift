@@ -109,7 +109,9 @@ struct SecondReviewTests {
         #expect(abs(centre.x - (250 - 40) / 612) < 0.01 && abs(centre.y - (1 - (320 - 60) / 792)) < 0.01, "\(centre)")
 
         // The mark is black, as the box is: with a box over all of it nothing else is dark.
-        let redacted = try #require(Redaction.redactedPage(page, boxes: [box.insetBy(dx: -2, dy: -2)]))
+        let document = try #require(model.document)
+        let made = try await Redaction.replacements(in: document, password: nil, boxes: [0: [box.insetBy(dx: -2, dy: -2)]]) { _, _ in }
+        let redacted = try #require(made.first?.1)
         let image = try #require(PageImage.image(of: redacted, dpi: 72))
         #expect(abs(MarkupFixture.darkCount(image) - 104 * 44) < 200, "\(MarkupFixture.darkCount(image))")
         #expect(page.annotations.allSatisfy { $0.shouldDisplay }, "the page itself is as it was")
