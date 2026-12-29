@@ -13,7 +13,8 @@ fail() { echo "$1" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 gh run download "$run" --name checked-files --dir "$work"
-sed 's/^\([0-9a-f]*\)  */\1 /' "$work/SHA256SUMS" | sort > "$work/checked"
+# The signatures (.sig) are in latest.json, not files of the release.
+sed 's/^\([0-9a-f]*\)  */\1 /' "$work/SHA256SUMS" | grep -v '\.sig$' | sort > "$work/checked"
 gh release view "$tag" --json isDraft,assets --jq 'if .isDraft then .assets[] | (.digest | ltrimstr("sha256:")) + " " + .name else error("not a draft") end' | sort > "$work/draft"
 diff "$work/checked" "$work/draft" || fail "the draft does not hold the files that were checked"
 echo "the draft holds the $(grep -c . "$work/checked") files that were checked"
