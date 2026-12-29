@@ -9,6 +9,7 @@ import android.graphics.pdf.PdfDocument
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.pdfoundry.app.data.InkStroke
@@ -163,6 +164,34 @@ class EditorZoomTest {
         assertEquals(1f, zoom.zoom, 0.001f)
         doubleTap()
         assertEquals(ReaderZoom.DOUBLE_TAP, zoom.zoom, 0.001f)
+    }
+
+    @Test
+    fun aFloatingBarCoversOnlyItsPartOfThePages() {
+        val state = open()
+        val list = LazyListState()
+        val zoom = ReaderZoom(list) { _, width -> width * 800 / 600 }
+        val bar = 300.dp
+        val screen = Screen { PageList(state, state.source!!, list, zoom, { }, { }, covered = bar) }.also { screen = it }
+        val covered = bar.value * context.resources.displayMetrics.density
+        val window = list.layoutInfo.viewportSize.height
+        fun page(index: Int) = list.layoutInfo.visibleItemsInfo.first { it.index == index }
+        val top = -list.layoutInfo.viewportStartOffset
+
+        // The edge between the pages is above the window's middle, and below the middle of what can be seen of it.
+        val edge = window / 2 - covered / 4
+        onMain { list.requestScrollToItem(0, (top + page(0).size - edge).toInt()) }
+        screen.settle()
+        assertEquals(edge, page(0).offset + page(0).size.toFloat() + top, 2f)
+        onMain { zoom.scrolled() }
+        assertEquals("the page that most of the part above the bar shows", 0, zoom.currentPage)
+
+        // The end of the document can be scrolled above the bar.
+        repeat(6) { screen.drag(PointF(500f, window * 0.6f), 0f, -window * 0.5f) }
+        val end = page(state.source!!.pageCount - 1)
+        val bottom = end.offset + end.size + top
+        assertTrue("the last page ends at $bottom, the bar starts at ${window - covered}", bottom <= window - covered)
+        assertEquals(state.source!!.pageCount - 1, zoom.currentPage)
     }
 
     @Test

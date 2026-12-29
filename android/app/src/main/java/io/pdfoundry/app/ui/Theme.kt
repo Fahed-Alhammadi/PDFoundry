@@ -58,39 +58,59 @@ import java.io.File
 /** PDFoundry's brand palette: furnace graphite and ember orange. */
 object Brand {
     val Ember = Color(0xFFE2511B)
+    /** The ember a little deeper, so white text and symbols on it read well. */
+    val EmberDeep = Color(0xFFD14815)
     val EmberBright = Color(0xFFFF7438)
     val EmberLight = Color(0xFFFFC299)
     val Graphite = Color(0xFF12141C)
     val Steel = Color(0xFF2B3042)
 }
 
+// surfaceTint is the surface itself: a raised surface is told apart by its shadow or line, not by a tint.
 private val LightColors = lightColorScheme(
-    primary = Brand.Ember,
+    primary = Brand.EmberDeep,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFDBCC),
-    onPrimaryContainer = Color(0xFF3A0B00),
-    secondary = Color(0xFF5D6270),
-    secondaryContainer = Color(0xFFE6E7EE),
-    onSecondaryContainer = Color(0xFF1A1C24),
-    background = Color(0xFFF6F4F1),
-    surface = Color(0xFFF6F4F1),
-    surfaceContainer = Color(0xFFEDEAE6),
-    surfaceContainerHigh = Color(0xFFE7E4E0),
-    surfaceContainerLow = Color(0xFFFBF9F7)
+    primaryContainer = Color(0xFFFFE6D6),
+    onPrimaryContainer = Color(0xFFBD3D0E),
+    secondary = Color(0xFF565B68),
+    secondaryContainer = Color(0xFFFFE6D6),
+    onSecondaryContainer = Color(0xFFBD3D0E),
+    background = Color(0xFFF4F0EA),
+    onBackground = Color(0xFF16181F),
+    surface = Color(0xFFFAF8F5),
+    onSurface = Color(0xFF16181F),
+    surfaceVariant = Color(0xFFE9E4DD),
+    onSurfaceVariant = Color(0xFF565B68),
+    surfaceTint = Color(0xFFFAF8F5),
+    outlineVariant = Color(0xFFDDD8D1),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFFAF8F5),
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = Color(0xFFFAF8F5),
+    surfaceContainerHighest = Color(0xFFE9E4DD)
 )
 
 private val DarkColors = darkColorScheme(
     primary = Brand.EmberBright,
     onPrimary = Color(0xFF2A0A00),
-    primaryContainer = Color(0xFF7A2A0C),
-    onPrimaryContainer = Color(0xFFFFDBCC),
+    primaryContainer = Color(0xFF4A2413),
+    onPrimaryContainer = Color(0xFFFF9A6C),
     secondary = Color(0xFFC3C6D3),
-    secondaryContainer = Color(0xFF353949),
+    secondaryContainer = Color(0xFF4A2413),
+    onSecondaryContainer = Color(0xFFFF9A6C),
     background = Brand.Graphite,
-    surface = Brand.Graphite,
-    surfaceContainer = Color(0xFF1D2029),
-    surfaceContainerHigh = Color(0xFF272B37),
-    surfaceContainerLow = Color(0xFF171A22)
+    onBackground = Color(0xFFF4F1EC),
+    surface = Color(0xFF1B1E29),
+    onSurface = Color(0xFFF4F1EC),
+    surfaceVariant = Color(0xFF353A4A),
+    onSurfaceVariant = Color(0xFFADB0BB),
+    surfaceTint = Color(0xFF1B1E29),
+    outlineVariant = Color(0xFF3B4050),
+    surfaceContainerLowest = Brand.Graphite,
+    surfaceContainerLow = Color(0xFF1B1E29),
+    surfaceContainer = Color(0xFF252937),
+    surfaceContainerHigh = Color(0xFF1F2330),
+    surfaceContainerHighest = Color(0xFF353A4A)
 )
 
 @Composable
@@ -108,7 +128,9 @@ fun PDFoundryTheme(appearance: Appearance, content: @Composable () -> Unit) {
             isAppearanceLightNavigationBars = !dark
         }
     }
-    MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, content = content)
+    CompositionLocalProvider(LocalLook provides if (dark) DarkLook else LightLook) {
+        MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, content = content)
+    }
 }
 
 // region Leaving the app: share, print, links

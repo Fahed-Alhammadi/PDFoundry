@@ -1,5 +1,6 @@
 package io.pdfoundry.app.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -106,7 +107,7 @@ internal fun SearchDialog(start: String, search: suspend (String) -> List<Search
 /** Over the page while a match is shown: which one it is, and the way to the others. */
 @Composable
 internal fun MatchBar(matches: Matches, onStep: (Int) -> Unit, onSearch: () -> Unit, onClose: () -> Unit) {
-    Surface(tonalElevation = 3.dp) {
+    Box(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp).glass(PanelShape)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable(onClickLabel = "Search again", onClick = onSearch).padding(vertical = 6.dp)) {
                 Text("“${matches.query}”", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

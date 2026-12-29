@@ -1,5 +1,8 @@
 package io.pdfoundry.app.ui
 
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,14 +38,12 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -71,30 +72,30 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /** Groups on the Tools tab. A section with no tools yet is not shown. */
-enum class ToolSection(val title: String) {
-    Create("Create"),
-    Combine("Combine & split"),
-    Protect("Protect & optimize"),
-    Enhance("Enhance")
+enum class ToolSection(val title: String, val tile: Tile) {
+    Create("Create", Tile.Ember),
+    Combine("Combine & split", Tile.Steel),
+    Protect("Protect & optimize", Tile.Coal),
+    Enhance("Enhance", Tile.Coal)
 }
 
 /**
  * The whole-file tools. Redact, Make Searchable, Page Numbers and Watermark open the picked document in
  * the reader with the tool on top ([readerStart]); the others make new files.
  */
-enum class PdfTool(val title: String, val detail: String, val icon: ImageVector, val tint: Color, val section: ToolSection) {
-    Scan("Scan Document", "Turn paper into a PDF with the camera.", Icons.Filled.DocumentScanner, Brand.Ember, ToolSection.Create),
-    Photos("Create from Photos", "Make a PDF from pictures in your gallery.", Icons.Filled.PhotoLibrary, Color(0xFFD9822B), ToolSection.Create),
-    ExportImages("Export as Images", "Save pages as pictures.", Icons.Filled.Image, Color(0xFF2E7D6B), ToolSection.Create),
-    Merge("Merge PDFs", "Combine documents into one, in your order.", Icons.AutoMirrored.Filled.MergeType, Brand.Steel, ToolSection.Combine),
-    Extract("Extract Pages", "Save chosen pages as a new document.", Icons.Filled.FileUpload, Color(0xFF5B6478), ToolSection.Combine),
-    Split("Split PDF", "Make several PDFs from one.", Icons.AutoMirrored.Filled.CallSplit, Color(0xFFB8441A), ToolSection.Combine),
-    Protect("Password-protect", "Lock a PDF with a password.", Icons.Filled.Lock, Brand.Graphite, ToolSection.Protect),
-    Compress("Compress", "Make a PDF smaller.", Icons.Filled.Compress, Color(0xFF4A6FA5), ToolSection.Protect),
-    Redact("Redact", "Black out text for good.", Icons.Filled.FormatColorFill, Color(0xFF1F2330), ToolSection.Protect),
-    MakeSearchable("Make Searchable", "Find text in scanned pages.", Icons.AutoMirrored.Filled.ManageSearch, Color(0xFF7A4FB5), ToolSection.Enhance),
-    PageNumbers("Page Numbers", "Number every page.", Icons.Filled.FormatListNumbered, Color(0xFFC0602A), ToolSection.Enhance),
-    Watermark("Watermark", "Stamp text across pages.", Icons.Filled.BrandingWatermark, Color(0xFF8C5A3C), ToolSection.Enhance)
+enum class PdfTool(val title: String, val detail: String, val icon: ImageVector, val section: ToolSection) {
+    Scan("Scan Document", "Turn paper into a PDF with the camera.", Icons.Filled.DocumentScanner, ToolSection.Create),
+    Photos("Create from Photos", "Make a PDF from pictures in your gallery.", Icons.Filled.PhotoLibrary, ToolSection.Create),
+    ExportImages("Export as Images", "Save pages as pictures.", Icons.Filled.Image, ToolSection.Create),
+    Merge("Merge PDFs", "Combine documents into one, in your order.", Icons.AutoMirrored.Filled.MergeType, ToolSection.Combine),
+    Extract("Extract Pages", "Save chosen pages as a new document.", Icons.Filled.FileUpload, ToolSection.Combine),
+    Split("Split PDF", "Make several PDFs from one.", Icons.AutoMirrored.Filled.CallSplit, ToolSection.Combine),
+    Protect("Password-protect", "Lock a PDF with a password.", Icons.Filled.Lock, ToolSection.Protect),
+    Compress("Compress", "Make a PDF smaller.", Icons.Filled.Compress, ToolSection.Protect),
+    Redact("Redact", "Black out text for good.", Icons.Filled.FormatColorFill, ToolSection.Protect),
+    MakeSearchable("Make Searchable", "Find text in scanned pages.", Icons.AutoMirrored.Filled.ManageSearch, ToolSection.Enhance),
+    PageNumbers("Page Numbers", "Number every page.", Icons.Filled.FormatListNumbered, ToolSection.Enhance),
+    Watermark("Watermark", "Stamp text across pages.", Icons.Filled.BrandingWatermark, ToolSection.Enhance)
 }
 
 /** The reader tool a tile opens the document with, or null for a tool that makes new files. */
@@ -170,14 +171,14 @@ fun ToolsScreen(onOpen: (PdfItem) -> Unit, onOpenWith: (PdfItem, ReaderStart) ->
         return
     }
 
-    Scaffold(
+    AppScaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = { TopAppBar(title = { Text("Tools", fontWeight = FontWeight.Bold) }) }
+        topBar = { AppBar(title = { Text("Tools", fontWeight = FontWeight.Bold) }, floating = false) }
     ) { padding ->
         LazyVerticalGrid(
             columns = GridCells.Adaptive(160.dp),
             modifier = Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 0.dp, bottom = padding.calculateBottomPadding() + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -190,7 +191,9 @@ fun ToolsScreen(onOpen: (PdfItem) -> Unit, onOpenWith: (PdfItem, ReaderStart) ->
                         modifier = Modifier.padding(start = 4.dp, top = 12.dp).semantics { heading() }
                     )
                 }
-                items(inSection, key = { "tool-${it.name}" }) { tool ->
+                // On two columns the last of an odd number takes the whole row.
+                fun LazyGridItemSpanScope.wide(tool: PdfTool) = maxLineSpan == 2 && inSection.size % 2 == 1 && tool == inSection.last()
+                items(inSection, key = { "tool-${it.name}" }, span = { GridItemSpan(if (wide(it)) 2 else 1) }) { tool ->
                     ToolTile(tool) {
                         when (tool) {
                             PdfTool.Scan -> actions.scan()
@@ -328,20 +331,22 @@ fun ToolsScreen(onOpen: (PdfItem) -> Unit, onOpenWith: (PdfItem, ReaderStart) ->
 /** A tool tile: a white symbol on a coloured rounded tile, the title and its description, never cut: the tile grows with the text size. */
 @Composable
 private fun ToolTile(tool: PdfTool, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClickLabel = tool.title, onClick = onClick)
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(tool.tint), contentAlignment = Alignment.Center) {
-                Icon(tool.icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
+    BoxWithConstraints(Modifier.fillMaxWidth().glass(PanelShape).clickable(role = Role.Button, onClickLabel = tool.title, onClick = onClick).padding(16.dp)) {
+        // Beside its symbol when the tile is as wide as the screen.
+        val wide = maxWidth >= 260.dp
+        val text: @Composable () -> Unit = {
+            Column {
+                Text(tool.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                Text(tool.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = if (wide) 1 else 2)
             }
-            Spacer(Modifier.height(12.dp))
-            Text(tool.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(2.dp))
-            Text(tool.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2)
+        }
+        if (!wide) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SymbolTile(tool.icon, tool.section.tile, 46.dp)
+            text()
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            SymbolTile(tool.icon, tool.section.tile, 46.dp)
+            text()
         }
     }
 }

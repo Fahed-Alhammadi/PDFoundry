@@ -30,11 +30,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -124,9 +122,9 @@ fun ExtractPagesScreen(document: PickedDocument, password: String? = null, onCan
     }
     val count = source?.pageCount ?: 0
 
-    Scaffold(
+    AppScaffold(
         topBar = {
-            TopAppBar(
+            AppBar(
                 title = {
                     Column {
                         Text("Extract Pages")
@@ -142,7 +140,7 @@ fun ExtractPagesScreen(document: PickedDocument, password: String? = null, onCan
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 3.dp) {
+            BottomPanel {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                     Button(
                         enabled = chosen.isNotEmpty() && !working,

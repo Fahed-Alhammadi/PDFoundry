@@ -1,5 +1,9 @@
 package io.pdfoundry.app.ui
 
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.layout.heightIn
@@ -72,13 +76,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -1303,10 +1305,10 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
     BackHandler(enabled = matches != null) { matches = null }
     BackHandler(enabled = pick.active) { pick.clear() }
 
-    Scaffold(
+    AppScaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
+            AppBar(
                 title = {
                     Column {
                         Text(file.nameWithoutExtension, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1382,7 +1384,7 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                         onMark = if (state.readOnly) null else ({ mark(it, if (it == TextMark.Highlight) HighlightColors.getOrElse(settings.highlight) { HighlightColors.first() }.argb else MarkRed) })
                     )
                 } else if (state.readOnly) {
-                    Surface(tonalElevation = 3.dp) {
+                    BottomPanel {
                         Row(Modifier.fillMaxWidth().windowInsetsPadding(bottomBarInsets()).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                             Icon(Icons.Filled.Lock, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.width(8.dp))
@@ -1416,16 +1418,19 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
             }
         }
     ) { padding ->
-        Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
+        // The pages go on below the floating bar at the bottom, which covers this much of them.
+        val covered = padding.calculateBottomPadding()
+        val direction = LocalLayoutDirection.current
+        Column(Modifier.padding(start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction), top = padding.calculateTopPadding()).consumeWindowInsets(padding).fillMaxSize()) {
         state.held?.let { reason -> HeldNotice(reason, enabled = !state.busy) { state.recheckHeld() } }
         matches?.let { found -> MatchBar(found, onStep = { step ->
             // From the match shown now: a second quick tap may come before the first one is drawn.
             matches?.let { show(it.moved(step)) }
         }, onSearch = { showSearch = true }, onClose = { matches = null }) }
-        Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             val source = state.source
             when {
-                state.locked -> LockedView(busy = state.busy) { password, onProblem -> state.unlock(password, onProblem) }
+                state.locked -> Box(Modifier.padding(bottom = covered)) { LockedView(busy = state.busy) { password, onProblem -> state.unlock(password, onProblem) } }
                 state.unreadable -> Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Description, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(12.dp))
@@ -1434,10 +1439,10 @@ fun ReaderScreen(file: File, onBack: () -> Unit, start: ReaderStart = ReaderStar
                 }
                 source == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> {
-                    PageList(state, source, listState, zoom, onFieldText = { typingField = it }, onFieldSign = { signingField = it }, onOpenComment = { page, mark -> openComment = page to mark }, onEditText = { page, mark -> editText = page to mark }, onLink = ::follow, pick = pick, matches = matches, onNoText = { state.message = NoTextToSelect }, onCopyPage = ::copyPage)
-                    Surface(
-                        shape = RoundedCornerShape(50), tonalElevation = 6.dp, shadowElevation = 2.dp,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = "Go to page") { showGoTo = true }
+                    PageList(state, source, listState, zoom, onFieldText = { typingField = it }, onFieldSign = { signingField = it }, onOpenComment = { page, mark -> openComment = page to mark }, onEditText = { page, mark -> editText = page to mark }, onLink = ::follow, pick = pick, matches = matches, onNoText = { state.message = NoTextToSelect }, onCopyPage = ::copyPage, covered = covered)
+                    Floating(
+                        RoundedCornerShape(50),
+                        Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 14.dp, bottom = covered + 6.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = "Go to page") { showGoTo = true }
                     ) {
                         CappedTextSize { Text("${currentPage + 1} of ${state.pageCount}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
                     }
@@ -1643,12 +1648,15 @@ internal fun PageList(
     pick: TextPick? = null,
     matches: Matches? = null,
     onNoText: () -> Unit = { },
-    onCopyPage: (Int) -> Unit = { }
+    onCopyPage: (Int) -> Unit = { },
+    /** How much of the pages' window a floating bar covers at the bottom. */
+    covered: Dp = 0.dp
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val baseWidthPx = constraints.maxWidth
-        val height = constraints.maxHeight - with(LocalDensity.current) { PageGap.toPx() } * 2
-        SideEffect { view.resize(baseWidthPx.toFloat(), height) }
+        val coveredPx = with(LocalDensity.current) { covered.toPx() }
+        val height = constraints.maxHeight - with(LocalDensity.current) { PageGap.toPx() } * 2 - coveredPx
+        SideEffect { view.resize(baseWidthPx.toFloat(), height, coveredPx) }
         val haptics = LocalHapticFeedback.current
         LaunchedEffect(view) { snapshotFlow { listState.isScrollInProgress }.collect { if (it) view.scrolled() } }
         val zoom = view.zoom
@@ -1680,7 +1688,7 @@ internal fun PageList(
                     val pages = measurable.measure(Constraints.fixed((constraints.maxWidth * view.zoom.coerceAtLeast(1f)).roundToInt(), constraints.maxHeight))
                     layout(constraints.maxWidth, constraints.maxHeight) { pages.place(-view.x.coerceAtLeast(0f).roundToInt(), 0) }
                 },
-                contentPadding = PaddingValues(vertical = PageGap),
+                contentPadding = PaddingValues(top = PageGap, bottom = PageGap + covered),
                 verticalArrangement = Arrangement.spacedBy(PageGap),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {

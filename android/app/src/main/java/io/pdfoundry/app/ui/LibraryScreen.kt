@@ -73,14 +73,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -230,11 +228,11 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
     BackHandler(enabled = searching) { endSearch() }
     BackHandler(enabled = selecting) { endSelection() }
 
-    Scaffold(
+    AppScaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             if (selecting) {
-                TopAppBar(
+                AppBar(
                     title = { Text(if (selection.isEmpty()) "Select documents" else "${selection.size} selected") },
                     navigationIcon = { IconButton(onClick = { endSelection() }) { Icon(Icons.Filled.Close, "Cancel selection") } },
                     actions = {
@@ -244,8 +242,9 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                     }
                 )
             } else {
-                TopAppBar(
+                AppBar(
                     title = { Text("Documents", fontWeight = FontWeight.Bold) },
+                    floating = false,
                     actions = {
                         IconButton(onClick = {
                             if (searching) endSearch() else {
@@ -271,7 +270,7 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
         },
         floatingActionButton = {
             if (!selecting) Box {
-                FloatingActionButton(onClick = { addMenu = true }) { Icon(Icons.Filled.Add, "Add a document") }
+                FloatingActionButton(onClick = { addMenu = true }, shape = RoundedCornerShape(20.dp), containerColor = Brand.EmberDeep, contentColor = Color.White) { Icon(Icons.Filled.Add, "Add a document") }
                 DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
                     DropdownMenuItem(text = { Text("Open PDF") }, leadingIcon = { Icon(Icons.Filled.FolderOpen, null) }, onClick = { addMenu = false; actions.openPdf() })
                     DropdownMenuItem(text = { Text("Scan document") }, leadingIcon = { Icon(Icons.Filled.DocumentScanner, null) }, onClick = { addMenu = false; actions.scan() })
@@ -310,9 +309,9 @@ fun LibraryScreen(onOpen: (PdfItem) -> Unit) {
                 else -> LazyVerticalGrid(
                     state = grid,
                     columns = GridCells.Adaptive(150.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 88.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     @Composable
                     fun card(item: PdfItem) {
@@ -643,11 +642,11 @@ private fun DocumentCard(
     onPin: () -> Unit = {}
 ) {
     var menu by remember { mutableStateOf(false) }
-    // Only the picture has rounded corners: rounding the whole card cut into the text at its bottom left.
-    Column(modifier.semantics { if (selecting) this.selected = selected; contentDescription = listOfNotNull(item.name, item.detail, item.location, if (item.unsaved) "Not saved" else null).joinToString(", ") }) {
+    val edge = if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, PanelShape) else Modifier
+    Column(Modifier.glass(PanelShape).then(edge).then(modifier).semantics { if (selecting) this.selected = selected; contentDescription = listOfNotNull(item.name, item.detail, item.location, if (item.unsaved) "Not saved" else null).joinToString(", ") }.padding(9.dp)) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(0.76f).clip(RoundedCornerShape(12.dp)).background(Color.White)
-                .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            Modifier.fillMaxWidth().aspectRatio(0.76f).clip(RoundedCornerShape(14.dp)).background(Color.White)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
         ) {
             DocumentThumbnail(item, Modifier.fillMaxSize())
             if (selecting) {
@@ -659,8 +658,8 @@ private fun DocumentCard(
             }
         }
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
-                Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(start = 4.dp, bottom = 2.dp)) {
+                Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 item.location?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 // Edits that could not be written to the real file: open it to save them as a copy.

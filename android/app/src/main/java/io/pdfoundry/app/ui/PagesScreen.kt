@@ -38,11 +38,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -164,10 +162,10 @@ internal fun PagesScreen(state: ReaderState, page: Int, snackbar: SnackbarHostSt
         }
     }
 
-    Scaffold(
+    AppScaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
+            AppBar(
                 title = { Text(if (chosen.isEmpty()) "Pages" else "${chosen.size} selected", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Done") } },
                 actions = {
@@ -183,7 +181,7 @@ internal fun PagesScreen(state: ReaderState, page: Int, snackbar: SnackbarHostSt
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 3.dp) {
+            BottomPanel {
                 BoxWithConstraints {
                     // Two rows on a phone, so every tool has its name.
                     ToolRows(listOf<@Composable RowScope.() -> Unit>(

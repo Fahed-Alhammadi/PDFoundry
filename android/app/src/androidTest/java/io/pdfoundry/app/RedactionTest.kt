@@ -424,8 +424,8 @@ class RedactionTest {
         assertTrue("control", traces(file).size > 2)
         fun shown() = PdfSource(file).use { source -> runBlocking { source.render(0, 612) }!! }.getPixel(125, 667)
         val before = shown()
-        // Android 8 shows this one at any time: it does not get along with the list of settings (Configs).
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) assertEquals("control: the layer is hidden", Color.WHITE, before)
+        // Android 8 and 10 show this one at any time: they don't get along with the list of settings (Configs).
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) assertEquals("control: the layer is hidden", Color.WHITE, before)
 
         Redaction.apply(file, mapOf(1 to listOf(RectF(0.1f, 0.1f, 0.5f, 0.5f))))
 

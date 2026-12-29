@@ -59,10 +59,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -122,11 +120,11 @@ fun SettingsScreen() {
         }
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Settings", fontWeight = FontWeight.Bold) }) }) { padding ->
-        Column(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    AppScaffold(topBar = { AppBar(title = { Text("Settings", fontWeight = FontWeight.Bold) }, floating = false) }) { padding ->
+        Column(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SettingsGroup {
                 Box {
-                    SettingsRow(Icons.Filled.Contrast, Color(0xFF5E5CE6), "Appearance", value = settings.appearance.title) { appearanceMenu = true }
+                    SettingsRow(Icons.Filled.Contrast, Tile.Coal, "Appearance", value = settings.appearance.title) { appearanceMenu = true }
                     DropdownMenu(expanded = appearanceMenu, onDismissRequest = { appearanceMenu = false }) {
                         Appearance.entries.forEach { option ->
                             DropdownMenuItem(text = { Text(option.title) }, onClick = { settings.update(option); appearanceMenu = false })
@@ -136,11 +134,11 @@ fun SettingsScreen() {
             }
             Column {
                 SettingsGroup {
-                    SettingsRow(SignatureIcon, Brand.Ember, "Signatures", value = signatures.signatures.size.takeIf { it > 0 }?.toString(), chevron = true) { page = "signatures" }
+                    SettingsRow(SignatureIcon, Tile.Ember, "Signatures", value = signatures.signatures.size.takeIf { it > 0 }?.toString(), chevron = true) { page = "signatures" }
                     HorizontalDivider(Modifier.padding(start = 60.dp))
-                    SettingsRow(Icons.Filled.Abc, Color(0xFF5B6478), "Initials", value = context.app.initials.signatures.size.takeIf { it > 0 }?.toString(), chevron = true) { page = "initials" }
+                    SettingsRow(Icons.Filled.Abc, Tile.Ember, "Initials", value = context.app.initials.signatures.size.takeIf { it > 0 }?.toString(), chevron = true) { page = "initials" }
                     HorizontalDivider(Modifier.padding(start = 60.dp))
-                    SettingsRow(Icons.Filled.Storage, Color(0xFF8E8E93), "Documents", value = "${store.items.size} · ${formatSize(store.items.sumOf { it.size })}")
+                    SettingsRow(Icons.Filled.Storage, Tile.Coal, "Documents", value = "${store.items.size} · ${formatSize(store.items.sumOf { it.size })}")
                 }
                 Text(
                     "Scans, new PDFs and received files are stored on this device, inside PDFoundry. Files you open from elsewhere stay where they are; when one can't be changed there, PDFoundry works on a copy in Documents. Use Share to send a copy anywhere else.",
@@ -148,7 +146,7 @@ fun SettingsScreen() {
                 )
             }
             SettingsGroup {
-                SettingsRow(Icons.Filled.Info, Brand.Steel, "About ${AppInfo.NAME}", chevron = true) { page = "about" }
+                SettingsRow(Icons.Filled.Info, Tile.Coal, "About ${AppInfo.NAME}", chevron = true) { page = "about" }
             }
         }
     }
@@ -156,21 +154,17 @@ fun SettingsScreen() {
 
 @Composable
 private fun SettingsGroup(content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 1.dp) {
-        Column { content() }
-    }
+    Column(Modifier.fillMaxWidth().glass(PanelShape)) { content() }
 }
 
 /** A Settings row: a white symbol on a coloured rounded tile, a title, and an optional value. */
 @Composable
-private fun SettingsRow(icon: ImageVector, tile: Color, title: String, value: String? = null, chevron: Boolean = false, onClick: (() -> Unit)? = null) {
+private fun SettingsRow(icon: ImageVector, tile: Tile, title: String, value: String? = null, chevron: Boolean = false, onClick: (() -> Unit)? = null) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(tile), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
-        }
+        SymbolTile(icon, tile, 32.dp)
         Text(title, Modifier.weight(1f).padding(start = 14.dp), style = MaterialTheme.typography.bodyLarge)
         if (value != null) Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (chevron) Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(start = 6.dp))
@@ -190,9 +184,9 @@ private fun SavedSignaturesScreen(kind: SignatureKind, onBack: () -> Unit) {
         error = if (image == null) SIGNATURE_IMAGE_UNREADABLE else null
         picture = image
     }
-    Scaffold(
+    AppScaffold(
         topBar = {
-            TopAppBar(
+            AppBar(
                 title = { Text(if (initials) "Initials" else "Signatures") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
@@ -202,7 +196,7 @@ private fun SavedSignaturesScreen(kind: SignatureKind, onBack: () -> Unit) {
             )
         }
     ) { padding ->
-        Column(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().padding(16.dp)) {
+        Column(Modifier.padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()).fillMaxSize().padding(16.dp)) {
             if (!adding && picture == null) SignatureImageError(error)
             if (store.signatures.isEmpty() && store.deleted == null) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -247,13 +241,13 @@ private fun SavedSignaturesScreen(kind: SignatureKind, onBack: () -> Unit) {
 private fun AboutScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
     val year = Calendar.getInstance().get(Calendar.YEAR)
-    Scaffold(
+    AppScaffold(
         topBar = {
-            TopAppBar(title = { Text("About ${AppInfo.NAME}") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
+            AppBar(title = { Text("About ${AppInfo.NAME}") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
         }
     ) { padding ->
         Box(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = padding.calculateBottomPadding() + 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 BrandPanel()
                 AboutSection("Support") {
                     LinkRow(Icons.AutoMirrored.Outlined.MenuBook, "Help and documentation") { context.openUrl(AppInfo.HELP) }
@@ -312,14 +306,14 @@ private fun Context.readAsset(path: String): String = runCatching { assets.open(
 private fun AboutTextScreen(text: AboutText, onBack: () -> Unit) {
     val context = LocalContext.current
     val body = remember(text) { context.readAsset(text.asset) }
-    Scaffold(
+    AppScaffold(
         topBar = {
-            TopAppBar(title = { Text(text.title()) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
+            AppBar(title = { Text(text.title()) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
         }
     ) { padding ->
         Box(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
             SelectionContainer {
-                Text(body, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(20.dp).navigationBarsPadding())
+                Text(body, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(20.dp).padding(bottom = padding.calculateBottomPadding()))
             }
         }
     }
@@ -346,6 +340,7 @@ private fun BrandPanel() {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(listOf(Brand.Graphite, Brand.Steel)))
             .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Brand.Ember.copy(alpha = 0.55f)))
+            .border(1.dp, LocalLook.current.line, RoundedCornerShape(24.dp))
     ) {
         // A faint oversized page as the brand motif.
         Icon(Icons.Outlined.Description, null, tint = Color.White.copy(alpha = 0.05f), modifier = Modifier.align(Alignment.CenterEnd).offset(x = 50.dp, y = 16.dp).size(190.dp).rotate(-14f))
