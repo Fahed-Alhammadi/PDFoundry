@@ -9,6 +9,7 @@ iPhone and iPad
 **Check redacted files you shared:** the edges that a crop hides stayed in the picture of a redacted page and showed again after Reset Crop, and bookmarks kept their titles, which often repeat a heading of the page. If you shared a redacted file and that matters, redact the original again with this version.
 
 - A new look: clear panels over a warm background, in light and dark, with the same tools and names as before. Tool icons use PDFoundry's own colours.
+- The questions before deleting documents or pages, reverting a document and removing a password stand in the middle of the screen, with Cancel. They lay over the bar at the bottom.
 - **Redact** leaves out what the crop hides. A bookmark to a redacted page is now called "Page 5", after the page's number, and still leads there.
 - Redacting many pages shows its progress and can be cancelled.
 - **Compress** no longer damages pictures that are stored in one unusual way, keeps the colours of pictures with a colour profile, and leaves pictures on a layer alone.

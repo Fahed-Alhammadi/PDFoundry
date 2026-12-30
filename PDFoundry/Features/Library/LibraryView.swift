@@ -117,7 +117,9 @@ struct LibraryView: View {
                 perform { try await store.rename(target, to: renameText) }
             }
         }
-        .confirmationDialog(deleteTitle, isPresented: Binding(get: { !deleteTargets.isEmpty }, set: { if !$0 { deleteTargets = [] } }), titleVisibility: .visible) {
+        // An alert, in the middle of the screen: a confirmation dialog points at what it belongs to, and here that is the whole
+        // screen, so it lay over the tab bar.
+        .alert(deleteTitle, isPresented: Binding(get: { !deleteTargets.isEmpty }, set: { if !$0 { deleteTargets = [] } })) {
             Button("Delete", role: .destructive) {
                 let targets = deleteTargets
                 Task {
@@ -125,6 +127,7 @@ struct LibraryView: View {
                     endSelection()
                 }
             }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text(deleteMessage)
         }

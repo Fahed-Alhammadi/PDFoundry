@@ -44,7 +44,9 @@ struct RedactionTraceTests {
     @Test(arguments: [0, 90, 180, 270])
     func whatTheCropHidesIsNotInTheRedactedPage(rotation: Int) async throws {
         let url = try MarkupFixture.write(Self.bordered(rotation: rotation), named: "Cropped \(rotation).pdf", in: folder)
-        let (model, _) = await MarkupFixture.open(url)
+        // The view has to last: PDFKit lays it out a moment after a page was turned, and on a real iPhone it crashed when the
+        // view was already gone.
+        let (model, view) = await MarkupFixture.open(url)
         let page = try #require(model.document?.page(at: 0))
         let shownBefore = try #require(PageImage.image(of: page, dpi: 72))
         let isRed: (UInt8, UInt8, UInt8) -> Bool = { $0 > 150 && $1 < 100 && $2 < 100 }
@@ -76,6 +78,7 @@ struct RedactionTraceTests {
         let all = try #require(PageImage.image(of: whole, dpi: 72))
         #expect(count(all, where: isRed) == 0, "nothing from outside the crop")
         #expect(count(all, where: isBlue) > 3500, "the inside is still in its place")
+        #expect(view.document != nil)
     }
 
     // MARK: Contents
