@@ -1,0 +1,52 @@
+# CodeQL reads PDFoundry's own code for security mistakes; Dependabot and the audit job of the desktop workflow only know
+# the libraries. Once a week, not with every change: findings go to the Security tab (Code scanning) and stop nothing.
+# A pull request runs it only when this file changes, so an update of the action is tried before it is merged.
+#
+# Not here:
+# - Swift: it needs a Mac runner, and those are often busy.
+# - Kotlin: CodeQL 2.27.7 stops at Kotlin 2.4.2x and the Android app uses 2.5.0. Add it when an update of the action supports
+#   that: language java-kotlin, build-mode manual, and between init and analyze setup-java and
+#   `./gradlew --no-daemon --no-build-cache :app:compileDebugKotlin`, because CodeQL has to watch the compiler.
+name: CodeQL
+
+on:
+  schedule:
+    - cron: '23 5 * * 2' # Tuesdays: Dependabot and the desktop audit run on Mondays
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/codeql.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: ${{ matrix.language }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write # the findings
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { language: javascript-typescript } # the desktop window, the website and the scripts
+          - { language: rust } # the desktop core
+          - { language: actions } # these workflows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
