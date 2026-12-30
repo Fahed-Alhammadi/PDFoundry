@@ -28,8 +28,15 @@ struct ReaderNavigationTests {
         host.additionalSafeAreaInsets.top = 54
         window.rootViewController = host
         window.makeKeyAndVisible()
+        // On a slow Mac the view gets its size, and with that its first page, later.
+        try await wait { (model.pdfView as? ReaderPDFView).map { $0.start == nil } ?? false }
         try await Task.sleep(for: .milliseconds(600))
         try await check(try #require(model.pdfView as? ReaderPDFView))
+    }
+
+    /// Waits until something is true, ten seconds at most. What it was waiting for is checked after it.
+    private func wait(until isTrue: () -> Bool) async throws {
+        for _ in 0..<200 where !isTrue() { try await Task.sleep(for: .milliseconds(50)) }
     }
 
     @Test(arguments: 1...4)
@@ -52,6 +59,7 @@ struct ReaderNavigationTests {
         model.startIndex = saved
         await model.load()
         try await onScreen(model) { view in
+            try await wait { model.pageIndex == shown }
             #expect(model.pageIndex == shown)
             let page = try #require(model.document?.page(at: shown))
             let frame = view.convert(page.bounds(for: .cropBox), from: page)
