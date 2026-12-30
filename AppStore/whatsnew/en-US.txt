@@ -9,6 +9,7 @@ Please try:
 
 New in this build:
 • A new look: clear panels over a warm background, on every screen. Please look at it in light and dark and tell us if something is hard to read.
+• The questions before you delete a document or pages, revert, or remove a password are now in the middle of the screen, with Cancel.
 • Redact: the edges that a crop hides are no longer in the page's picture. Please crop a page, redact something on it, then choose Pages > Crop > Reset Crop: the area outside must be blank.
 • Redact: a bookmark to a redacted page is now called "Page 5", after its number. Undo brings the title back.
 • Redacting many pages shows its progress and can be cancelled. Please try it with a long document.

@@ -86,12 +86,12 @@ struct PageOrganizerView: View {
                 if let problem { AccessibilityNotification.Announcement(problem.notice).post() }
             }
             .safeAreaInset(edge: .bottom) { actionBar }
-            .confirmationDialog(
+            .alert(
                 selection.count == 1 ? "Delete this page?" : "Delete \(selection.count) pages?",
-                isPresented: $confirmDelete,
-                titleVisibility: .visible
+                isPresented: $confirmDelete
             ) {
                 Button("Delete", role: .destructive, action: deleteSelected)
+                Button("Cancel", role: .cancel) {}
             } message: {
                 Text(selection.count == 1 ? "Undo brings it back while the document is open." : "Undo brings them back while the document is open.")
             }

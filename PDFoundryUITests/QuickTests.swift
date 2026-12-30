@@ -117,6 +117,35 @@ final class QuickTests: XCTestCase {
         XCTAssertTrue(app.buttons["Pin"].firstMatch.exists || app.buttons["Unpin"].firstMatch.exists)
     }
 
+    /// The questions before something is lost stand in the middle of the screen, clear of the bars, and can be cancelled.
+    @MainActor func testQuestionsAreInTheMiddle() {
+        // Deleting pages.
+        tap("Pages")
+        tap("Page 2")
+        tap("Delete")
+        answer("Cancel")
+        tap("Done")
+        // Deleting a document.
+        tap("Documents")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for Welcome to PDFoundry'")).firstMatch.tap()
+        tap("Delete")
+        answer("Cancel")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Welcome to PDFoundry'")).firstMatch.exists)
+    }
+
+    /// Answers the question on screen, which has to be in the middle and to offer Cancel.
+    @MainActor private func answer(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let question = app.alerts.firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 10), "No question in the middle of the screen", file: file, line: line)
+        // It is still growing for a moment.
+        sleep(1)
+        let screen = app.windows.firstMatch.frame
+        XCTAssertLessThan(abs(question.frame.midY - screen.midY), screen.height * 0.15, file: file, line: line)
+        XCTAssertTrue(question.buttons["Cancel"].firstMatch.exists, file: file, line: line)
+        question.buttons[title].firstMatch.tap()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 10), file: file, line: line)
+    }
+
     /// The sample has a signature field and links to try.
     @MainActor func testSignatureFieldAndLinkOfTheSample() {
         goToPage(3)
@@ -139,8 +168,9 @@ final class QuickTests: XCTestCase {
         let window = app.windows.firstMatch
         func box(onPage number: Int) {
             goToPage(number)
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3))
-                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.4)))
+            // The last page can't come up to the top: higher up, the box began in the gap above it on a large iPhone.
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.38))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.46)))
             // Tapping on at once sometimes leaves the test waiting a minute for an animation to end.
             sleep(1)
         }
@@ -176,9 +206,7 @@ final class QuickTests: XCTestCase {
         XCTAssertTrue(actions.waitForExistence(timeout: 30))
         actions.tap()
         tap("Delete")
-        sleep(1)
-        // The question, over the menu that is closing.
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).allElementsBoundByIndex.last?.tap()
+        answer("Delete")
         wait(for: [expectation(for: NSPredicate { _, _ in MainActor.assumeIsolated { cards.count == count - 1 } }, evaluatedWith: nil)], timeout: 10)
     }
 

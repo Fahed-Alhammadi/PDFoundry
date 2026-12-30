@@ -110,7 +110,7 @@ struct ReaderView: View {
             } message: {
                 Text(model.errorMessage ?? "")
             }
-            .confirmationDialog("Revert “\(model.title)” to the original?", isPresented: $askToRevert, titleVisibility: .visible) {
+            .alert("Revert “\(model.title)” to the original?", isPresented: $askToRevert) {
                 Button("Revert to Original", role: .destructive) { model.revertToOriginal() }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -125,7 +125,7 @@ struct ReaderView: View {
                     return message ?? "The file couldn't be protected."
                 }
             }
-            .confirmationDialog("Remove the password from “\(model.title)”?", isPresented: $askToRemovePassword, titleVisibility: .visible) {
+            .alert("Remove the password from “\(model.title)”?", isPresented: $askToRemovePassword) {
                 Button("Remove Password", role: .destructive) { model.removePassword() }
                 Button("Cancel", role: .cancel) {}
             } message: {
