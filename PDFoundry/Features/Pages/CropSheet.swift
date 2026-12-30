@@ -24,8 +24,8 @@ struct CropSheet: View {
     private var pageCount: Int { model.document?.pageCount ?? 0 }
 
     var body: some View {
-        NavigationStack {
-            Form {
+        SheetStack {
+            PanelForm {
                 Section {
                     CropArea(image: image, aspect: aspect, rect: $rect)
                         .frame(maxWidth: .infinity)

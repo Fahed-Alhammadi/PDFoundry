@@ -37,7 +37,7 @@ private struct SignatureSheetContent: View {
     @State private var picked: PickedSignatureImage?
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Group {
                 if signatures.signatures.isEmpty {
                     // Nothing saved yet: the sheet opens on the pad, with Choose Image one tap away.
@@ -75,8 +75,6 @@ private struct SignatureSheetContent: View {
             }
         }
         .presentationDetents([.medium, .large])
-        // A low sheet is clear glass, and the page would show through behind the controls.
-        .presentationBackground(Color(.systemGroupedBackground))
     }
 
     private func use(_ image: UIImage) {
@@ -91,7 +89,7 @@ struct SignatureList: View {
     var onPick: ((SavedSignature) -> Void)?
 
     var body: some View {
-        List {
+        PanelList {
             Section {
                 ForEach(signatures.signatures) { signature in
                     Button {

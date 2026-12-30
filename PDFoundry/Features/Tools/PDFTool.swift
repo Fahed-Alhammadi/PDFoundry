@@ -101,13 +101,12 @@ enum ToolSection: CaseIterable, Identifiable {
         }
     }
 
-    /// The tile colour for the group's tools, from the brand palette.
-    var tint: Color {
+    /// The tile behind the symbols of the group's tools.
+    var tile: Tile {
         switch self {
-        case .create: Brand.ember
-        case .combine: Brand.steel
-        case .protect: Brand.graphite
-        case .enhance: Brand.emberDeep
+        case .create: .ember
+        case .combine: .steel
+        case .protect, .enhance: .coal
         }
     }
 

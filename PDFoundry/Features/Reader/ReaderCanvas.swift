@@ -139,7 +139,7 @@ struct PDFKitView: UIViewRepresentable {
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
         view.pageShadowsEnabled = true
-        view.backgroundColor = .secondarySystemBackground
+        view.backgroundColor = .clear
         view.isFindInteractionEnabled = true
         view.document = model.document
         model.pdfView = view

@@ -34,9 +34,9 @@ struct LibraryView: View {
     /// Larger cards on iPad, where there is room for them. At the accessibility text sizes a document takes the whole
     /// width of a phone, so its name isn't cut.
     private var columns: [GridItem] {
-        if typeSize.isAccessibilitySize { return [GridItem(.adaptive(minimum: 300), spacing: 18, alignment: .top)] }
+        if typeSize.isAccessibilitySize { return [GridItem(.adaptive(minimum: 300), spacing: 14, alignment: .top)] }
         let minimum: CGFloat = sizeClass == .regular ? 210 : 150
-        return [GridItem(.adaptive(minimum: minimum, maximum: minimum + 90), spacing: 18, alignment: .top)]
+        return [GridItem(.adaptive(minimum: minimum, maximum: minimum + 90), spacing: 14, alignment: .top)]
     }
 
     private var visibleItems: [PDFItem] { store.sorted(sort, matching: searchText) }
@@ -58,7 +58,7 @@ struct LibraryView: View {
                 .searchable(text: $searchText, prompt: "Search documents")
                 .toolbar { toolbar }
                 .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
-                .background(Color(.systemGroupedBackground))
+                .onField()
                 .background {
                     // Not a menu command: the system keeps Command-O there for itself.
                     if store.path.isEmpty {
@@ -173,7 +173,7 @@ struct LibraryView: View {
         } else {
             let pinned = store.pinnedItems(in: visibleItems)
             ScrollView {
-                LazyVGrid(columns: columns, spacing: 22) {
+                LazyVGrid(columns: columns, spacing: 14) {
                     if pinned.isEmpty {
                         ForEach(visibleItems) { item in
                             cell(for: item)
@@ -199,7 +199,7 @@ struct LibraryView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
         }
@@ -239,6 +239,7 @@ struct LibraryView: View {
                         .padding(6)
                         .frame(width: DocumentCell.menuWidth, height: 44, alignment: .bottomTrailing)
                         .contentShape(.rect)
+                        .padding(6)
                 }
                 .tint(.primary)
                 .accessibilityLabel("Actions for \(item.name)")
@@ -431,24 +432,27 @@ struct DocumentCell: View {
                     details
                 }
             } else {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     card
                     details
                 }
             }
         }
-        .contentShape(.rect)
+        .padding(9)
+        .panel()
+        .overlay {
+            if isSelected { RoundedRectangle(cornerRadius: 22).strokeBorder(Color.accentColor, lineWidth: 3) }
+        }
+        .contentShape(.rect(cornerRadius: 22))
     }
 
     private var card: some View {
         DocumentThumbnail(item: item)
             .aspectRatio(0.76, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: 12))
+            .clipShape(.rect(cornerRadius: 14))
             .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 3 : 1)
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Color(Look.line), lineWidth: 1)
             }
-            .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
             .overlay(alignment: .topLeading) {
                 if isPinned {
                     Image(systemName: "pin.fill")
@@ -479,16 +483,17 @@ struct DocumentCell: View {
                 .multilineTextAlignment(.leading)
             Text(item.detail)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(Look.muted))
                 .padding(.trailing, isSelecting ? 0 : Self.menuWidth)
             if let location = item.place {
                 Label(location, systemImage: "folder")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(Look.muted))
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     .padding(.trailing, isSelecting ? 0 : Self.menuWidth)
             }
         }
+        .padding(.horizontal, 5)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 }
@@ -538,8 +543,8 @@ struct MergeSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
+        SheetStack {
+            PanelList {
                 Section("Name") {
                     TextField("Merged Document", text: $name)
                 }

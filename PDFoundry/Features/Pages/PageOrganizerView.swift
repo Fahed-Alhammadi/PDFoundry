@@ -46,7 +46,7 @@ struct PageOrganizerView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(Array(pages.enumerated()), id: \.element.id) { index, item in
@@ -55,7 +55,6 @@ struct PageOrganizerView: View {
                 }
                 .padding(16)
             }
-            .background(Color(.systemGroupedBackground))
             .navigationTitle(selection.isEmpty ? "Pages" : "\(selection.count) Selected")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }

@@ -457,6 +457,7 @@ struct ReaderView: View {
             }
             .overlay(alignment: .bottomLeading) { pageBadge }
             .background { shortcuts }
+            .onField()
             .animation(reduceMotion ? nil : .snappy, value: model.hint)
         }
     }
@@ -468,7 +469,7 @@ struct ReaderView: View {
                 .font(.footnote.weight(.medium))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .glassEffect()
+                .glassEffect(.overPage)
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
@@ -504,7 +505,7 @@ struct ReaderView: View {
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .glassEffect(.regular)
+                    .glassEffect(.overPage)
                     // Larger to the finger than it looks.
                     .padding(.horizontal, 6)
                     .frame(minWidth: 44, minHeight: 44)
@@ -569,6 +570,8 @@ struct ReaderView: View {
                 .disabled(password.isEmpty)
         }
         .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onField()
         .onAppear { passwordFocused = true }
     }
 
@@ -609,7 +612,7 @@ struct ReaderView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                    .glassEffect()
+                    .glassEffect(.overPage)
                     .padding(.bottom, 6)
             }
         }
@@ -719,7 +722,7 @@ struct RedactionProgressSheet: View {
     @State private var shown = (done: 0, total: 1)
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             VStack(spacing: 18) {
                 Image(systemName: "rectangle.dashed.badge.record")
                     .font(.system(size: 44, weight: .medium))
@@ -769,7 +772,7 @@ struct SaveProblemNotice: View {
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.overPage, in: .capsule)
         .padding(.top, 8)
         .padding(.horizontal, 16)
         .accessibilityHint("Shows what you can do with your edits")

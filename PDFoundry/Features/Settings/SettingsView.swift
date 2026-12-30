@@ -16,15 +16,15 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            PanelList {
                 Section {
                     Picker(selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.title).tag($0) }
                     } label: {
-                        SettingsLabel("Appearance", symbol: "circle.lefthalf.filled", color: .indigo)
+                        SettingsLabel("Appearance", symbol: "circle.lefthalf.filled", tile: .coal)
                     }
                     Toggle(isOn: $horizontalScroll) {
-                        SettingsLabel("Scroll Pages Sideways", symbol: "arrow.left.and.right", color: .blue)
+                        SettingsLabel("Scroll Pages Sideways", symbol: "arrow.left.and.right", tile: .coal)
                     }
                 }
 
@@ -32,7 +32,7 @@ struct SettingsView: View {
                     NavigationLink {
                         SavedSignaturesView()
                     } label: {
-                        SettingsLabel("Signatures", symbol: "signature", color: Brand.ember)
+                        SettingsLabel("Signatures", symbol: "signature", tile: .ember)
                             .badge(signatures.signatures.count)
                     }
                     if let initials {
@@ -40,14 +40,14 @@ struct SettingsView: View {
                             SavedSignaturesView()
                                 .environment(initials)
                         } label: {
-                            SettingsLabel("Initials", symbol: "character", color: Brand.ember)
+                            SettingsLabel("Initials", symbol: "character", tile: .ember)
                                 .badge(initials.signatures.count)
                         }
                     }
                     LabeledContent {
                         Text("\(kept.count) · \(storageUsed)")
                     } label: {
-                        SettingsLabel("Documents", symbol: "internaldrive.fill", color: .gray)
+                        SettingsLabel("Documents", symbol: "internaldrive.fill", tile: .coal)
                     }
                 } footer: {
                     Text("Documents kept in PDFoundry are stored on this device, in the PDFoundry folder of the Files app. Files you open from elsewhere stay where they are.")
@@ -57,10 +57,11 @@ struct SettingsView: View {
                     NavigationLink {
                         AboutView()
                     } label: {
-                        SettingsLabel("About \(AppInfo.name)", symbol: "info", color: Brand.steel)
+                        SettingsLabel("About \(AppInfo.name)", symbol: "info", tile: .coal)
                     }
                 }
             }
+            .onField()
             .navigationTitle("Settings")
         }
     }
@@ -70,23 +71,19 @@ struct SettingsView: View {
 struct SettingsLabel: View {
     let title: String
     let symbol: String
-    let color: Color
+    let tile: Tile
 
-    init(_ title: String, symbol: String, color: Color) {
+    init(_ title: String, symbol: String, tile: Tile) {
         self.title = title
         self.symbol = symbol
-        self.color = color
+        self.tile = tile
     }
 
     var body: some View {
         Label {
             Text(title)
         } icon: {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 29, height: 29)
-                .background(color.gradient, in: .rect(cornerRadius: 7))
+            SymbolTile(symbol: symbol, tile: tile, side: 30)
         }
     }
 }
@@ -118,6 +115,8 @@ private struct SavedSignaturesView: View {
                 SignatureList()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onField()
         .navigationTitle(isInitials ? "Initials" : "Signatures")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -131,7 +130,7 @@ private struct SavedSignaturesView: View {
             SignatureImagePreview(picked: picked, purpose: .save) { _ in self.picked = nil }
         }
         .sheet(isPresented: $showPad) {
-            NavigationStack {
+            SheetStack {
                 SignaturePad { _ in showPad = false }
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -140,7 +139,6 @@ private struct SavedSignaturesView: View {
                     }
             }
             .presentationDetents([.medium, .large])
-            .presentationBackground(Color(.systemGroupedBackground))
         }
     }
 }

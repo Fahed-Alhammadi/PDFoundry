@@ -94,7 +94,7 @@ struct ModeBar: View {
             }
             .buttonStyle(.plain)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .glassEffect(.regular, in: .capsule)
+            .glassEffect(.overPage, in: .capsule)
             .accessibilityHint(closeTitle)
             .glassEffectID("close", in: glass)
         }
@@ -119,7 +119,7 @@ struct ModeBar: View {
             .padding(.horizontal, 6)
             // No interactive glass in the reader: on iOS 27 that keeps the taps of an open menu (Highlight, Shapes) over it,
             // so nothing in the menu can be chosen. PDFoundryUITests checks this.
-            .glassEffect(.regular, in: .rect(cornerRadius: 28))
+            .glassEffect(.overPage, in: .rect(cornerRadius: 28))
             .glassEffectID("tools", in: glass)
     }
 
@@ -377,7 +377,7 @@ private struct RoundBarButton: View {
                 .opacity(isEnabled ? 1 : 0.35)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular, in: .circle)
+        .glassEffect(.overPage, in: .circle)
         .accessibilityLabel(title)
         .accessibilityShowsLargeContentViewer {
             Label(title, systemImage: symbol)

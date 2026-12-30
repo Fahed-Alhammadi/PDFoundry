@@ -21,7 +21,7 @@ struct ExportImagesView: View {
     @State private var showPhotosRefused = false
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             content
                 .navigationTitle("Export as Images")
                 .navigationBarTitleDisplayMode(.inline)
@@ -75,7 +75,7 @@ struct ExportImagesView: View {
     }
 
     private func form(_ plan: Binding<ExportPlan>) -> some View {
-        Form {
+        PanelForm {
             Section {
                 Picker("Pages", selection: plan.pages) {
                     Text("All pages").tag(ExportPlan.Pages.all)

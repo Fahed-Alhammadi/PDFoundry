@@ -164,6 +164,8 @@ struct SignatureImagePreview: View {
             }
             .padding(20)
         }
+        // In Settings it is a screen of its own; when signing, the sheet lies behind it.
+        .background { if purpose == .save { Field() } }
         .navigationTitle(isInitials ? "Initials from Image" : "Signature from Image")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: removeBackground) {

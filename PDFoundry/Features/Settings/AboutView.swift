@@ -7,7 +7,7 @@ struct AboutView: View {
     private var year: String { Date.now.formatted(.dateTime.year()) }
 
     var body: some View {
-        List {
+        PanelList {
             Section {
                 BrandPanel()
                     .listRowInsets(EdgeInsets())
@@ -52,7 +52,7 @@ struct AboutView: View {
         .listStyle(.insetGrouped)
         .frame(maxWidth: 620)
         .frame(maxWidth: .infinity)
-        .background(Color(.systemGroupedBackground))
+        .onField()
         .navigationTitle("About \(AppInfo.name)")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -195,6 +195,7 @@ private struct TextPage: View {
                 .padding(20)
                 .frame(maxWidth: .infinity)
         }
+        .onField()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

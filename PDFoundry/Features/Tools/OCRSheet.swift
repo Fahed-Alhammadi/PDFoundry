@@ -15,7 +15,7 @@ struct OCRSheet: View {
     @State private var pages: Int?
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             VStack(spacing: 18) {
                 Image(systemName: "text.viewfinder")
                     .font(.system(size: 44, weight: .medium))
