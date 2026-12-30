@@ -85,8 +85,8 @@ struct DocumentPicker: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
+        SheetStack {
+            PanelList {
                 Section {
                     Button {
                         showImporter = true

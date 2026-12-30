@@ -90,7 +90,7 @@ struct SelectionOverlay: View {
             Button(role: .destructive) { model.deleteSelectedAnnotation() } label: { title("Delete") }
                 .keyboardShortcut(.delete, modifiers: [])
         }
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.overPage, in: .capsule)
     }
 
     /// The whole part of the capsule reacts, not only the word.

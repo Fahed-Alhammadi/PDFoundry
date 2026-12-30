@@ -80,12 +80,12 @@ struct CommentSheet: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             TextEditor(text: $text)
                 .focused($focused)
                 .padding(.horizontal, 12)
                 .scrollContentBackground(.hidden)
-                .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 12))
+                .background(Color(Look.panel), in: .rect(cornerRadius: 12))
                 .padding()
                 .accessibilityLabel("Comment")
                 .navigationTitle(isNew ? "New Comment" : "Comment")

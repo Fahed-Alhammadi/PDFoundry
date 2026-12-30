@@ -18,7 +18,7 @@ struct SplitView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             content
                 .navigationTitle("Split PDF")
                 .navigationBarTitleDisplayMode(.inline)
@@ -75,7 +75,7 @@ struct SplitView: View {
     }
 
     private func formBody(_ plan: Binding<SplitPlan>) -> some View {
-        Form {
+        PanelForm {
             Section {
                 Picker("Split", selection: plan.mode) {
                     ForEach(SplitPlan.Mode.allCases, id: \.self) { Text($0.title).tag($0) }

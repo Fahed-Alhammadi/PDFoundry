@@ -5,6 +5,7 @@ import SwiftUI
 struct ToolsView: View {
     @Environment(DocumentStore.self) private var store
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var job = Job()
@@ -28,12 +29,13 @@ struct ToolsView: View {
     @State private var scanFailed = false
     @State private var confirmationTask: Task<Void, Never>?
 
-    private var columns: [GridItem] {
-        if sizeClass == .regular {
-            return [GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 16, alignment: .top)]
-        }
-        return [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
+    /// The tools in rows of `width`; a tool left over gets a row of its own.
+    static func rows(_ tools: [PDFTool], width: Int) -> [[PDFTool]] {
+        stride(from: 0, to: tools.count, by: width).map { Array(tools[$0..<min($0 + width, tools.count)]) }
     }
+
+    /// Two beside each other on a phone, one at the accessibility text sizes, a whole group on iPad.
+    private var rowWidth: Int { typeSize.isAccessibilitySize ? 1 : sizeClass == .regular ? 3 : 2 }
 
     var body: some View {
         NavigationStack {
@@ -44,21 +46,25 @@ struct ToolsView: View {
                             Text(section.title)
                                 .font(.title3.weight(.semibold))
                                 .accessibilityAddTraits(.isHeader)
-                            LazyVGrid(columns: columns, spacing: 14) {
-                                ForEach(section.tools) { tool in
-                                    Button { run(tool) } label: {
-                                        ToolTile(tool: tool, tint: section.tint)
+                            ForEach(Self.rows(section.tools, width: rowWidth), id: \.self) { row in
+                                HStack(spacing: 12) {
+                                    ForEach(row) { tool in
+                                        Button { run(tool) } label: {
+                                            ToolTile(tool: tool, tile: section.tile, isWide: row.count == 1)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
-                                    .buttonStyle(.plain)
                                 }
+                                // The tiles of a row are as high as the highest one.
+                                .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
-            .background(Color(.systemGroupedBackground))
+            .onField()
             .navigationTitle("Tools")
             .overlay(alignment: .bottom) { banner }
             .animation(reduceMotion ? nil : .snappy, value: confirmation)
@@ -220,29 +226,28 @@ private struct PickerRequest: Identifiable {
 /// A tool tile: a white symbol on a coloured rounded tile, the title and one line about it.
 private struct ToolTile: View {
     let tool: PDFTool
-    let tint: Color
+    let tile: Tile
+    /// Alone in its row: the words stand beside the symbol.
+    let isWide: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: tool.symbol)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 42, height: 42)
-                .background(tint.gradient, in: .rect(cornerRadius: 11))
+        let layout = isWide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+        layout {
+            SymbolTile(symbol: tool.symbol, tile: tile)
             VStack(alignment: .leading, spacing: 2) {
                 Text(tool.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                 Text(tool.detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(Look.muted))
             }
             .multilineTextAlignment(.leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 18))
-        .contentShape(.rect(cornerRadius: 18))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isWide ? .leading : .topLeading)
+        .panel()
+        .contentShape(.rect(cornerRadius: 22))
         .accessibilityElement(children: .combine)
     }
 }

@@ -7,8 +7,8 @@ struct ContentsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
+        SheetStack {
+            PanelList {
                 OutlineGroup(model.outline, children: \.children) { entry in
                     Button {
                         model.go(to: entry)
@@ -58,8 +58,8 @@ struct DocumentInfoSheet: View {
     @State private var editable = DocumentInfo.Editable()
 
     var body: some View {
-        NavigationStack {
-            Form {
+        SheetStack {
+            PanelForm {
                 if let info {
                     Section {
                         field("Title", text: $editable.title)

@@ -32,9 +32,8 @@ struct ExtractPagesView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             content
-                .background(Color(.systemGroupedBackground))
                 .navigationTitle(selection.isEmpty ? "Extract Pages" : "\(selection.count) Selected")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

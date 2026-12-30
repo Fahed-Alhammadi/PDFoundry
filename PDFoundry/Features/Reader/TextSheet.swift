@@ -20,11 +20,12 @@ struct TextSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
+        SheetStack {
+            PanelForm {
                 Section {
                     TextEditor(text: $typed.text)
                         .focused($focused)
+                        .scrollContentBackground(.hidden)
                         .frame(minHeight: 88)
                         .accessibilityLabel("Text")
                 } footer: {
@@ -83,7 +84,7 @@ struct GoToPageSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             // Not a form, which has no height of its own: the sheet is only as high as this.
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -95,7 +96,7 @@ struct GoToPageSheet: View {
                         .onSubmit(go)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 14)
-                        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
+                        .background(Color(Look.panel), in: .rect(cornerRadius: 26))
                     Group {
                         if let refused {
                             Text("There is no page \(refused). Enter a number from 1 to \(pageCount).").foregroundStyle(.red)
@@ -129,8 +130,6 @@ struct GoToPageSheet: View {
         .frame(idealWidth: 400, idealHeight: contentHeight + barHeight)
         .presentationDetents([.height(contentHeight + barHeight)])
         .presentationSizing(.fitted)
-        // A low sheet is clear glass, and the page's colours would show through behind the words.
-        .presentationBackground(Color(.systemGroupedBackground))
         .onAppear { focused = true }
     }
 

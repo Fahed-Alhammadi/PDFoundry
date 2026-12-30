@@ -23,7 +23,7 @@ struct ProtectSheet: View {
     private enum Field { case password, confirm }
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Group {
                 if isChecking {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -56,7 +56,7 @@ struct ProtectSheet: View {
     }
 
     private var formView: some View {
-        Form {
+        PanelForm {
             Section {
                 SecureField("Password", text: $form.password)
                     .textContentType(.newPassword)

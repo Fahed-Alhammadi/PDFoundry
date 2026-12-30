@@ -52,8 +52,8 @@ struct PageNumbersSheet: View {
     private var previewIndex: Int { style.skipFirst && model.pageCount > 1 ? 1 : 0 }
 
     var body: some View {
-        NavigationStack {
-            Form {
+        SheetStack {
+            PanelForm {
                 Section {
                     PagePreview(page: model.document?.page(at: previewIndex)) { size in
                         if let label = style.label(forPage: previewIndex, count: model.pageCount) {
@@ -121,8 +121,8 @@ struct WatermarkSheet: View {
     @State private var colorName = "Graphite"
 
     var body: some View {
-        NavigationStack {
-            Form {
+        SheetStack {
+            PanelForm {
                 Section {
                     PagePreview(page: model.document?.page(at: 0)) { size in
                         watermark(in: size)

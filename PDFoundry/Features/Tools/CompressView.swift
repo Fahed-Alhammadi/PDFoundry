@@ -23,7 +23,7 @@ struct CompressView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             content
                 .navigationTitle("Compress")
                 .navigationBarTitleDisplayMode(.inline)
@@ -55,7 +55,7 @@ struct CompressView: View {
     @ViewBuilder
     private var content: some View {
         if source.pageCount != nil, let data = source.data {
-            Form {
+            PanelForm {
                 Section {
                     Picker("Size", selection: $level) {
                         ForEach(Compress.Level.allCases, id: \.self) { level in
