@@ -167,4 +167,4 @@ App Store Connect takes up to 10 per size. Upload from `screenshots/ios/ipad-13/
 9. `06-merge.png` — Merge documents
 10. `09-protect.png` — Protect with a password
 
-Also in the folder (not uploaded): `14-selected-mark.png` (move or resize a placed signature), `08-split.png`, `03-signature-pad.png`. On iPad the whole Tools grid, including Enhance, fits in `07-tools.png`, so there is no separate `16-tools-enhance.png`.
+Also in the folder (not uploaded): `14-selected-mark.png` (move or resize a placed signature), `08-split.png`. On iPad the whole Tools grid, including Enhance, fits in `07-tools.png`, so there is no separate `16-tools-enhance.png`.

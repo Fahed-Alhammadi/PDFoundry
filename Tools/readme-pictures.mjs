@@ -1,5 +1,5 @@
 // Makes the pictures of the README and the guides in docs/assets/ from the current screenshots: the header, and the
-// features cut down to what they show. Run it again after the screenshots change:
+// features cut down to what they show; and the website's link preview (Website/assets/share.png). Run it again after the screenshots change:
 //   node Tools/readme-pictures.mjs
 // Needs Node.js and Google Chrome, nothing to install. CHROME can name another Chrome or Chromium.
 import { execFile } from 'node:child_process'
@@ -16,14 +16,14 @@ const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/M
 const work = await mkdtemp(join(tmpdir(), 'readme-pictures-'))
 
 /** Draws one HTML page in a throwaway Chrome profile and saves it, with see-through corners. */
-async function draw(file, width, height, html, scale = 1.5) {
+async function draw(file, width, height, html, scale = 1.5, folder = 'docs/assets') {
   const page = join(work, `${file}.html`)
   await writeFile(page, `<!doctype html><meta charset="utf-8"><style>
     *{box-sizing:border-box;margin:0}html,body{background:transparent;overflow:hidden}
     body{font-family:-apple-system,"SF Pro Display","Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
     #c{position:relative;width:${width}px;height:${height}px;overflow:hidden}
   </style>${html}`)
-  const out = `${root}docs/assets/${file}`
+  const out = `${root}${folder}/${file}`
   await run(chrome, ['--headless=new', `--user-data-dir=${join(work, 'profile')}`, '--no-first-run', '--hide-scrollbars',
     '--allow-file-access-from-files', '--default-background-color=00000000', `--force-device-scale-factor=${scale}`,
     `--window-size=${width},${height}`, '--virtual-time-budget=4000', `--screenshot=${out}`, pathToFileURL(page).href])
@@ -33,7 +33,7 @@ async function draw(file, width, height, html, scale = 1.5) {
 try {
   // The header: a page with the app's own three kinds of marks on it (a highlight, a redaction, a signature), next to
   // the real app. The logo and the brand colours (graphite, ember) are used as they are.
-  await draw('header.png', 1280, 560, `<style>
+  const scene = (more = '') => `<style>
     #c{background:#12141c;border-radius:22px;color:#f2efea}
     #c::before{content:"";position:absolute;inset:0;background:radial-gradient(720px 380px at 74% 118%,rgba(226,81,27,.5),transparent 70%)}
     .page{position:absolute;left:56px;top:56px;width:560px;height:560px;background:#fdfcfa;color:#16181f;border-radius:10px 10px 0 0;padding:34px 46px}
@@ -48,6 +48,7 @@ try {
     .ink{position:absolute;left:236px;top:338px;width:280px}
     .window{position:absolute;left:676px;top:92px;width:900px;border-radius:12px;box-shadow:0 26px 70px -18px #000}
     .phone{position:absolute;left:910px;top:52px;width:262px;border-radius:40px;border:7px solid #05060a;box-shadow:0 30px 70px -10px #000}
+    ${more}
   </style><div id="c">
     <img class="window" src="${url('screenshots/desktop/macos/11-tools.png')}">
     <img class="phone" src="${url('screenshots/ios/iphone-6.9/08-fill-sign.png')}">
@@ -59,7 +60,10 @@ try {
       <svg class="ink" viewBox="0 0 280 110" fill="none" stroke="#e2511b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 92C26 50 44 12 60 14c18 3 2 74 14 78 14 4 20-46 36-46 14 0 4 40 18 40 13 0 18-30 32-30 12 0 6 24 18 24 14 0 20-20 34-20 12 0 10 14 24 12 12-2 20-10 30-18"/></svg>
       <div class="rule"></div><div class="small">On your phone and your computer. Never on a server.</div>
     </div>
-  </div>`, 1.35)
+  </div>`
+  await draw('header.png', 1280, 560, scene(), 1.35)
+  // Shown when the website is shared. No rounded corners: the places that show it cut it themselves.
+  await draw('share.png', 1200, 630, scene('#c{border-radius:0}.page{left:48px;top:88px;width:540px}.window{left:640px;top:150px}.phone{left:850px;top:72px;width:290px;border-radius:44px}'), 1, 'Website/assets')
 
   // Cut to the part that matters. x, y: where the cut starts in the screenshot, in its own pixels.
   const cut = (file, shot, x, y, width, height, from) => draw(file, width, height, `<div id="c" style="border-radius:14px">

@@ -17,39 +17,42 @@
 <link rel="canonical" href="https://fahed-alhammadi.github.io/PDFoundry/">
 <link rel="icon" href="assets/icon.png">
 <link rel="apple-touch-icon" href="assets/icon.png">
-<link rel="stylesheet" href="style.css">
+<meta name="theme-color" content="#f4f0ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#12141c" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="style.css?v=2">
+<script src="theme.js?v=2"></script>
 </head>
 <body>
-<header class="hero">
-  <nav>
-    <a class="brand" href="./"><img src="assets/icon.png" alt="" width="36" height="36">PDFoundry</a>
-    <div class="links">
-      <a class="wide" href="#features">Features</a>
-      <a href="#get">Get the app</a>
-      <a class="medium" href="privacy.html">Privacy</a>
-      <a class="wide" href="https://github.com/Fahed-Alhammadi/PDFoundry">GitHub</a>
-    </div>
+<header class="top">
+  <a class="brand" href="./"><img src="assets/icon.png" alt="" width="32" height="32">PDFoundry</a>
+  <nav class="links">
+    <a class="wide" href="#features">Features</a>
+    <a href="#get">Get the app</a>
+    <a class="medium" href="privacy.html">Privacy</a>
+    <a class="wide" href="https://github.com/Fahed-Alhammadi/PDFoundry">GitHub</a>
   </nav>
-  <div class="hero-grid">
+  <button type="button" class="theme" aria-label="Switch to dark mode"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/></svg></button>
+</header>
+
+<main>
+  <div class="hero">
     <div class="pitch">
       <h1>PDFs that stay on your device, from first read to <span class="signed">signature<svg viewBox="0 0 300 28" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M4 18c22-9 40-12 52-6 9 5-3 11-8 7-6-5 14-12 30-11 26 1 30 12 56 9 30-4 52-15 82-12 24 2 44 6 76 4"/></svg></span></h1>
       <p>Read, merge, edit, fill in and sign PDFs on iPhone, iPad, Android, Mac, Windows and Linux. No account, no ads, no tracking.</p>
       <div class="cta">
-        <a class="button soon" href="#get">Get the app</a>
+        <a class="button main" href="#get">Get the app</a>
         <a class="button ghost" href="https://github.com/Fahed-Alhammadi/PDFoundry">View the source</a>
       </div>
     </div>
-    <div class="phones">
+    <div class="phones panel">
       <img class="phone back" src="assets/android-library.png" width="1080" height="2400" alt="The PDFoundry document library on Android">
       <img class="phone front" src="assets/08-fill-sign.png" width="644" height="1400" alt="A form filled in and signed in PDFoundry on iPhone">
     </div>
   </div>
-</header>
 
-<main>
   <section id="features">
     <h2>Four jobs, done well</h2>
-    <div class="features">
+    <div class="features panel">
       <article>
         <h3>Read</h3>
         <p>Open PDFs from your files, email or browser. A PDF you open from your files stays where you keep it; nothing is copied. Scan paper with the camera or build a PDF from photos. Search the text of any document, and make scanned pages searchable too: text recognition reads English and Arabic, fully offline.</p>
@@ -72,20 +75,20 @@
   <section id="screens">
     <h2>On iPhone and iPad</h2>
     <div class="shots">
-      <figure><img src="assets/08-fill-sign.png" width="644" height="1400" alt="A form filled in and signed on iPhone" loading="lazy"><figcaption>Fill in and sign</figcaption></figure>
-      <figure><img src="assets/05-pages.png" width="644" height="1400" alt="Organizing pages on iPhone" loading="lazy"><figcaption>Organize pages</figcaption></figure>
-      <figure><img src="assets/09-tools.png" width="644" height="1400" alt="The Tools tab on iPhone" loading="lazy"><figcaption>Tools</figcaption></figure>
-      <figure><img src="assets/01-library.png" width="644" height="1400" alt="The document library on iPhone" loading="lazy"><figcaption>Your library</figcaption></figure>
+      <figure class="panel"><span class="well"><img src="assets/08-fill-sign.png" width="644" height="1400" alt="A form filled in and signed on iPhone" loading="lazy"></span><figcaption>Fill in and sign</figcaption></figure>
+      <figure class="panel"><span class="well"><img src="assets/05-pages.png" width="644" height="1400" alt="Organizing pages on iPhone" loading="lazy"></span><figcaption>Organize pages</figcaption></figure>
+      <figure class="panel"><span class="well"><img src="assets/09-tools.png" width="644" height="1400" alt="The Tools tab on iPhone" loading="lazy"></span><figcaption>Tools</figcaption></figure>
+      <figure class="panel"><span class="well"><img src="assets/01-library.png" width="644" height="1400" alt="The document library on iPhone" loading="lazy"></span><figcaption>Your library</figcaption></figure>
     </div>
   </section>
 
   <section>
     <h2>On Android</h2>
     <div class="shots">
-      <figure><img src="assets/android-fill-sign.png" width="1080" height="2400" alt="A form filled in and signed on Android" loading="lazy"><figcaption>Fill in and sign</figcaption></figure>
-      <figure><img src="assets/android-pages.png" width="1080" height="2400" alt="Organizing pages on Android" loading="lazy"><figcaption>Organize pages</figcaption></figure>
-      <figure><img src="assets/android-tools.png" width="1080" height="2400" alt="The Tools tab on Android" loading="lazy"><figcaption>Tools</figcaption></figure>
-      <figure><img src="assets/android-library.png" width="1080" height="2400" alt="The document library on Android" loading="lazy"><figcaption>Your library</figcaption></figure>
+      <figure class="panel"><span class="well"><img src="assets/android-fill-sign.png" width="1080" height="2400" alt="A form filled in and signed on Android" loading="lazy"></span><figcaption>Fill in and sign</figcaption></figure>
+      <figure class="panel"><span class="well"><img src="assets/android-pages.png" width="1080" height="2400" alt="Organizing pages on Android" loading="lazy"></span><figcaption>Organize pages</figcaption></figure>
+      <figure class="panel"><span class="well"><img src="assets/android-tools.png" width="1080" height="2400" alt="The Tools tab on Android" loading="lazy"></span><figcaption>Tools</figcaption></figure>
+      <figure class="panel"><span class="well"><img src="assets/android-library.png" width="1080" height="2400" alt="The document library on Android" loading="lazy"></span><figcaption>Your library</figcaption></figure>
     </div>
   </section>
 
@@ -93,49 +96,50 @@
     <h2>On Mac, Windows and Linux</h2>
     <p class="lede">On a computer, PDFoundry is one app for Mac, Windows and Linux, built with <a href="https://tauri.app">Tauri</a>: a small Rust app that uses the web view your system already has. A PDF opens where you keep it, and it changes only when you press Save. Save As makes a new file and leaves the original alone.</p>
     <div class="desk-shots">
-      <figure><img src="assets/mac-start.png" width="1180" height="768" alt="Recent files in PDFoundry on a Mac" loading="lazy"><figcaption>Recent files</figcaption></figure>
-      <figure><img src="assets/mac-markup.png" width="1180" height="768" alt="Adding a comment to a rental agreement with a box and an arrow in PDFoundry on a Mac" loading="lazy"><figcaption>Mark up</figcaption></figure>
-      <figure><img src="assets/mac-sign.png" width="1180" height="768" alt="A rental agreement with a highlighted sentence and a signature in PDFoundry on a Mac" loading="lazy"><figcaption>Fill in and sign</figcaption></figure>
-      <figure><img src="assets/mac-organizer.png" width="1180" height="768" alt="Organizing the pages of a document in PDFoundry on a Mac" loading="lazy"><figcaption>Organize pages</figcaption></figure>
-      <figure><img src="assets/windows-sign.png" width="1028" height="729" alt="A rental agreement with a highlighted sentence and a signature in PDFoundry on Windows" loading="lazy"><figcaption>Sign on Windows</figcaption></figure>
-      <figure><img src="assets/linux-tools.png" width="1180" height="775" alt="The Tools page of PDFoundry on Linux" loading="lazy"><figcaption>Tools on Linux</figcaption></figure>
+      <figure class="panel"><figcaption>Recent files</figcaption><span class="well"><img src="assets/mac-start.png" width="1180" height="768" alt="Recent files in PDFoundry on a Mac" loading="lazy"></span></figure>
+      <figure class="panel"><figcaption>Mark up</figcaption><span class="well"><img src="assets/mac-markup.png" width="1180" height="768" alt="Adding a comment to a rental agreement with a box and an arrow in PDFoundry on a Mac" loading="lazy"></span></figure>
+      <figure class="panel"><figcaption>Fill in and sign</figcaption><span class="well"><img src="assets/mac-sign.png" width="1180" height="768" alt="A rental agreement with a highlighted sentence and a signature in PDFoundry on a Mac" loading="lazy"></span></figure>
+      <figure class="panel"><figcaption>Organize pages</figcaption><span class="well"><img src="assets/mac-organizer.png" width="1180" height="768" alt="Organizing the pages of a document in PDFoundry on a Mac" loading="lazy"></span></figure>
+      <figure class="panel"><figcaption>Sign on Windows</figcaption><span class="well"><img src="assets/windows-sign.png" width="1028" height="729" alt="A rental agreement with a highlighted sentence and a signature in PDFoundry on Windows" loading="lazy"></span></figure>
+      <figure class="panel"><figcaption>Tools on Linux</figcaption><span class="well"><img src="assets/linux-tools.png" width="1180" height="775" alt="The Tools page of PDFoundry on Linux" loading="lazy"></span></figure>
     </div>
   </section>
 
   <section id="get">
     <h2>Get the app</h2>
     <div class="stores">
-      <article>
+      <article class="panel">
         <h3>iPhone and iPad</h3>
         <p class="state">Coming soon to the App Store</p>
         <p>Not on the App Store yet. Requires iOS 26 or later. Want to try it now? Join the beta with Apple's TestFlight app.</p>
-        <a class="button download" href="https://testflight.apple.com/join/grpTscFZ">Join the TestFlight beta</a>
+        <a class="button main" href="https://testflight.apple.com/join/grpTscFZ">Join the TestFlight beta</a>
       </article>
-      <article class="live">
+      <article class="live panel">
         <h3>Android</h3>
         <p class="state">Available now, free</p>
         <p>Version 1.5.0. Requires Android 8 or later.</p>
         <a class="play-badge" href="https://play.google.com/store/apps/details?id=io.pdfoundry.app"><img src="assets/google-play-badge.png" width="646" height="250" alt="Get it on Google Play"></a>
       </article>
-      <article class="live">
+      <article class="live panel">
         <h3>Mac, Windows and Linux</h3>
         <p class="state">Available now, free</p>
         <p>Version 3.2.0: one app for Mac (macOS 13 or later, Apple silicon and Intel, notarized by Apple), Windows 10 or 11 and Linux (Ubuntu 22.04, Debian 12 or later, x64 or arm64). The Windows installer is not code-signed: if Windows warns, choose More info, then Run anyway. The apps keep themselves up to date (the Linux .deb links to new versions instead). Using the Mac app 2.0.x or any 1.x? Download the new version once.</p>
-        <a class="button download" href="https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest">Download</a>
+        <a class="button main" href="https://github.com/Fahed-Alhammadi/PDFoundry/releases/latest">Download</a>
       </article>
     </div>
   </section>
 
-  <section class="private">
+  <section class="pair">
+    <div class="panel">
     <h2>Private by design</h2>
     <p>PDFoundry has no account, no ads and no analytics. It never sends your documents or signatures anywhere. On iPhone and iPad it asks for the camera only when you tap Scan, and to add images to your photo library only when you tap Save Image after exporting pages. Text recognition runs on the device, offline. On Android it asks for no permissions at all, not even internet access. On a computer it goes online for one thing only: checking for its own updates.</p>
     <a href="privacy.html">Read the privacy policy</a>
-  </section>
-
-  <section id="contact" class="contact">
+    </div>
+    <div class="panel" id="contact">
     <h2>Help and feedback</h2>
     <p>The <a href="https://github.com/Fahed-Alhammadi/PDFoundry/blob/main/docs/README.md">guides</a> show how to install PDFoundry, how to do each thing, and where your files are. If something does not work, look at the <a href="https://github.com/Fahed-Alhammadi/PDFoundry/blob/main/SUPPORT.md">usual problems</a> first, then <a href="https://github.com/Fahed-Alhammadi/PDFoundry/issues/new/choose">open an issue on GitHub</a>.</p>
     <p>PDFoundry is open source under the MIT License. Bug reports, ideas and code are welcome: <a href="https://github.com/Fahed-Alhammadi/PDFoundry/blob/main/CONTRIBUTING.md">how to contribute</a>.</p>
+    </div>
   </section>
 </main>
 
