@@ -41,7 +41,7 @@ Please **don't** include real personal documents or signatures. Use test files.
 
 ## Known advisories
 
-Three advisories for libraries in the Linux app are repaired in the code and reach you with the next desktop release:
+None in the newest versions. Fixed in desktop 3.2.2:
 
 - **RUSTSEC-2026-0724 and RUSTSEC-2026-0740 (`zbus`), RUSTSEC-2026-0741 (`zvariant`): Linux only, desktop 2.0.0 to 3.2.0.**
   Another program of the same user can send a message that cuts PDFoundry off from the desktop's message bus, makes it use

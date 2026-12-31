@@ -19,7 +19,7 @@ They run in GitHub Actions on every change to the app they belong to.
   The tool bars were rebuilt after that and have not been checked again on a real device.
 - **Updates of the computer app:** on a Mac from 2.0.1 to 3.0.0 and from 3.0.0 to 3.0.1, on Windows from 3.0.0 to 3.0.1, from 3.0.1 to 3.0.2,
   from 3.0.2 to 3.1.0, from 3.1.0 to 3.1.1, from 3.1.1 to 3.1.2, from 3.1.2 to 3.1.3
-  and from 3.1.3 to 3.2.0, with the
+  from 3.1.3 to 3.2.0 and from 3.2.0 to 3.2.2, with the
   settings kept. On Linux the AppImage was seen replacing itself on 31 December 2026, and on Windows the changed update of 3.2.2,
   both with test builds. The new way to restart on the Mac was tried with a separate test app that updated itself: one icon in the Dock all the time.
 - **Quitting on the Mac with unsaved changes**, with the same test app: Quit asks, Cancel keeps the document open, Don't Save ends the app.
