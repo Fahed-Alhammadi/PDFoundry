@@ -41,6 +41,7 @@ on:
       - '.github/scripts/smoke-mac.sh'
       - 'LICENSE' # the build shows it in the app
       - '!desktop/README.md'
+      - '!desktop/scripts/windows-update-test.mjs' # run by hand on a Windows machine
   pull_request:
     branches: [main]
     paths: *paths
