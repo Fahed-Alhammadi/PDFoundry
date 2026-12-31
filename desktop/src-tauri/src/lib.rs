@@ -282,6 +282,11 @@ pub fn run() {
         dev::dev_bytes,
         dev::dev_read
     ]);
+    // First, while nothing else runs: the environment is not safe to change later.
+    #[cfg(target_os = "linux")]
+    if window::theme_is_fixed(|name| std::env::var_os(name)) {
+        std::env::remove_var("GTK_THEME");
+    }
     let queue: Queue = Arc::new(Fifo::start("pdfoundry-store"));
     let invoke_queue = queue.clone();
     // In the user's folder until the files of this start, or of a second launch, are read (setup).
@@ -343,6 +348,15 @@ pub fn run() {
         .menu(menu::menu)
         .on_menu_event(|app, event| menu_event(app, event.id().as_ref()))
         .setup(move |app| {
+            #[cfg(target_os = "linux")]
+            {
+                use gtk::prelude::GtkSettingsExt;
+                // GTK's own theme has a light and a dark form; the desktop's may have only one, and then the menu bar
+                // cannot be read in the other appearance. A theme the user asks for with GTK_THEME still wins.
+                if let Some(settings) = gtk::Settings::default() {
+                    settings.set_gtk_theme_name(Some("Adwaita"));
+                }
+            }
             let folder = store::data_folder(
                 app.path().app_data_dir()?,
                 std::env::var_os("PDFOUNDRY_DATA"),
@@ -443,6 +457,7 @@ fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(window::SIZE.0, window::SIZE.1)
         .min_inner_size(760.0, 520.0)
         .theme(theme(appearance))
+        .initialization_script(window::first_look(appearance))
         .visible(false)
         // Windows: without Edge's own shortcuts. Ctrl+P printed the window without the pages, Ctrl+F opened Edge's
         // search, and F5 loaded the window again, without the unsaved changes.

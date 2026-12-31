@@ -7,8 +7,8 @@
 #  2. the app opens its window "PDFoundry" and keeps running;
 #  3. the app's setup ran: in its data folder it wrote settings.json (welcomed) and the welcome guide;
 #  4. the window's page loaded and drew: in a picture of the window (PrintWindow, which WebView2 content reaches) the
-#     web view below the title and menu bars has many colours (the library with the welcome guide's card and text);
-#     a page that did not load leaves it one colour;
+#     web view below the title and menu bars has the orange Open button, which the page's script makes;
+#     a page that did not load leaves it without;
 #  5. ten seconds later it still runs;
 #  6. closing its window (WM_CLOSE, as the close button does) ends it: the close request goes through the app's queue
 #     and, with nothing unsaved, closes the window without a question.
@@ -39,10 +39,10 @@ function Fail([string] $message) {
   throw $message
 }
 
-# The window as a picture, and how many colours its web view has: the window below its title bar and menu bar (the
-# system draws those, so their text says nothing about the page) and inside its border. Every fourth pixel is enough
-# to tell content from an empty web view, which is one colour.
-function Colours([IntPtr] $hwnd, [string] $save) {
+# The window as a picture, and how much of the orange Open button its web view has: only the page's script makes the
+# button, so a page that did not load, or whose script did not run, has none. Looked for at the top right, below the title
+# bar and the menu bar; every second pixel is enough.
+function Orange([IntPtr] $hwnd, [string] $save) {
   $rect = New-Object Win+Rect
   if (-not [Win]::GetWindowRect($hwnd, [ref] $rect)) { return 0 }
   $width = $rect.Right - $rect.Left
@@ -56,12 +56,14 @@ function Colours([IntPtr] $hwnd, [string] $save) {
     $null = [Win]::PrintWindow($hwnd, $hdc, 2)
     $graphics.ReleaseHdc($hdc)
     if ($save) { $bitmap.Save($save, [System.Drawing.Imaging.ImageFormat]::Png) }
-    $seen = New-Object 'System.Collections.Generic.HashSet[int]'
-    $top = [Math]::Min(100, [int]($height / 2))
-    for ($y = $top; $y -lt $height - 12; $y += 4) {
-      for ($x = 12; $x -lt $width - 12; $x += 4) { $null = $seen.Add($bitmap.GetPixel($x, $y).ToArgb()) }
+    $orange = 0
+    for ($y = 56; $y -lt [Math]::Min(160, $height); $y += 2) {
+      for ($x = [int]($width / 2); $x -lt $width - 12; $x += 2) {
+        $c = $bitmap.GetPixel($x, $y)
+        if ($c.R -gt 180 -and $c.G -gt 40 -and $c.G -lt 110 -and $c.B -lt 60) { $orange++ }
+      }
     }
-    return $seen.Count
+    return $orange
   } finally {
     $graphics.Dispose()
     $bitmap.Dispose()
@@ -121,20 +123,21 @@ try {
   Write-Output "data folder written: $data"
 
   # 4. The page drew.
-  $colours = 0
+  $orange = 0
   for ($i = 0; $i -lt 45; $i++) {
     $app.Refresh()
     if ($app.HasExited) { Fail "the app ended by itself ($($app.ExitCode))" }
-    $colours = Colours $hwnd ''
-    if ($colours -ge 64) { break }
+    $orange = Orange $hwnd ''
+    if ($orange -ge 150) { break }
     Start-Sleep -Seconds 2
   }
   if ($Picture) {
+    Start-Sleep -Seconds 3 # the list gets its pictures
     $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Picture)
-    $null = Colours $hwnd $Picture
+    $null = Orange $hwnd $Picture
   }
-  if ($colours -lt 64) { Fail "the web view shows $colours colours: its page did not draw" }
-  Write-Output "the web view shows $colours colours"
+  if ($orange -lt 150) { Fail "the web view shows no Open button ($orange orange pixels): its page did not draw" }
+  Write-Output "the web view shows the Open button ($orange orange pixels)"
 
   # 5. Still running.
   Start-Sleep -Seconds 10
