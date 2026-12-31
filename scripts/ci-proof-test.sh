@@ -15,7 +15,7 @@ expect() { # NAME WANT GOT
 }
 
 mkdir "$WORK/bin" "$WORK/repo"
-# The fake gh: FAKE_PR, FAKE_COMPARE, FAKE_RUNS ("id commit" lines) and FAKE_JOBS are the filtered
+# The fake gh: FAKE_PR ("number commit"), FAKE_COMPARE, FAKE_RUNS ("number id commit" lines) and FAKE_JOBS are the filtered
 # answers, "error" a failed call.
 cat >"$WORK/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
@@ -39,7 +39,7 @@ FAKE
 chmod +x "$WORK/bin/gh"
 export PATH="$WORK/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$WORK/out"
 export FAKE_PR="" FAKE_COMPARE=ahead GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch
-export UPLOAD=false FAKE_RUNS="" FAKE_JOBS=1 PR_HEAD=2222222222222222222222222222222222222222
+export GITHUB_RUN_NUMBER=50 UPLOAD=false FAKE_RUNS="" FAKE_JOBS=1 PR_HEAD=2222222222222222222222222222222222222222
 BAD=3333333333333333333333333333333333333333
 
 cd "$WORK/repo"
@@ -61,8 +61,12 @@ same() { # NAME WANT [release]
   expect "$1" "tested=$2" "$(cat "$GITHUB_OUTPUT")"
 }
 same "no pull request run with these files" false
-FAKE_PR=$PR_HEAD
+FAKE_PR="40 $PR_HEAD"
 same "a pull request run passed with these files" true
+FAKE_PR="60 $PR_HEAD" same "not one from after this run" false
+FAKE_PR="60 $BAD
+40 $PR_HEAD" same "but an earlier one behind it" true
+GITHUB_RUN_NUMBER="" same "not when this run has no number" false
 FAKE_COMPARE=identical
 same "a pull request merged as it is" true
 for FAKE_COMPARE in diverged behind error ""; do
@@ -75,7 +79,7 @@ FAKE_PR=error
 same "an error is no yes" false
 FAKE_PR='{"message":"Not Found"}'
 same "an error text is no yes" false
-FAKE_PR=$PR_HEAD
+FAKE_PR="40 $PR_HEAD"
 
 # A release: only where the workflow allows it, and only on a pull request's word.
 GITHUB_REF_TYPE=tag same "a release tag relies on the pull request" true release
@@ -101,7 +105,7 @@ GITHUB_EVENT_NAME=workflow_dispatch same "nor for a run by hand of a tagged comm
 GITHUB_EVENT_NAME=push
 commit app/a.rs >/dev/null
 same "nor for a commit after it" false
-FAKE_PR=$PR_HEAD
+FAKE_PR="40 $PR_HEAD"
 g checkout -q "$(g rev-list --max-parents=0 HEAD)"
 same "not without a commit before this one" false
 
@@ -129,7 +133,7 @@ pull() { # FILE [FILE ON MAIN]...
   shift
   g checkout -q -B pr main
   head=$(commit "$file")
-  FAKE_RUNS="7 $head"
+  FAKE_RUNS="40 7 $head"
   g checkout -q main
   while [ $# -gt 0 ]; do
     if [ "$1" = revert ]; then g revert --no-edit HEAD >/dev/null; else commit "$1" >/dev/null; fi
@@ -140,13 +144,14 @@ pull() { # FILE [FILE ON MAIN]...
 }
 pull app/a.rs Website/index.html
 same "only other files changed in between" true
+FAKE_RUNS="6${FAKE_RUNS#4}" same "not when that run is from after this one" false
 FAKE_JOBS=0 same "not when that run skipped its tests" false
 FAKE_JOBS=error same "nor when its jobs are not known" false
 FAKE_RUNS=error same "nor on an error" false
-FAKE_RUNS="7 $BAD" same "nor when its commit is not found" false
+FAKE_RUNS="40 7 $BAD" same "nor when its commit is not found" false
 GITHUB_REF_TYPE=tag same "nor for a release tag" false release
 GITHUB_EVENT_NAME=workflow_dispatch UPLOAD=true same "nor for an upload" false release
-FAKE_RUNS="8 $BAD
+FAKE_RUNS="41 8 $BAD
 $FAKE_RUNS" same "a commit that is not found does not hide the next run" true
 pull app/a.rs app/README.md
 same "a file the workflow leaves out is another file" true
@@ -162,7 +167,7 @@ pull app/a.rs Website/index.html
 g clone -q --single-branch --no-local "$WORK/repo" "$WORK/clone"
 g config uploadpack.allowAnySHA1InWant true
 cd "$WORK/clone"
-! git cat-file -e "${FAKE_RUNS#7 }" 2>/dev/null || { echo "the clone has the commit" >&2; failed=1; }
+! git cat-file -e "${FAKE_RUNS##* }" 2>/dev/null || { echo "the clone has the commit" >&2; failed=1; }
 git remote set-url origin "$WORK/nowhere"
 same "a commit that cannot be fetched" false
 git remote set-url origin "$WORK/repo"
