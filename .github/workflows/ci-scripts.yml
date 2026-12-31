@@ -1,0 +1,32 @@
+# The script all three app workflows share: scripts/ci-proof.sh decides whether tests may be skipped, so a mistake in it
+# would go unseen. It is checked here, once, and a change to it starts no app workflow: it is in none of the apps.
+name: CI scripts
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "scripts/ci-proof*.sh"
+      - ".github/workflows/ci-scripts.yml"
+  pull_request:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: scripts/ci-proof-test.sh

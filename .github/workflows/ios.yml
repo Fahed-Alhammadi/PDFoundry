@@ -1,7 +1,8 @@
 # - Push to main / pull request touching the iOS app: unit tests on the simulator (unsigned).
 # - Push a tag ios-X.Y.Z (must match the iOS target's MARKETING_VERSION in project.yml): archives the signed app
-#   and uploads it to App Store Connect (TestFlight), once the unit tests passed on the same commit.
-# - "Run workflow" (manual): the unit tests, then an archive; tick "upload" to also send it to TestFlight.
+#   and uploads it to App Store Connect (TestFlight), once the tests passed with the same files.
+# - "Run workflow" (manual): the tests, then an archive; tick "upload" to also send it to TestFlight.
+# - A tag or an upload does not repeat the tests when the pull request passed with exactly the same files.
 # Every upload reaches the internal group automatically, with the notes in
 # AppStore/whatsnew/en-US.txt. External testers are done by hand in App Store Connect: add the
 # build to the external group "Testing" and send it to Beta App Review.
@@ -25,7 +26,6 @@ on:
       - "project.yml"
       - "LICENSE"
       - ".github/workflows/ios.yml"
-      - "scripts/ci-proof*.sh"
   pull_request:
     branches: [main]
     paths: *paths
@@ -44,8 +44,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
-  # A push to main is not tested again when its pull request passed with the same files, or when a release tag on it
-  # tests everything anyway. Tags, pull requests and manual runs always test.
+  # Nothing is tested twice: a push to main, a release tag and an upload by hand rely on the pull request when it passed
+  # with the same files. Pull requests and manual runs without an upload always test (scripts/ci-proof.sh, which
+  # has its own test in ci-scripts.yml).
   plan:
     name: Tested already?
     runs-on: ubuntu-24.04
@@ -60,13 +61,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the history and the tags
-      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
-      - run: scripts/ci-proof-test.sh
       - id: proof
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-        run: scripts/ci-proof.sh same-files ios.yml 'ios-[0-9]*'
+          UPLOAD: ${{ inputs.upload || false }}
+        run: scripts/ci-proof.sh same-files ios.yml 'ios-[0-9]*' release
 
   test:
     needs: plan
@@ -97,8 +96,12 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
   archive:
-    needs: test
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
+    needs: [plan, test]
+    # Only when the tests passed: here, or in the pull request with the same files (then the job above is skipped).
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.plan.outputs.tested == 'true')) &&
+      (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')
     runs-on: xcode-27
     timeout-minutes: 90
     steps:

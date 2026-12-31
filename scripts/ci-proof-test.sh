@@ -23,7 +23,7 @@ case "$2" in
     # The question must be about the files that are checked out.
     [[ "$4" == *"$(git rev-parse 'HEAD^{tree}')"* ]] || exit 2
     answer="$FAKE_PR" ;;
-  "repos/o/r/compare/$BEFORE...$PR_HEAD") answer="$FAKE_COMPARE" ;;
+  "repos/o/r/compare/$(git rev-parse 'HEAD^')...$PR_HEAD") answer="$FAKE_COMPARE" ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 if [ "$answer" = error ]; then echo '{"message":"Server Error"}'; exit 1; fi
@@ -32,7 +32,7 @@ FAKE
 chmod +x "$WORK/bin/gh"
 export PATH="$WORK/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$WORK/out"
 export FAKE_PR="" FAKE_COMPARE=ahead GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch
-export BEFORE=1111111111111111111111111111111111111111 PR_HEAD=2222222222222222222222222222222222222222
+export UPLOAD=false PR_HEAD=2222222222222222222222222222222222222222
 
 cd "$WORK/repo"
 g() { git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false "$@"; }
@@ -45,10 +45,11 @@ commit() { # FILE
   g rev-parse HEAD
 }
 commit app/a.rs >/dev/null
+commit app/a.rs >/dev/null
 
-same() { # NAME WANT
+same() { # NAME WANT [release]
   : >"$GITHUB_OUTPUT"
-  bash "$PROOF" same-files t.yml 'desktop-[0-9]*' >"$WORK/log" 2>&1 || true
+  bash "$PROOF" same-files t.yml 'desktop-[0-9]*' ${3:+"$3"} >"$WORK/log" 2>&1 || true
   expect "$1" "tested=$2" "$(cat "$GITHUB_OUTPUT")"
 }
 same "no pull request run with these files" false
@@ -67,21 +68,34 @@ same "an error is no yes" false
 FAKE_PR='{"message":"Not Found"}'
 same "an error text is no yes" false
 FAKE_PR=$PR_HEAD
-before=$BEFORE
-BEFORE="" same "not without knowing what main was before" false
-BEFORE=$before
+
+# A release: only where the workflow allows it, and only on a pull request's word.
+GITHUB_REF_TYPE=tag same "a release tag relies on the pull request" true release
+GITHUB_REF_TYPE=tag same "not where the workflow does not allow it" false
+FAKE_COMPARE=diverged GITHUB_REF_TYPE=tag same "nor on an old pull request" false release
+FAKE_PR=error GITHUB_REF_TYPE=tag same "nor on an error" false release
+GITHUB_EVENT_NAME=workflow_dispatch
+UPLOAD=true same "so does an upload by hand" true release
+UPLOAD=true same "not where the workflow does not allow it (upload)" false
+same "a run by hand without an upload tests" false release
+GITHUB_EVENT_NAME=pull_request UPLOAD=true same "a pull request tests" false release
+GITHUB_EVENT_NAME=push
 
 FAKE_PR=""
 g tag android-1.0.0
 same "a tag of another app is not this one" false
 g tag desktop-1.0.0
 same "a commit with a release tag is left to the tag's run" true
-GITHUB_REF_TYPE=tag same "never for the tag itself" false
+GITHUB_REF_TYPE=tag same "a tag is no proof for its own run" false release
+GITHUB_EVENT_NAME=workflow_dispatch UPLOAD=true same "nor for an upload of a tagged commit" false release
 GITHUB_REF_TYPE=branch
 GITHUB_EVENT_NAME=workflow_dispatch same "nor for a run by hand of a tagged commit" false
 GITHUB_EVENT_NAME=push
 commit app/a.rs >/dev/null
 same "nor for a commit after it" false
+FAKE_PR=$PR_HEAD
+g checkout -q "$(g rev-list --max-parents=0 HEAD)"
+same "not without a commit before this one" false
 
 [ "$failed" = 0 ] || { echo "ci-proof test failed" >&2; exit 1; }
 echo "ci-proof test passed"
