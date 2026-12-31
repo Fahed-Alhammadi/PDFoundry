@@ -468,3 +468,16 @@ fn an_appimage_looks_for_its_files_in_the_folder_it_was_started_in() {
     assert_eq!(start(false, dir.path()), None, "no AppImage");
     assert_eq!(start(true, &dir.path().join("gone")), None);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn only_the_theme_an_appimage_sets_by_itself_gives_way_to_the_apps_appearance() {
+    let fixed = |set: &[&str]| theme_is_fixed(|name| set.contains(&name).then(|| "Adwaita:light".into()));
+    assert!(fixed(&["APPDIR", "GTK_THEME"]));
+    assert!(!fixed(&["GTK_THEME"]), "the user's own, with the .deb");
+    assert!(
+        !fixed(&["APPDIR", "GTK_THEME", "APPIMAGE_GTK_THEME"]),
+        "the user's own, with the AppImage"
+    );
+    assert!(!fixed(&["APPDIR"]));
+}

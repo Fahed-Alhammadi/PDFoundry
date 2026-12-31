@@ -382,7 +382,7 @@ jobs:
             grep -q "^Exec=$(basename "$program")" "$entry" || { echo "::error::$entry does not start $program"; exit 1; }
             grep -q '^MimeType=.*application/pdf' "$entry" || { echo "::error::$entry does not open PDFs"; exit 1; }
             echo "installed $pkg: $program, $entry"
-            smoke "$program" "$PICTURES/$NAME-deb.png"
+            APPEARANCE=dark smoke "$program" "$PICTURES/$NAME-deb.png"
             sudo apt-get remove -y "$pkg"
           fi
 

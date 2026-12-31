@@ -16,13 +16,14 @@ iPhone and iPad
 - A signature from a picture with a see-through background keeps its lighter ink.
 - Saving, protecting and recovering a document that another app changes at the same moment is safer.
 
-## Desktop 3.2.1 (2026-12-31)
+## Desktop 3.2.2 (2026-12-31)
 
-**Security fixes for Linux, and two faults around updates and links.**
+**Security fixes for Linux, and faults around updates, links and the menu bar.** 3.2.1 was not published: its last check showed the menu bar fault.
 
 - Linux: another program of the same user can no longer cut PDFoundry off from the desktop's message bus or make it use a lot of memory (RUSTSEC-2026-0724, 0740 and 0741 in the libraries `zbus` and `zvariant`).
 - Linux, AppImage: a link opens the browser or mail program without the AppImage's own library paths. With them it could fail to start on newer systems.
 - Linux, AppImage: `PDFoundry.AppImage letter.pdf` in a terminal opens the file. Only a full path worked.
+- Linux: the menu bar follows the appearance chosen in PDFoundry. In Dark its text could hardly be read on some desktops, always with the AppImage on a light one. Menus and dialogs now use GTK's own theme, also with the `.deb`.
 - Windows and Linux: after **Restart to update**, the document PDFoundry was first started with no longer opens again by itself. The version before starts the update, so the fault can show one last time with this one.
 
 ## Android 1.5.0 (2026-12-30)

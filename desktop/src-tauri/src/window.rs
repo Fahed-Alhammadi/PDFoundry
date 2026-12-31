@@ -127,6 +127,14 @@ pub fn restore_place<R: Runtime>(window: &WebviewWindow<R>, place: Place) -> tau
     Ok(())
 }
 
+/// An AppImage's start script sets GTK_THEME to the light or dark form of GTK's theme, as the desktop is. That wins over
+/// the appearance chosen in the app, so the menu bar had dark text on a dark window. True when it has to go; a theme the
+/// user asked for with APPIMAGE_GTK_THEME stays.
+#[cfg(target_os = "linux")]
+pub fn theme_is_fixed(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    var("APPDIR").is_some() && var("GTK_THEME").is_some() && var("APPIMAGE_GTK_THEME").is_none()
+}
+
 /// The folder the user started an AppImage in. It starts its program in a folder inside itself, where a file named
 /// without its folder (`PDFoundry.AppImage letter.pdf` in a terminal) is not found, and leaves the user's folder in OWD.
 /// None for every other build: it already runs in the user's folder.
