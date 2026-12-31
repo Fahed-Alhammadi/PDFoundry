@@ -16,7 +16,7 @@ iPhone and iPad
 - A signature from a picture with a see-through background keeps its lighter ink.
 - Saving, protecting and recovering a document that another app changes at the same moment is safer.
 
-## Desktop 3.2.2 (2026-12-31)
+## Desktop 3.2.2 (2027-01-01)
 
 **Security fixes for Linux, and faults around updates, links and the menu bar.** 3.2.1 was not published: its last check showed the menu bar fault.
 
