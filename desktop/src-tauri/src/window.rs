@@ -10,7 +10,7 @@ use tauri::{
 };
 
 use crate::commands::{send, AppState, Fifo, Job, OpenDocument};
-use crate::store::{resolve, Place, Store};
+use crate::store::{resolve, Appearance, Place, Store};
 
 /// The title bar: the open document's name (with "(edited)" where the system shows no edited mark), then the app.
 pub fn window_title(file: Option<&str>, edited: bool, mac: bool) -> String {
@@ -125,6 +125,27 @@ pub fn restore_place<R: Runtime>(window: &WebviewWindow<R>, place: Place) -> tau
         window.maximize()?;
     }
     Ok(())
+}
+
+/// Runs before the page: gives it the appearance it is about to be told (app.ts), so that a dark window does not start
+/// with a light page.
+pub fn first_look(appearance: Appearance) -> String {
+    let look = match appearance {
+        Appearance::Light => "'light'",
+        Appearance::Dark => "'dark'",
+        Appearance::System => "matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'",
+    };
+    // The page's root may not exist yet.
+    format!(
+        "(() => {{
+  const set = () => {{
+    const root = document.documentElement;
+    if (root && !root.dataset.theme) root.dataset.theme = {look};
+    return !!root;
+  }};
+  if (!set()) new MutationObserver((_, seen) => set() && seen.disconnect()).observe(document, {{ childList: true }});
+}})();"
+    )
 }
 
 /// An AppImage's start script sets GTK_THEME to the light or dark form of GTK's theme, as the desktop is. That wins over

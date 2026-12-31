@@ -24,6 +24,7 @@ iPhone and iPad
 - Linux, AppImage: a link opens the browser or mail program without the AppImage's own library paths. With them it could fail to start on newer systems.
 - Linux, AppImage: `PDFoundry.AppImage letter.pdf` in a terminal opens the file. Only a full path worked.
 - Linux: the menu bar follows the appearance chosen in PDFoundry. In Dark its text could hardly be read on some desktops, always with the AppImage on a light one. Menus and dialogs now use GTK's own theme, also with the `.deb`.
+- In Dark, the window no longer shows a light page for a moment when PDFoundry starts.
 - Windows and Linux: after **Restart to update**, the document PDFoundry was first started with no longer opens again by itself. The version before starts the update, so the fault can show one last time with this one.
 
 ## Android 1.5.0 (2026-12-30)

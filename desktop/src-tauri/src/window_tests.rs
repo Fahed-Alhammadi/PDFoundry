@@ -481,3 +481,12 @@ fn only_the_theme_an_appimage_sets_by_itself_gives_way_to_the_apps_appearance() 
     );
     assert!(!fixed(&["APPDIR"]));
 }
+
+#[test]
+fn the_page_starts_in_the_appearance_the_window_has() {
+    use crate::store::Appearance;
+    assert!(first_look(Appearance::Dark).contains("root.dataset.theme = 'dark';"));
+    assert!(first_look(Appearance::Light).contains("root.dataset.theme = 'light';"));
+    assert!(first_look(Appearance::System)
+        .contains("matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'"));
+}

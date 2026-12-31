@@ -7,9 +7,9 @@
 # What it proves, in order:
 #  1. the window "PDFoundry" appears, and the app keeps running;
 #  2. the app's setup ran: in a throwaway data folder it wrote settings.json (welcomed) and the welcome guide;
-#  3. the window's page loaded and drew: in a picture of the screen, the web view (the window below its menu bar) has
-#     many colours (the library with the welcome guide's card, its thumbnail and text). A page that did not load
-#     leaves it one plain colour;
+#  3. the window's page works and drew: in a picture of the screen, the web view (the window below its menu bar) has
+#     the orange Open button, which the page's script makes. A page that did not load leaves it one plain colour, and
+#     one whose script did not run has only the background;
 #     The menu bar above it can be read;
 #  4. ten seconds later it still runs and nothing panicked;
 #  5. File > Quit (Ctrl+Q, typed into the window) ends it: the close request goes through the app's queue and, with
@@ -99,31 +99,36 @@ grep -Eq '"welcomed": *true' "$data/settings.json" 2>/dev/null || fail "no setti
 echo "data folder written: $data"
 
 # 3. The page drew. The whole screen is pictured (no window manager: the window is the only thing on it), and the
-# colours are counted in the web view only: the window below its menu bar (GTK draws the menu bar itself, so its text
-# says nothing about the page). An empty web view is one colour.
+# pixels in the orange of the Open button are counted in the web view only: the window below its menu bar.
 shot="$home/screen.png"
 eval "$(xdotool getwindowgeometry --shell "$wid")" # X, Y, WIDTH, HEIGHT
 menu=40
 page="$((WIDTH))x$((HEIGHT - menu))+$((X))+$((Y + menu))"
-colours=0
+orange=0
 for _ in $(seq 45); do
   alive
   if import -window root "$shot" 2>"$home/import.log"; then
-    colours=$(convert "$shot" -crop "$page" +repage -format '%k' info: 2>>"$home/import.log" || true)
+    orange=$(convert "$shot" -crop "$page" +repage -fuzz 10% -fill black +opaque '#d64a18' -fuzz 0 -fill white +opaque black \
+      -format '%[fx:int(mean*w*h)]' info: 2>>"$home/import.log" || true)
   fi
-  [[ $colours =~ ^[0-9]+$ ]] || colours=0
-  [ "$colours" -ge 64 ] && break
+  [[ $orange =~ ^[0-9]+$ ]] || orange=0
+  [ "$orange" -ge 500 ] && break
   sleep 2
 done
+# A moment later the list has its pictures.
+if [ "$orange" -ge 500 ]; then
+  sleep 3
+  import -window root "$shot"
+fi
 if [ -n "$picture" ] && [ -s "$shot" ]; then
   mkdir -p "$(dirname "$picture")"
   cp "$shot" "$picture"
 fi
-if [ "$colours" -lt 64 ]; then
+if [ "$orange" -lt 500 ]; then
   cat "$home/import.log"
-  fail "the web view ($page) shows $colours colours: the window's page did not draw"
+  fail "the web view ($page) shows $orange orange pixels: the window's page did not draw"
 fi
-echo "the web view ($page) shows $colours colours"
+echo "the web view ($page) shows the Open button ($orange orange pixels)"
 # The menu bar can be read: its text is far lighter or darker than its background (0 to 1). The app is dark here and the
 # desktop light, where 3.2.0 showed dark text on dark.
 contrast=$(convert "$shot" -crop "240x22+$((X))+$((Y + 2))" +repage -colorspace Gray -format '%[fx:maxima-minima]' info:)

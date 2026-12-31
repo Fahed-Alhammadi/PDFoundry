@@ -457,6 +457,7 @@ fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(window::SIZE.0, window::SIZE.1)
         .min_inner_size(760.0, 520.0)
         .theme(theme(appearance))
+        .initialization_script(window::first_look(appearance))
         .visible(false)
         // Windows: without Edge's own shortcuts. Ctrl+P printed the window without the pages, Ctrl+F opened Edge's
         // search, and F5 loaded the window again, without the unsaved changes.
