@@ -21,6 +21,7 @@ on:
       - ".github/scripts/smoke-android.sh"
       - ".github/scripts/test-android.sh"
       - "LICENSE" # the app shows it
+      - ".gitattributes" # line endings of every file
       # The store page and the readme are not in the app.
       - "!android/README.md"
       - "!android/play/**"
