@@ -15,10 +15,15 @@
 # Tested by scripts/ci-proof-test.sh, in the workflow ci-scripts.yml.
 set -euo pipefail
 
+# Only runs from before this one count (GitHub numbers the runs of a workflow). A later pull request
+# run was merged into a later main, which may hold what this commit lacks. That matters when an old
+# run is started again.
+earlier() { [[ "$1" =~ ^[0-9]+$ && "${GITHUB_RUN_NUMBER:-}" =~ ^[0-9]+$ ]] && ((10#$1 < 10#$GITHUB_RUN_NUMBER)); }
+
 runs() { gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?$2" --jq "$3"; }
 
 same_files() { # WORKFLOW TAGS [release]
-  local tree head before
+  local tree found number head before
   case "$GITHUB_EVENT_NAME/$GITHUB_REF_TYPE" in
     push/branch) ;;
     push/tag) [ "${3:-}" = release ] || return 1 ;;
@@ -31,8 +36,13 @@ same_files() { # WORKFLOW TAGS [release]
   fi
   before="$(git rev-parse --verify --quiet 'HEAD^')" || return 1
   tree="$(git rev-parse 'HEAD^{tree}')" || return 1
-  head="$(runs "$1" "event=pull_request&status=success&per_page=30" \
-    "[.workflow_runs[] | select(.head_commit.tree_id == \"$tree\") | .head_sha] | first // empty")" || return 1
+  found="$(runs "$1" "event=pull_request&status=success&per_page=30" \
+    ".workflow_runs[] | select(.head_commit.tree_id == \"$tree\") | \"\(.run_number) \(.head_sha)\"")" || return 1
+  head=
+  while read -r number head; do
+    ! earlier "$number" || break
+    head=
+  done <<<"$found"
   # Only a commit is a yes: on an error gh prints GitHub's answer here too.
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
   # The run tested the pull request merged into main. Those are these files only if the pull
@@ -67,15 +77,16 @@ product_paths() { # WORKFLOW
 
 # The product's files are those a pull request run of WORKFLOW passed with, whatever else changed.
 same_product() { # WORKFLOW
-  local list path found id head touched ran
+  local list path found number id head touched ran
   local paths=()
   [ "$GITHUB_EVENT_NAME/$GITHUB_REF_TYPE" = push/branch ] || return 1
   list="$(product_paths "$1")" || return 1
   while IFS= read -r path; do paths+=("$path"); done <<<"$list"
   git rev-parse --verify --quiet 'HEAD^' >/dev/null || return 1
   found="$(runs "$1" "event=pull_request&status=success&per_page=30" \
-    '.workflow_runs[] | "\(.id) \(.head_sha)"')" || return 1
-  while read -r id head; do
+    '.workflow_runs[] | "\(.run_number) \(.id) \(.head_sha)"')" || return 1
+  while read -r number id head; do
+    earlier "$number" || continue
     [[ "$id" =~ ^[0-9]+$ && "$head" =~ ^[0-9a-f]{40}$ ]] || continue
     # The branch may be deleted: its commit is then not in the clone, but GitHub still has it.
     git cat-file -e "$head^{commit}" 2>/dev/null ||
