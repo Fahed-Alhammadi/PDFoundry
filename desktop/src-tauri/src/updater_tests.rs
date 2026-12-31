@@ -568,6 +568,36 @@ fn a_download_an_earlier_run_never_installed_is_removed_at_start_and_nothing_els
 }
 
 #[test]
+fn only_the_start_made_by_the_update_leaves_the_files_of_the_start_before_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let files = ["C:\\My Files\\A.pdf".to_string()];
+    let note = |at: u64| {
+        let note = Note {
+            version: "2.0.1".into(),
+            at,
+            opened_with: files.to_vec(),
+        };
+        std::fs::write(folder.join(NOTE), serde_json::to_vec(&note).unwrap()).unwrap();
+    };
+    assert!(!started_by_update(folder, "2.0.1", &files), "no update");
+    leave_note(folder, "2.0.1", &files);
+    assert!(started_by_update(folder, "2.0.1", &files));
+    assert!(!started_by_update(folder, "2.0.1", &files), "only once");
+    // The installer was cancelled: the old version starts again.
+    leave_note(folder, "2.0.1", &files);
+    assert!(!started_by_update(folder, "2.0.0", &files));
+    assert!(names(folder).is_empty(), "and the note is gone");
+    // Another file was opened.
+    leave_note(folder, "2.0.1", &files);
+    assert!(!started_by_update(folder, "2.0.1", &["C:\\B.pdf".to_string()]));
+    note(now_ms() - NOTE_LASTS - 1000);
+    assert!(!started_by_update(folder, "2.0.1", &files), "an old note");
+    std::fs::write(folder.join(NOTE), "{").unwrap();
+    assert!(!started_by_update(folder, "2.0.1", &files), "a damaged note");
+}
+
+#[test]
 fn a_check_that_panics_does_not_block_the_next_one() {
     let p = signed_package("2.0.1");
     let updates = Updates::new(true, p.updates_folder());

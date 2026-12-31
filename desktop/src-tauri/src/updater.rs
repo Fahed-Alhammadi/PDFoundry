@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::{Error, Update, Updater, UpdaterExt};
@@ -424,10 +424,15 @@ impl Updates {
         // Read, then removed: on Windows the installer ends this process, so nothing could remove it afterwards.
         let bytes = std::fs::read(&ready.file);
         clear(&self.folder);
+        if cfg!(windows) {
+            let opened_with: Vec<String> = std::env::args().skip(1).collect();
+            leave_note(&self.folder, &ready.update.version, &opened_with);
+        }
         let installed = bytes
             .map_err(|e| e.to_string())
             .and_then(|bytes| ready.update.install(&bytes).map_err(|e| message(&e)));
         installed.inspect_err(|message| {
+            let _ = std::fs::remove_file(self.folder.join(NOTE));
             self.set(
                 UpdateState::Error {
                     message: message.clone(),
@@ -474,6 +479,46 @@ fn newer(version: &str, than: &str) -> bool {
         (Ok(version), Ok(than)) => version > than,
         _ => false,
     }
+}
+
+/// On Windows the installer starts the new version with the files this one was once opened with, and the updater has no
+/// way to leave them out. So this version leaves a note in the updates folder, and the new one opens nothing then.
+#[derive(Serialize, Deserialize)]
+struct Note {
+    version: String,
+    at: u64,
+    opened_with: Vec<String>,
+}
+
+const NOTE: &str = "restart.json";
+/// An installer takes seconds. A note older than this is from one that was stopped.
+const NOTE_LASTS: u64 = 10 * 60 * 1000;
+
+fn leave_note(folder: &Path, version: &str, opened_with: &[String]) {
+    let note = Note {
+        version: version.into(),
+        at: now_ms(),
+        opened_with: opened_with.to_vec(),
+    };
+    let written = serde_json::to_vec(&note)
+        .map_err(std::io::Error::from)
+        .and_then(|note| std::fs::write(folder.join(NOTE), note));
+    if let Err(e) = written {
+        eprintln!("pdfoundry: the files of this start may open again after the update: {e}");
+    }
+}
+
+/// Was this start (`version`, with `args`) made by the installer of an update just now? Asked once at every start: the
+/// note is gone afterwards. Anything that does not fit is an ordinary start, whose files must open.
+pub fn started_by_update(folder: &Path, version: &str, args: &[String]) -> bool {
+    let file = folder.join(NOTE);
+    let Ok(note) = std::fs::read(&file) else {
+        return false;
+    };
+    let _ = std::fs::remove_file(&file);
+    serde_json::from_slice::<Note>(&note).is_ok_and(|note| {
+        note.version == version && now_ms().saturating_sub(note.at) < NOTE_LASTS && note.opened_with == args
+    })
 }
 
 /// The download in progress, in the updates folder.

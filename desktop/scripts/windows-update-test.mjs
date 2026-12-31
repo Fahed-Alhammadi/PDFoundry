@@ -1,21 +1,24 @@
 // Updater test on the Windows test VM (claude-win-vm): installs an older PDFoundry from its GitHub release, changes a
 // setting, lets the app find and download the newest release through its own updater, presses "Restart to update" and
-// checks that the new version is installed, starts, keeps the setting and calls itself the latest. Then it removes
-// everything it made.
+// checks that the new version is installed, starts, keeps the setting, does not open the document of the first start
+// again and calls itself the latest. Then it removes everything it made.
 //
 // Needs the VM's GUI helper (C:\tools\gui-helper) and Playwright (C:\tools\playwright). Run it over SSH from the
 // project copy:
 //   node C:\work\PDFoundry\desktop\scripts\windows-update-test.mjs --from 3.0.0
+// Before a release that changes the updater: --build <folder> takes the installers and latest.json from a folder and
+// serves them on 127.0.0.1:8099 (test builds with a throwaway key and that feed in tauri.conf.json).
 // Options: --port 9222 (WebView DevTools, 127.0.0.1 only), --keep (leave the install for a look; clean up by hand).
 // It refuses to run next to an existing PDFoundry install or data, or another session's C:\work\_gui.lock.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { attach, pageOf } from 'file:///C:/tools/playwright/webview.mjs';
 
 const { values: o } = parseArgs({ options: {
-  from: { type: 'string' }, port: { type: 'string', default: '9222' }, keep: { type: 'boolean', default: false },
+  from: { type: 'string' }, port: { type: 'string', default: '9222' }, keep: { type: 'boolean', default: false }, build: { type: 'string' },
 } });
 if (!o.from) throw new Error('--from X.Y.Z is needed (see the top of this file)');
 
@@ -29,6 +32,15 @@ const leftovers = [folder, data, join(env.LOCALAPPDATA, 'io.pdfoundry.desktop')]
 const vm = 'C:\\work\\PDFoundry\\_vm';
 const shots = join(vm, 'shots');
 const lock = 'C:\\work\\_gui.lock';
+// The document of the first start, as after a double click. Its time in the list of recent files says when it was opened.
+const first = join(vm, 'Start here.pdf');
+const PAGE = `%PDF-1.4
+1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj
+3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>> endobj
+trailer <</Root 1 0 R/Size 4>>
+%%EOF
+`;
 mkdirSync(shots, { recursive: true });
 
 const step = (s) => console.log(`${new Date().toISOString().slice(11, 19)}  ${s}`);
@@ -40,10 +52,11 @@ const ps = (cmd) => execFileSync('pwsh', ['-NoProfile', '-Command', cmd], { enco
 const running = () => ps(`(Get-Process pdfoundry -ErrorAction SilentlyContinue | Where-Object Path -eq '${exe}').Id`)
   .split(/\s+/).filter(Boolean).map(Number);
 const installedVersion = () => ps(`(Get-Item '${exe}').VersionInfo.ProductVersion`);
+const openedAt = () => JSON.parse(readFileSync(join(data, 'recent.json'), 'utf8')).find((f) => basename(f.path) === basename(first))?.opened;
 const settings = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8'));
 
-async function start() {
-  const pid = Number(desk(`(Start-GuiApp -Path '${exe}' -WebViewDebugPort ${port}).Pid`));
+async function start(file) {
+  const pid = Number(desk(`(Start-GuiApp -Path '${exe}' ${file ? `-Arguments '${file}' ` : ''}-WebViewDebugPort ${port}).Pid`));
   const browser = await attach(port);
   const page = await pageOf(browser, () => true);
   await page.getByRole('button', { name: 'Settings', exact: true }).click({ timeout: 30_000 });
@@ -63,14 +76,23 @@ writeFileSync(lock, `PDFoundry: windows-update-test.mjs, pid ${process.pid}`);
 
 let pid = null;
 let ok = false;
+let server = null;
 try {
-  const latest = await (await fetch(`${REPO}/latest/download/latest.json`)).json();
+  if (o.build) {
+    server = createServer((req, res) => {
+      const file = join(o.build, basename(req.url));
+      if (!existsSync(file)) return void res.writeHead(404).end();
+      res.end(readFileSync(file));
+    }).listen(8099, '127.0.0.1');
+  }
+  const latest = o.build ? JSON.parse(readFileSync(join(o.build, 'latest.json'), 'utf8'))
+    : await (await fetch(`${REPO}/latest/download/latest.json`)).json();
   const to = latest.version;
   step(`update ${o.from} -> ${to} (newest release)`);
   if (to === o.from) throw new Error(`--from ${o.from} is already the newest release: nothing to update to.`);
 
   // ---- install the old version, silently, like a user who never touched the defaults
-  const setup = join(vm, `PDFoundry-${o.from}-windows-x64.exe`);
+  const setup = join(o.build ?? vm, `PDFoundry-${o.from}-windows-x64.exe`);
   if (!existsSync(setup)) {
     const r = await fetch(`${REPO}/download/desktop-${o.from}/PDFoundry-${o.from}-windows-x64.exe`);
     if (!r.ok) throw new Error(`download of ${o.from} failed: HTTP ${r.status}`);
@@ -81,10 +103,14 @@ try {
   step(`installed ${installedVersion()}`);
 
   // ---- start it, change a setting, let it find the update
-  let { pid: started, browser, page } = await start();
+  writeFileSync(first, PAGE);
+  let { pid: started, browser, page } = await start(first);
   pid = started;
   step(`started, pid ${pid}`);
-  await page.getByRole('radio', { name: 'Dark' }).click();
+  for (let i = 0; i < 40 && !(existsSync(join(data, 'recent.json')) && openedAt()); i++) await sleep(500);
+  const opened = openedAt();
+  if (!opened) throw new Error(`${first} was not opened`);
+  await page.getByRole('radio', { name: 'Dark' }).last().click(); // since 3.2.0 the sidebar has one too
   const restart = page.getByRole('button', { name: 'Restart to update', exact: true });
   // Automatic updates are on by default, so the app may already be downloading; otherwise ask.
   try { await restart.waitFor({ timeout: 20_000 }); } catch {
@@ -114,6 +140,13 @@ try {
   if (!running().includes(pid)) throw new Error('the updated app did not keep running');
   if (settings().appearance !== 'dark') throw new Error(`the setting was lost: ${JSON.stringify(settings())}`);
   step('the updated app keeps running and kept the Dark setting');
+  desk(`Get-GuiWindow -ProcessId ${pid} | Save-GuiShot -Path '${join(shots, 'update-03-after-restart.png')}'`);
+  // The version before starts the update, so only an update from 3.2.1 or later leaves the document closed.
+  const again = openedAt() !== opened;
+  const [major, minor, patch] = o.from.split('.').map(Number);
+  const known = major < 3 || (major === 3 && (minor < 2 || (minor === 2 && patch < 1)));
+  step(again ? `the document of the first start opened again${known ? ` (known in ${o.from})` : ''}` : 'the document of the first start stayed closed');
+  if (again && !known) throw new Error('the update opened the document of the first start again');
 
   // ---- the updater's restart has no DevTools port: start it again with one and ask for updates
   await stop(pid);
@@ -132,6 +165,7 @@ try {
     const uninstaller = join(folder, 'uninstall.exe');
     if (existsSync(uninstaller)) spawnSync(uninstaller, ['/S'], { stdio: 'inherit' });
     for (let i = 0; i < 60 && existsSync(exe); i++) await sleep(500);
+    rmSync(first, { force: true });
     for (const p of leftovers) rmSync(p, { recursive: true, force: true });
     // The NSIS installer's language key (Cloudy's key beside it is not ours) and the updater's downloaded installer.
     ps(`Remove-Item -Recurse -Force -ErrorAction SilentlyContinue 'HKCU:\\Software\\Fahed Alhammadi\\PDFoundry'`);
@@ -139,6 +173,7 @@ try {
     const left = leftovers.filter(existsSync);
     step(left.length ? `left behind: ${left.join(', ')}` : 'uninstalled, data removed');
   }
+  server?.close();
   rmSync(lock, { force: true });
   step(ok ? 'PASS' : 'FAIL');
 }

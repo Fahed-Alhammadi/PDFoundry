@@ -292,13 +292,13 @@ pub fn call<R: Runtime>(app: AppHandle<R>, name: String, args: Value) -> Result<
         }
         "open" => {
             if let Some(url) = arg(&args, 0).as_str().and_then(link) {
-                app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+                crate::links::open(&app, &url)?;
             }
             Ok(Value::Null)
         }
         "openLink" => {
             let url = document_link(arg(&args, 0).as_str().unwrap_or(""))?;
-            app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+            crate::links::open(&app, &url)?;
             Ok(Value::Null)
         }
         "copyText" => {

@@ -1886,12 +1886,17 @@ async function screenshots(app: App): Promise<void> {
     await wait(700);
     await dev.capture(name);
   };
+  // Chosen in the sidebar, as a user does, so that Settings shows the same choice.
+  const look = async (label: 'Light' | 'Dark' | 'Auto') => {
+    clickButton(document.querySelector('.rail [aria-label="Appearance"]')!, label);
+    await wait(400);
+  };
   const text = [
     'This agreement is made between the landlord and the tenant named below for the property described in section one. It begins on the first day of the month and runs for twelve months.',
     'The tenant agrees to pay the monthly rent on or before the first day of each month, to keep the property in good condition, and to give sixty days of written notice before leaving.',
     'The landlord agrees to keep the building, its plumbing, heating and electrical systems in working order, and to return the deposit within thirty days of the end of the tenancy.',
   ];
-  await api.setAppearance('light');
+  await look('Light');
   await api.clearRecent();
   await dev.create('Invoice 2041', await sampleDocument('Invoice', [0.11, 0.42, 0.33], [['Invoice 2041', 'Design work for the spring catalogue, forty hours at the agreed rate.', 'Payment is due within thirty days of the invoice date.']]));
   await dev.create('Project Proposal', await sampleDocument('Proposal', [0.36, 0.2, 0.55], [['Project Proposal', text[0], text[1]], ['Timeline', text[2], text[0]]]));
@@ -2102,7 +2107,7 @@ async function screenshots(app: App): Promise<void> {
   clickButton(lastDialog(), 'Cancel');
 
   // Dark, with the narrow sidebar and the page panel.
-  await api.setAppearance('dark');
+  await look('Dark');
   clickButton(document.querySelector('.rail')!, 'Show only icons');
   app.reader.toggleThumbnails();
   app.reader.setMode('markup');
@@ -2111,7 +2116,7 @@ async function screenshots(app: App): Promise<void> {
   app.reader.toggleThumbnails();
   app.reader.setMode('none');
   clickButton(document.querySelector('.rail')!, 'Show the names');
-  await api.setAppearance('light');
+  await look('Light');
   await wait(400);
   const closing = app.reader.close();
   await until(() => !!document.querySelector('.dialog'), 'the save question');
@@ -2119,22 +2124,22 @@ async function screenshots(app: App): Promise<void> {
   await closing;
 
   // Every Tools section fits in the window, so 11-tools already shows them: this one is the dark appearance.
-  await api.setAppearance('dark');
+  await look('Dark');
   app.show('tools');
   await wait(400);
   await shot('19-tools-enhance');
-  await api.setAppearance('light');
+  await look('Light');
 
   app.show('settings');
   await shot('06-settings');
   app.settings.showAbout();
   await shot('07-about');
 
-  await api.setAppearance('dark');
+  await look('Dark');
   app.show('documents');
   await wait(400);
   await shot('08-library-dark');
-  await api.setAppearance('system');
+  await look('Auto');
 }
 
 /**
