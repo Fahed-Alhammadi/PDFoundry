@@ -16,6 +16,10 @@ iPhone and iPad
 - A signature from a picture with a see-through background keeps its lighter ink.
 - Saving, protecting and recovering a document that another app changes at the same moment is safer.
 
+Desktop
+
+- Linux: another program of the same user can no longer cut PDFoundry off from the desktop's message bus or make it use a lot of memory (security fixes in the libraries `zbus` and `zvariant`).
+
 ## Android 1.5.0 (2026-12-30)
 
 - A new look: clear panels of glass over a warm background, in light and dark, with the same tools and names as before. The tabs and tool bars float, and lists and pages go on below them.
