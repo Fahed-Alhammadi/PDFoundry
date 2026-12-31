@@ -15,15 +15,22 @@ expect() { # NAME WANT GOT
 }
 
 mkdir "$WORK/bin" "$WORK/repo"
-# The fake gh: FAKE_PR and FAKE_COMPARE are the filtered answers, "error" a failed call.
+# The fake gh: FAKE_PR, FAKE_COMPARE, FAKE_RUNS ("id commit" lines) and FAKE_JOBS are the filtered
+# answers, "error" a failed call.
 cat >"$WORK/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 case "$2" in
   *"/t.yml/runs?event=pull_request&status=success"*)
+    if [[ "$4" == *head_sha* && "$4" != *tree_id* ]]; then
+      printf '%s\n' "$FAKE_RUNS"
+      [ "$FAKE_RUNS" != error ]
+      exit
+    fi
     # The question must be about the files that are checked out.
     [[ "$4" == *"$(git rev-parse 'HEAD^{tree}')"* ]] || exit 2
     answer="$FAKE_PR" ;;
   "repos/o/r/compare/$(git rev-parse 'HEAD^')...$PR_HEAD") answer="$FAKE_COMPARE" ;;
+  "repos/o/r/actions/runs/7/jobs?per_page=100") answer="$FAKE_JOBS" ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 if [ "$answer" = error ]; then echo '{"message":"Server Error"}'; exit 1; fi
@@ -32,7 +39,8 @@ FAKE
 chmod +x "$WORK/bin/gh"
 export PATH="$WORK/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$WORK/out"
 export FAKE_PR="" FAKE_COMPARE=ahead GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch
-export UPLOAD=false PR_HEAD=2222222222222222222222222222222222222222
+export UPLOAD=false FAKE_RUNS="" FAKE_JOBS=1 PR_HEAD=2222222222222222222222222222222222222222
+BAD=3333333333333333333333333333333333333333
 
 cd "$WORK/repo"
 g() { git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false "$@"; }
@@ -96,6 +104,81 @@ same "nor for a commit after it" false
 FAKE_PR=$PR_HEAD
 g checkout -q "$(g rev-list --max-parents=0 HEAD)"
 same "not without a commit before this one" false
+
+# Other files than the product's changed: GitHub's answer about the whole tree is no.
+g checkout -q main
+FAKE_PR=""
+mkdir -p .github/workflows
+cat >.github/workflows/t.yml <<'YML'
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'app/**'
+      # A comment, and a file of its own.
+      - "LICENSE" # shown in the app
+      - '!app/README.md'
+  pull_request:
+    paths: *paths
+YML
+commit app/b.rs >/dev/null
+# A pull request with one commit to FILE, then each FILE after it goes to main first, then the
+# pull request is merged as one commit.
+pull() { # FILE [FILE ON MAIN]...
+  local file=$1 head
+  shift
+  g checkout -q -B pr main
+  head=$(commit "$file")
+  FAKE_RUNS="7 $head"
+  g checkout -q main
+  while [ $# -gt 0 ]; do
+    if [ "$1" = revert ]; then g revert --no-edit HEAD >/dev/null; else commit "$1" >/dev/null; fi
+    shift
+  done
+  g merge -q --squash pr >/dev/null
+  g commit -qm "merged"
+}
+pull app/a.rs Website/index.html
+same "only other files changed in between" true
+FAKE_JOBS=0 same "not when that run skipped its tests" false
+FAKE_JOBS=error same "nor when its jobs are not known" false
+FAKE_RUNS=error same "nor on an error" false
+FAKE_RUNS="7 $BAD" same "nor when its commit is not found" false
+GITHUB_REF_TYPE=tag same "nor for a release tag" false release
+GITHUB_EVENT_NAME=workflow_dispatch UPLOAD=true same "nor for an upload" false release
+FAKE_RUNS="8 $BAD
+$FAKE_RUNS" same "a commit that is not found does not hide the next run" true
+pull app/a.rs app/README.md
+same "a file the workflow leaves out is another file" true
+pull app/a.rs app/other.rs
+same "the product changed in between" false
+pull app/a.rs LICENSE revert
+same "the product changed in between and was taken back" false
+pull app/a.rs Website/index.html
+commit app/a.rs >/dev/null
+same "not for a change after the merge" false
+# The pull request's branch is gone, but the server still has the commit.
+pull app/a.rs Website/index.html
+g clone -q --single-branch --no-local "$WORK/repo" "$WORK/clone"
+g config uploadpack.allowAnySHA1InWant true
+cd "$WORK/clone"
+! git cat-file -e "${FAKE_RUNS#7 }" 2>/dev/null || { echo "the clone has the commit" >&2; failed=1; }
+git remote set-url origin "$WORK/nowhere"
+same "a commit that cannot be fetched" false
+git remote set-url origin "$WORK/repo"
+same "a commit that has to be fetched" true
+cd "$WORK/repo"
+# A list this script does not read for certain.
+sed -i.bak "s/- 'app\/\*\*'/- app\/**/" .github/workflows/t.yml
+same "a path without quotes" false
+mv .github/workflows/t.yml.bak .github/workflows/t.yml
+echo "      - 'late/**'" >"$WORK/late"
+sed -i.bak "/README.md/r $WORK/late" .github/workflows/t.yml
+same "a path after an exclusion" false
+sed -i.bak "s/ &paths//" .github/workflows/t.yml
+same "no list" false
+mv .github/workflows/t.yml .github/workflows/t.yml.gone
+same "no workflow file" false
 
 [ "$failed" = 0 ] || { echo "ci-proof test failed" >&2; exit 1; }
 echo "ci-proof test passed"

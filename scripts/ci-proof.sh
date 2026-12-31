@@ -6,8 +6,11 @@
 #   scripts/ci-proof.sh same-files WORKFLOW TAGS [release]
 #       Writes tested=true|false to GITHUB_OUTPUT. True for a push to main when
 #       - a pull request run of WORKFLOW passed with exactly these files, or
+#       - one passed with the same files of the product (the `paths` that start WORKFLOW), and main
+#         did not touch those in between, or
 #       - this commit has a release tag like TAGS ("desktop-[0-9]*"): the run of the tag sees to it.
-#       With "release" the first one also counts for a tag, and for a run by hand with UPLOAD=true.
+#       With "release" the first one, all files the same, also counts for a tag, and for a run by
+#       hand with UPLOAD=true.
 #       Always false for a pull request and any other run by hand: only those runs are a proof.
 # Tested by scripts/ci-proof-test.sh, in the workflow ci-scripts.yml.
 set -euo pipefail
@@ -40,9 +43,61 @@ same_files() { # WORKFLOW TAGS [release]
   esac
 }
 
+# The `paths: &paths` list of a workflow as git pathspecs, one per line. It is the only list of a
+# product's files. Fails on anything it does not read for certain. Later lines win on GitHub, and in
+# git an exclusion always does: so no path may follow one.
+product_paths() { # WORKFLOW
+  awk -v quotes="'\"" '
+    /^ *paths: *&paths *$/ { on = 1; next }
+    !on || /^ *#/ { next }
+    !/^ *- / { exit }
+    {
+      sub(/^ *- */, "")
+      quote = substr($0, 1, 1)
+      rest = substr($0, 2)
+      end = index(rest, quote)
+      if (!index(quotes, quote) || end < 2) { bad = 1; exit }
+      path = substr(rest, 1, end - 1)
+      if (path ~ /^!/) { excluded = 1; print ":(exclude,glob)" substr(path, 2) }
+      else if (excluded) { bad = 1; exit }
+      else { found = 1; print ":(glob)" path }
+    }
+    END { exit bad || !found }' ".github/workflows/$1"
+}
+
+# The product's files are those a pull request run of WORKFLOW passed with, whatever else changed.
+same_product() { # WORKFLOW
+  local list path found id head touched ran
+  local paths=()
+  [ "$GITHUB_EVENT_NAME/$GITHUB_REF_TYPE" = push/branch ] || return 1
+  list="$(product_paths "$1")" || return 1
+  while IFS= read -r path; do paths+=("$path"); done <<<"$list"
+  git rev-parse --verify --quiet 'HEAD^' >/dev/null || return 1
+  found="$(runs "$1" "event=pull_request&status=success&per_page=30" \
+    '.workflow_runs[] | "\(.id) \(.head_sha)"')" || return 1
+  while read -r id head; do
+    [[ "$id" =~ ^[0-9]+$ && "$head" =~ ^[0-9a-f]{40}$ ]] || continue
+    # The branch may be deleted: its commit is then not in the clone, but GitHub still has it.
+    git cat-file -e "$head^{commit}" 2>/dev/null ||
+      git fetch --quiet --no-tags origin "$head" </dev/null 2>/dev/null || continue
+    git diff --quiet "$head" HEAD -- "${paths[@]}" || continue
+    # The run tested the pull request merged into main. Every commit main had and the pull request
+    # did not: one that touched the product counts, also when it was taken back.
+    touched="$(git rev-list --full-history --max-count=1 'HEAD^' "^$head" -- "${paths[@]}")" || continue
+    [ -z "$touched" ] || continue
+    # A run whose tests were skipped passes too.
+    ran="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+      --jq '[.jobs[] | select(.name == "test" and .conclusion == "success")] | length' </dev/null)" || continue
+    [[ "$ran" =~ ^[1-9][0-9]*$ ]] || continue
+    echo "The pull request run $id of $head passed with the same files of this product."
+    return 0
+  done <<<"$found"
+  return 1
+}
+
 case "${1:-}" in
   same-files)
-    if same_files "$2" "$3" "${4:-}"; then tested=true; else tested=false; fi
+    if same_files "$2" "$3" "${4:-}" || same_product "$2"; then tested=true; else tested=false; fi
     echo "tested=$tested" | tee -a "$GITHUB_OUTPUT"
     ;;
   *)
