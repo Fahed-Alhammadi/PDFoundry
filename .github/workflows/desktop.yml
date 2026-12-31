@@ -187,8 +187,8 @@ jobs:
   # The app's own checks (src/ui/demo.ts) in a debug build with the development identifier and a throwaway data
   # folder (desktop/scripts/selftest.mjs). On Linux the script runs the app under Xvfb with its own session bus.
   selftest:
-    if: github.event_name != 'schedule'
-    needs: test
+    needs: plan # not the test job: each system is tried by itself, also when another one failed
+    if: needs.plan.outputs.tested == 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -259,8 +259,8 @@ jobs:
   # Release builds, not signed (Windows code signing is not used, §15). The updater signatures are made by the release
   # job, which holds the key; these builds never see it.
   package:
-    if: github.event_name != 'schedule'
-    needs: test
+    needs: plan # not the test job: each system is tried by itself, also when another one failed
+    if: needs.plan.outputs.tested == 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -424,8 +424,9 @@ jobs:
   # The Windows arm64 installer is built on x64; it is installed and started here, on an arm64 runner, as the x64
   # one is in its package job.
   package-windows-arm64:
-    if: github.event_name != 'schedule'
-    needs: package
+    needs: [plan, package]
+    # Also when a Linux package failed. Without the arm64 installer the download below fails.
+    if: ${{ !cancelled() && needs.plan.outputs.tested == 'false' }}
     runs-on: windows-11-arm
     timeout-minutes: 20
     steps:
@@ -464,8 +465,8 @@ jobs:
   # Developer ID certificate, notarizes and staples it, and makes PDFoundry-X.Y.Z.dmg and -macos.app.tar.gz (Tauri's
   # updater). The release job signs the update files.
   macos:
-    if: github.event_name != 'schedule'
-    needs: test
+    needs: plan # not the test job: each system is tried by itself, also when another one failed
+    if: needs.plan.outputs.tested == 'false'
     runs-on: macos-26
     timeout-minutes: 120
     environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
@@ -599,7 +600,11 @@ jobs:
   # only the signing step gets.
   release:
     needs: [test, audit, selftest, package, package-windows-arm64, macos]
-    if: github.ref_type == 'tag'
+    # The one place where every system must have passed. After `gh run rerun <run id> --failed` it looks again.
+    if: >-
+      !cancelled() && github.ref_type == 'tag' &&
+      needs.test.result == 'success' && needs.audit.result == 'success' && needs.selftest.result == 'success' &&
+      needs.package.result == 'success' && needs.package-windows-arm64.result == 'success' && needs.macos.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: desktop-release
