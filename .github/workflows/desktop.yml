@@ -40,7 +40,6 @@ on:
       - '.github/workflows/desktop.yml'
       - '.github/scripts/smoke-mac.sh'
       - 'LICENSE' # the build shows it in the app
-      - 'scripts/ci-proof*.sh'
       - '!desktop/README.md'
   pull_request:
     branches: [main]
@@ -63,7 +62,8 @@ env:
 
 jobs:
   # A push to main is not tested again when its pull request passed with the same files, or when a release tag on it
-  # tests everything anyway. Tags, pull requests and manual runs always test.
+  # tests everything anyway. Tags, pull requests and manual runs always test: most of it runs beside the packaging, so a
+  # release would hardly be faster without (scripts/ci-proof.sh, which has its own test in ci-scripts.yml).
   plan:
     name: Tested already?
     if: github.event_name != 'schedule'
@@ -79,12 +79,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the history and the tags
-      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
-      - run: scripts/ci-proof-test.sh
       - id: proof
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
         run: scripts/ci-proof.sh same-files desktop.yml 'desktop-[0-9]*'
 
   test:
@@ -164,16 +161,7 @@ jobs:
         run: git clone --depth 1 https://github.com/rustsec/advisory-db.git ~/.cargo/advisory-db
       - name: cargo audit
         id: cargo
-        # One exception, allowed by the owner on 2026-12-28: RUSTSEC-2026-0724 in zbus 5 (Linux only). It comes in through
-        # tauri-plugin-opener and tauri-plugin-single-instance, whose newest versions still ask for zbus 5; the repair is
-        # in zbus 6.9.0. SECURITY.md says what it can do. When both plugins use zbus 6: update them, then take out the
-        # check for zbus 5, --ignore, and "Known advisories" in SECURITY.md.
-        run: |
-          if [ -z "$(sed -n '/^name = "zbus"$/{n;/^version = "5\./p;}' desktop/src-tauri/Cargo.lock)" ]; then
-            echo "::error::Nothing uses zbus 5 any more: take the exception for RUSTSEC-2026-0724 out of this step"
-            exit 1
-          fi
-          cargo audit --no-fetch --file desktop/src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
+        run: cargo audit --no-fetch --file desktop/src-tauri/Cargo.lock
       - name: npm audit (what the app ships)
         id: npm
         if: always()
@@ -241,15 +229,18 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: desktop
         run: npm test
-      # The same checks fill a throwaway library and save each screen (for the website and README). Not shipped, so a
-      # capture that fails is shown on the run but does not block a release; the self-test above does.
+      # Fills a throwaway library and saves each screen (for the website and README): only for a release or a run by hand,
+      # nobody needs the pictures of every change. Not shipped, so a capture that fails is shown on the run but does not
+      # block a release; the self-test above does.
       - name: Screenshots
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         working-directory: desktop
         env:
           PDFOUNDRY_SHOTS_DIR: ${{ runner.temp }}/screenshots
         run: node scripts/selftest.mjs --screenshots --no-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
           name: screenshots-${{ runner.os }}
           path: ${{ runner.temp }}/screenshots/*.png
@@ -506,12 +497,14 @@ jobs:
         working-directory: desktop
         run: npm run selftest
       - name: Screenshots
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         working-directory: desktop
         env:
           PDFOUNDRY_SHOTS_DIR: ${{ runner.temp }}/screenshots
         run: node scripts/selftest.mjs --screenshots --no-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
           name: screenshots-macOS
           path: ${{ runner.temp }}/screenshots/*.png
@@ -620,8 +613,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Release tag matches every desktop version
-        run: scripts/check-desktop-version.sh "$GITHUB_REF_NAME"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-*

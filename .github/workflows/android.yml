@@ -4,6 +4,7 @@
 #   signed bundle, installs that bundle over the version before on an emulator and uses it, and then uploads
 #   the same file to Google Play production, rolled out to everyone once Google's
 #   review passes. Version code = 1 + this workflow's run number (code 1 was uploaded by hand).
+#   The tests are not repeated when the pull request passed with exactly the same files.
 # Release notes: android/whatsnew/whatsnew-en-US (max 500 characters; edit before each release).
 # Secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
 #   ANDROID_KEY_PASSWORD, PLAY_SERVICE_ACCOUNT_JSON.
@@ -19,7 +20,7 @@ on:
       - ".github/workflows/android.yml"
       - ".github/scripts/smoke-android.sh"
       - ".github/scripts/test-android.sh"
-      - "scripts/ci-proof*.sh"
+      - "LICENSE" # the app shows it
       # The store page and the readme are not in the app.
       - "!android/README.md"
       - "!android/play/**"
@@ -42,8 +43,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
-  # A push to main is not tested again when its pull request passed with the same files, or when a release tag on it
-  # tests everything anyway. Tags, pull requests and manual runs always test.
+  # Nothing is tested twice: a push to main, a release tag and an upload by hand rely on the pull request when it passed
+  # with the same files. Pull requests and manual runs without an upload always test (scripts/ci-proof.sh, which
+  # has its own test in ci-scripts.yml).
   plan:
     name: Tested already?
     runs-on: ubuntu-24.04
@@ -58,13 +60,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the history and the tags
-      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
-      - run: scripts/ci-proof-test.sh
       - id: proof
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-        run: scripts/ci-proof.sh same-files android.yml 'android-[0-9]*'
+          UPLOAD: ${{ inputs.upload || false }}
+        run: scripts/ci-proof.sh same-files android.yml 'android-[0-9]*' release
 
   test:
     needs: plan
@@ -119,8 +119,12 @@ jobs:
 
   # The signed bundle for Google Play: built once, from nothing. What is checked next is what is uploaded.
   bundle:
-    needs: test
-    if: github.ref_type == 'tag' || inputs.upload
+    needs: [plan, test]
+    # Only when the tests passed: here, or in the pull request with the same files (then the job above is skipped).
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.plan.outputs.tested == 'true')) &&
+      (github.ref_type == 'tag' || inputs.upload)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -175,6 +179,8 @@ jobs:
   # there, and then used. Google signs the app again, so here a throwaway key signs both.
   check:
     needs: bundle
+    # Said in full: without it a skipped test job further up would skip this job too.
+    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -238,6 +244,7 @@ jobs:
 
   publish:
     needs: [bundle, check]
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.check.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

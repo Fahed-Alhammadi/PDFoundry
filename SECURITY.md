@@ -41,14 +41,12 @@ Please **don't** include real personal documents or signatures. Use test files.
 
 ## Known advisories
 
-One advisory for a library in the desktop app is known and not fixed yet:
+Three advisories for libraries in the Linux app are repaired in the code and reach you with the next desktop release:
 
-- **RUSTSEC-2026-0724, `zbus` (Linux only, version 2.0.0 and later).** Another program of the same user can send a
-  message that cuts PDFoundry off from the desktop's message bus. Opening links, and handing a file to the PDFoundry
-  window that is already open, can then stop working until you start the app again. According to the advisory,
-  it gives nobody access to your documents. The repair is in `zbus` 6.9.0, but the two Tauri plugins that
-  bring `zbus` in still ask for version 5. The security check in our workflow lets this one advisory pass until they
-  are updated.
+- **RUSTSEC-2026-0724 and RUSTSEC-2026-0740 (`zbus`), RUSTSEC-2026-0741 (`zvariant`): Linux only, desktop 2.0.0 to 3.2.0.**
+  Another program of the same user can send a message that cuts PDFoundry off from the desktop's message bus, makes it use
+  a lot of memory or stops it. Opening links, and handing a file to the PDFoundry window that is already open, can then
+  stop working until you start the app again. According to the advisories, they give nobody access to your documents.
 
 ## Scope
 
