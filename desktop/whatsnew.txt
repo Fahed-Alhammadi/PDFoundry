@@ -1,4 +1,11 @@
-PDFoundry 3.2.0 for Mac, Windows and Linux:
+PDFoundry 3.2.1 for Mac, Windows and Linux:
+• Linux: security fixes. Another program of yours could stop PDFoundry from opening links and files, or make it use a lot of memory.
+• Linux: links open in your browser on newer systems too (AppImage).
+• Linux: a file named without its folder opens when you start the AppImage from a terminal.
+• Windows and Linux: after “Restart to update”, a document you had closed no longer opens again by itself. This update is still started by the old version, so you may see it one last time.
+Bug fixes and performance improvements.
+
+From 3.2.0:
 • A new look: clear glass panels over a warm background, in light and dark. Your tools and their names are where they were.
 • The arrows at the top of the sidebar make it narrow, with only its icons, for more room to read.
 • Choose Light, Auto or Dark at the foot of the sidebar.

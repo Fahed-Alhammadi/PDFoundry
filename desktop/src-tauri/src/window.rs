@@ -127,6 +127,14 @@ pub fn restore_place<R: Runtime>(window: &WebviewWindow<R>, place: Place) -> tau
     Ok(())
 }
 
+/// The folder the user started an AppImage in. It starts its program in a folder inside itself, where a file named
+/// without its folder (`PDFoundry.AppImage letter.pdf` in a terminal) is not found, and leaves the user's folder in OWD.
+/// None for every other build: it already runs in the user's folder.
+pub fn folder_of_start(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    var("APPDIR")?;
+    var("OWD").map(PathBuf::from).filter(|folder| folder.is_dir())
+}
+
 /// The files on a command line ("Open with", a second launch): every argument after the program that names an
 /// existing file, made absolute against the folder it was started in. One that is not a PDF is refused, by name, when
 /// it is opened.

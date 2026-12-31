@@ -20,7 +20,8 @@ They run in GitHub Actions on every change to the app they belong to.
 - **Updates of the computer app:** on a Mac from 2.0.1 to 3.0.0 and from 3.0.0 to 3.0.1, on Windows from 3.0.0 to 3.0.1, from 3.0.1 to 3.0.2,
   from 3.0.2 to 3.1.0, from 3.1.0 to 3.1.1, from 3.1.1 to 3.1.2, from 3.1.2 to 3.1.3
   and from 3.1.3 to 3.2.0, with the
-  settings kept. The new way to restart on the Mac was tried with a separate test app that updated itself: one icon in the Dock all the time.
+  settings kept. On Linux the AppImage was seen replacing itself on 31 December 2026, and on Windows the changed update of 3.2.1,
+  both with test builds. The new way to restart on the Mac was tried with a separate test app that updated itself: one icon in the Dock all the time.
 - **Quitting on the Mac with unsaved changes**, with the same test app: Quit asks, Cancel keeps the document open, Don't Save ends the app.
 
 - **Printing from the computer app**, on 23 December 2026: a document with upright and wide pages, through the system's own dialog to a
@@ -40,7 +41,7 @@ They run in GitHub Actions on every change to the app they belong to.
 - **Screen readers** on Android and in the computer app, and VoiceOver on the newest iPhone and iPad screens.
 - **Scanning** on a real device since scans are read page by page, and memory use with very long scans.
 - **Saving to a network drive** from the Mac app.
-- **An update on Linux:** the AppImage replacing itself.
+- **A link in a real browser on Linux:** it was tried with a stand-in for the browser, which got no path into the AppImage.
 - **Linux other than Ubuntu.**
 
 ## Known limits

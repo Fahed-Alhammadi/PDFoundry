@@ -1,6 +1,6 @@
 [package]
 name = "pdfoundry"
-version = "3.2.0"
+version = "3.2.1"
 description = "Read, merge, edit and sign PDFs on your computer"
 authors = ["Fahed Alhammadi"]
 license = "MIT"
@@ -73,4 +73,6 @@ windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_UI_Shell"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "3.1.0"
+# The programs that open a link (links.rs); the opener plugin uses it too.
+open = "5.4.5"
 cairo-rs = { version = "0.22.11", features = ["png"] }

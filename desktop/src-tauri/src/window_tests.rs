@@ -453,3 +453,18 @@ fn the_queue_knows_when_it_has_nothing_left() {
     }
     assert!(queue.idle());
 }
+
+#[test]
+fn an_appimage_looks_for_its_files_in_the_folder_it_was_started_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = |appimage: bool, folder: &Path| {
+        folder_of_start(|name| match name {
+            "APPDIR" => appimage.then(|| "/tmp/.mount_PDFounAbC".into()),
+            "OWD" => Some(folder.into()),
+            _ => None,
+        })
+    };
+    assert_eq!(start(true, dir.path()).as_deref(), Some(dir.path()));
+    assert_eq!(start(false, dir.path()), None, "no AppImage");
+    assert_eq!(start(true, &dir.path().join("gone")), None);
+}

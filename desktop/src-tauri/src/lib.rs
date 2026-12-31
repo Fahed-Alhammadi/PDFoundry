@@ -8,6 +8,7 @@ mod commands;
 #[cfg(debug_assertions)]
 mod dev;
 mod dialogs;
+mod links;
 #[cfg(target_os = "macos")]
 mod mac;
 mod menu;
@@ -25,7 +26,6 @@ use tauri::{
     webview::NewWindowResponse, AppHandle, DragDropEvent, Manager, Runtime, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent, Wry,
 };
-use tauri_plugin_opener::OpenerExt;
 
 use updater::Updates;
 use window::Arrivals;
@@ -185,7 +185,11 @@ fn restart(app: &AppHandle) -> ! {
             Err(e) => eprintln!("pdfoundry: the restart could not wait for this version to end: {e}"),
         }
     }
-    app.restart()
+    // Without the files this version was once opened with: Tauri hands them on, and the new version would open them again.
+    let mut env = app.env();
+    env.args_os.truncate(1);
+    app.cleanup_before_exit();
+    tauri::process::restart(&env)
 }
 
 /// Files dropped on the window: the web view never sees their paths, so they are listed here and sent as `opened`.
@@ -219,7 +223,7 @@ fn menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
         menu::Action::Window(name) => send(app, "menu", Value::String(name.to_string())),
         menu::Action::Link(name) => {
             if let Some(url) = commands::link(name) {
-                let _ = app.opener().open_url(url, None::<&str>);
+                let _ = links::open(app, &url);
             }
         }
         menu::Action::Open(file) => arrive(app, vec![file.to_string()]),
@@ -280,6 +284,11 @@ pub fn run() {
     ]);
     let queue: Queue = Arc::new(Fifo::start("pdfoundry-store"));
     let invoke_queue = queue.clone();
+    // In the user's folder until the files of this start, or of a second launch, are read (setup).
+    let own_folder = std::env::current_dir();
+    if let Some(folder) = window::folder_of_start(|name| std::env::var_os(name)) {
+        let _ = std::env::set_current_dir(folder);
+    }
     tauri::Builder::default()
         // First, so a second launch hands its files over before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
@@ -333,7 +342,7 @@ pub fn run() {
         })
         .menu(menu::menu)
         .on_menu_event(|app, event| menu_event(app, event.id().as_ref()))
-        .setup(|app| {
+        .setup(move |app| {
             let folder = store::data_folder(
                 app.path().app_data_dir()?,
                 std::env::var_os("PDFOUNDRY_DATA"),
@@ -353,11 +362,19 @@ pub fn run() {
                 std::env::var_os("PDFOUNDRY_DATA"),
                 cfg!(debug_assertions),
             );
-            app.manage(Updates::new(updater::this_build_installable(), cache.join("Updates")));
+            let updates = cache.join("Updates");
+            app.manage(Updates::new(updater::this_build_installable(), updates.clone()));
             // "Open with": the files this start was asked to open wait for the window (`ready`).
             let argv: Vec<String> = std::env::args().collect();
             let cwd = std::env::current_dir().unwrap_or_default();
-            arrive(app.handle(), window::files_from_argv(&argv, &cwd));
+            // Not after "Restart to update" on Windows: the installer names the files of the start before again.
+            if !updater::started_by_update(&updates, env!("CARGO_PKG_VERSION"), argv.get(1..).unwrap_or_default()) {
+                arrive(app.handle(), window::files_from_argv(&argv, &cwd));
+            }
+            // The web view of an AppImage finds its parts from there.
+            if let Ok(own) = &own_folder {
+                let _ = std::env::set_current_dir(own);
+            }
             open_window(app.handle())?;
             #[cfg(target_os = "macos")]
             mac::ask_before_quitting(app.handle());
