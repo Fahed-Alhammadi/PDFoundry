@@ -33,7 +33,7 @@ const vm = 'C:\\work\\PDFoundry\\_vm';
 const shots = join(vm, 'shots');
 const lock = 'C:\\work\\_gui.lock';
 // The document of the first start, as after a double click. Its time in the list of recent files says when it was opened.
-const first = join(vm, 'Start here.pdf');
+const first = join(vm, 'Start.pdf'); // no space: the installer breaks such a path in two, and then nothing opens
 const PAGE = `%PDF-1.4
 1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
 2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj
@@ -110,6 +110,9 @@ try {
   for (let i = 0; i < 40 && !(existsSync(join(data, 'recent.json')) && openedAt()); i++) await sleep(500);
   const opened = openedAt();
   if (!opened) throw new Error(`${first} was not opened`);
+  // The document takes the window when it opens.
+  await sleep(1_500);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('radio', { name: 'Dark' }).last().click(); // since 3.2.0 the sidebar has one too
   const restart = page.getByRole('button', { name: 'Restart to update', exact: true });
   // Automatic updates are on by default, so the app may already be downloading; otherwise ask.

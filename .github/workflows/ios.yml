@@ -25,6 +25,7 @@ on:
       - "PDFoundryUITests/**"
       - "project.yml"
       - "LICENSE"
+      - ".gitattributes" # line endings of every file
       - ".github/workflows/ios.yml"
   pull_request:
     branches: [main]
