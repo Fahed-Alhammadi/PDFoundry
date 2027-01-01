@@ -1,4 +1,7 @@
-PDFoundry 3.2.2 for Mac, Windows and Linux:
+PDFoundry 3.2.3 for Mac, Windows and Linux:
+• Linux: newer versions of two libraries, one of them with a security fix. As far as we can tell, the fault did not affect PDFoundry.
+
+From 3.2.2:
 • Linux: security fixes. Another program of yours could stop PDFoundry from opening links and files, or make it use a lot of memory.
 • Linux: links open in your browser on newer systems too (AppImage).
 • Linux: a file named without its folder opens when you start the AppImage from a terminal.
