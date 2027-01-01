@@ -18,8 +18,8 @@ They run in GitHub Actions on every change to the app they belong to.
   Dark Mode, Reduce Motion and Increase Contrast, for opening, searching, highlighting, signing, reordering pages, a tool and sharing.
   The tool bars were rebuilt after that and have not been checked again on a real device.
 - **Updates of the computer app:** on a Mac from 2.0.1 to 3.0.0 and from 3.0.0 to 3.0.1, on Windows from 3.0.0 to 3.0.1, from 3.0.1 to 3.0.2,
-  from 3.0.2 to 3.1.0, from 3.1.0 to 3.1.1, from 3.1.1 to 3.1.2, from 3.1.2 to 3.1.3
-  from 3.1.3 to 3.2.0 and from 3.2.0 to 3.2.2, with the
+  from 3.0.2 to 3.1.0, from 3.1.0 to 3.1.1, from 3.1.1 to 3.1.2, from 3.1.2 to 3.1.3,
+  from 3.1.3 to 3.2.0, from 3.2.0 to 3.2.2 and from 3.2.2 to 3.2.3, with the
   settings kept. On Linux the AppImage was seen replacing itself on 31 December 2026, and on Windows the changed update of 3.2.2,
   both with test builds. The new way to restart on the Mac was tried with a separate test app that updated itself: one icon in the Dock all the time.
 - **Quitting on the Mac with unsaved changes**, with the same test app: Quit asks, Cancel keeps the document open, Don't Save ends the app.
@@ -59,6 +59,8 @@ They run in GitHub Actions on every change to the app they belong to.
 - **Mac, Windows and Linux:** deleting pages removes the accessibility tags of the document, because they can repeat the deleted text.
 - **Mac, Windows and Linux:** no document scanning. The Windows installer is not code-signed. The `.deb` package does not update
   itself. Linux packages need glibc 2.35 or later.
+- **Linux:** an AppImage that runs unpacked (`APPIMAGE_EXTRACT_AND_RUN`, for systems without FUSE) does not open a file that is named
+  without its folder in a terminal. A full path works, and so does the AppImage started the normal way.
 - **Redaction** turns the page into an image, so its other text cannot be selected until you run **Make Searchable**.
 
 Something does not work for you? [Tell us](https://github.com/Fahed-Alhammadi/PDFoundry/issues/new/choose). A report from a real device

@@ -168,7 +168,7 @@ More are in [`screenshots/`](screenshots), by system.
 
 </details>
 
-The pictures show sample documents, in Android 1.5.0, desktop 3.2.2 and the coming iPhone version 1.1.0.
+The pictures show sample documents, in Android 1.5.0, desktop 3.2.3 and the coming iPhone version 1.1.0.
 
 ## Development
 
