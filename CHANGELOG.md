@@ -19,6 +19,7 @@ iPhone and iPad
 Desktop
 
 - Windows: uninstalling PDFoundry also removes the installer's registry key with the folder and language of the install. It stayed behind unless **Delete the application data** was ticked.
+- Windows: uninstalling PDFoundry leaves the PDF file type as it was. Windows kept an entry for a program that was gone, a program that opened PDFs before could be forgotten after an update, and one chosen for PDFs since was overwritten.
 
 ## Desktop 3.2.3 (2027-01-01)
 
