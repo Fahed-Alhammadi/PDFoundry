@@ -222,7 +222,7 @@ try {
   CheckType 'another program took it over' 'Smoke.Since'
 } finally {
   if ($typeBefore) { SetType $typeBefore } elseif (Test-Path $type) {
-    Remove-ItemProperty $type -Name '(default)' -ErrorAction SilentlyContinue
+    $null = reg delete 'HKCU\Software\Classes\.pdf' /ve /f 2>&1 # Remove-ItemProperty can't remove a default value
     if (-not (Get-Item $type).SubKeyCount -and -not (Get-Item $type).ValueCount) { Remove-Item $type }
   }
 }
