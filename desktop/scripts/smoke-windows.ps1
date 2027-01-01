@@ -164,7 +164,7 @@ if ($Before) {
 # The installer's own key, and the keys beside it: they belong to other apps.
 $publisher = 'HKCU:\Software\Fahed Alhammadi'
 $key = Join-Path $publisher 'PDFoundry'
-if (-not (Test-Path $key)) { Fail "the installer wrote no $key: the check after uninstalling looks in the wrong place" }
+if (-not (Test-Path $key)) { Fail "the installer wrote no ${key}: the check after uninstalling looks in the wrong place" }
 $others = @(Get-ChildItem $publisher | Where-Object PSChildName -ne 'PDFoundry' | ForEach-Object PSChildName)
 
 # Uninstall. The NSIS uninstaller copies itself to a temporary folder and returns at once: wait for the app to go.
