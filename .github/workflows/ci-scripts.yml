@@ -1,13 +1,14 @@
-# The script all three app workflows share: scripts/ci-proof.sh decides whether tests may be skipped, so a mistake in it
-# would go unseen. It is checked here, once, and a change to it starts no app workflow: it is in none of the apps.
+# The scripts CI itself relies on: ci-proof.sh decides whether the apps' tests may be skipped, ci-passed.sh whether a pull
+# request may be merged, so a mistake in them would go unseen. They are checked here, once, and a change to them starts no
+# app workflow: they are in none of the apps.
 name: CI scripts
 
 on:
   push:
     branches: [main]
     paths: &paths
-      - "scripts/ci-proof*.sh"
-      - ".github/workflows/ci-scripts.yml"
+      - "scripts/ci-*.sh"
+      - ".github/workflows/**" # ci-passed.yml must know every workflow of a pull request
   pull_request:
     branches: [main]
     paths: *paths
@@ -28,5 +29,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: shellcheck scripts/ci-*.sh
       - run: scripts/ci-proof-test.sh
+      - run: scripts/ci-passed-test.sh
