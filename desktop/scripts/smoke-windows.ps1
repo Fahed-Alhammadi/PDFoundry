@@ -15,7 +15,8 @@
 # With -Before (the installer of the version before) that one is installed and started first, and the new one is
 # installed over it: what was saved before the update must still be there.
 # If it is still running at the end (a failed check), it is stopped by its process id. Then the uninstaller removes
-# it. Any failure ends with an error.
+# it: the program and the installer's registry key must be gone, the keys of other apps of the same publisher not.
+# Any failure ends with an error.
 param(
   [Parameter(Mandatory)] [string] $Installer,
   [string] $Picture = '',
@@ -160,9 +161,23 @@ if ($Before) {
   if ($LASTEXITCODE -ne 0) { Fail 'what the version before saved is not there any more' }
 }
 
+# The installer's own key, and the keys beside it: they belong to other apps.
+$publisher = 'HKCU:\Software\Fahed Alhammadi'
+$key = Join-Path $publisher 'PDFoundry'
+if (-not (Test-Path $key)) { Fail "the installer wrote no $key: the check after uninstalling looks in the wrong place" }
+$others = @(Get-ChildItem $publisher | Where-Object PSChildName -ne 'PDFoundry' | ForEach-Object PSChildName)
+
 # Uninstall. The NSIS uninstaller copies itself to a temporary folder and returns at once: wait for the app to go.
 $remove = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
 if ($remove.ExitCode -ne 0) { Fail "the uninstaller ended with $($remove.ExitCode)" }
 for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
 if (Test-Path $exe) { Fail "PDFoundry.exe is still there after uninstalling" }
+# The keys go last, a moment after the program.
+$gone = { -not (Test-Path $key) -and ($others.Count -gt 0 -or -not (Test-Path $publisher)) }
+for ($i = 0; $i -lt 20 -and -not (& $gone); $i++) { Start-Sleep -Seconds 1 }
+if (-not (& $gone)) { Fail "the uninstaller left its registry key behind: $(if (Test-Path $key) { $key } else { $publisher })" }
+foreach ($other in $others) {
+  if (-not (Test-Path (Join-Path $publisher $other))) { Fail "the uninstaller removed the key of another app: $other" }
+}
+Write-Output "registry key removed (other apps' keys still there: $($others.Count))"
 Write-Output "uninstalled; ok: $Installer"

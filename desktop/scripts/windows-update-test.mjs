@@ -76,6 +76,7 @@ writeFileSync(lock, `PDFoundry: windows-update-test.mjs, pid ${process.pid}`);
 
 let pid = null;
 let ok = false;
+let to = '';
 let server = null;
 try {
   if (o.build) {
@@ -87,7 +88,7 @@ try {
   }
   const latest = o.build ? JSON.parse(readFileSync(join(o.build, 'latest.json'), 'utf8'))
     : await (await fetch(`${REPO}/latest/download/latest.json`)).json();
-  const to = latest.version;
+  to = latest.version;
   step(`update ${o.from} -> ${to} (newest release)`);
   if (to === o.from) throw new Error(`--from ${o.from} is already the newest release: nothing to update to.`);
 
@@ -170,8 +171,18 @@ try {
     for (let i = 0; i < 60 && existsSync(exe); i++) await sleep(500);
     rmSync(first, { force: true });
     for (const p of leftovers) rmSync(p, { recursive: true, force: true });
-    // The NSIS installer's language key (Cloudy's key beside it is not ours) and the updater's downloaded installer.
-    ps(`Remove-Item -Recurse -Force -ErrorAction SilentlyContinue 'HKCU:\\Software\\Fahed Alhammadi\\PDFoundry'`);
+    // The installer's registry key (the keys beside it belong to other apps): 3.2.3 and older leave it behind.
+    const key = 'HKCU:\\Software\\Fahed Alhammadi\\PDFoundry';
+    let kept = true;
+    for (let i = 0; i < 10 && (kept = ps(`Test-Path '${key}'`) === 'True'); i++) await sleep(500);
+    if (kept) {
+      const [major, minor, patch] = to.split('.').map(Number);
+      const known = major < 3 || (major === 3 && (minor < 2 || (minor === 2 && patch <= 3)));
+      step(`the uninstaller left its registry key behind${known ? ` (known in ${to})` : ''}`);
+      if (!known) ok = false;
+      ps(`Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '${key}'`);
+    }
+    // The updater's downloaded installer.
     ps(`Get-ChildItem $env:TEMP -Filter 'PDFoundry-*-updater-*' | Remove-Item -Recurse -Force`);
     const left = leftovers.filter(existsSync);
     step(left.length ? `left behind: ${left.join(', ')}` : 'uninstalled, data removed');

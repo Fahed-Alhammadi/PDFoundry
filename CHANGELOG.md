@@ -16,6 +16,10 @@ iPhone and iPad
 - A signature from a picture with a see-through background keeps its lighter ink.
 - Saving, protecting and recovering a document that another app changes at the same moment is safer.
 
+Desktop
+
+- Windows: uninstalling PDFoundry also removes the installer's registry key with the folder and language of the install. It stayed behind unless **Delete the application data** was ticked.
+
 ## Desktop 3.2.3 (2027-01-01)
 
 **Newer libraries for Linux, one with a security fix.** Nothing else changes, also not on Mac and Windows.
