@@ -166,28 +166,39 @@ jobs:
       # Vulnerabilities, and crates withdrawn from crates.io. Red also when it could not check.
       - name: cargo audit
         id: cargo
+        timeout-minutes: 5
         run: desktop/scripts/audit-crates.sh
       - name: npm audit (what the app ships)
         id: npm
         if: always()
         working-directory: desktop
         run: npm audit --omit=dev
-      # Only for a finding (not when an install or cargo audit's downloads failed). One open issue at a time: a later
-      # weekly failure with the issue still open adds nothing.
-      - name: Open an issue for the advisory
+      # Only for a finding (not when an install or cargo audit's downloads failed). One open issue of each kind at a time:
+      # a later weekly run with the issue still open adds nothing.
+      - name: Open an issue for a finding
         if: >-
           always() && github.event_name == 'schedule' &&
-          (steps.cargo.outputs.vulnerable == 'true' || steps.npm.outcome == 'failure')
+          (steps.cargo.outputs.vulnerable == 'true' || steps.cargo.outputs.yanked == 'true' || steps.npm.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          VULNERABLE: ${{ steps.cargo.outputs.vulnerable == 'true' || steps.npm.outcome == 'failure' }}
+          YANKED: ${{ steps.cargo.outputs.yanked }}
         run: |
-          title="Security audit: vulnerable desktop dependency"
-          open="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq 'length')"
-          if [ "$open" != "0" ]; then echo "An audit issue is already open"; exit 0; fi
-          gh issue create --title "$title" \
-            --body "The weekly \`cargo audit\` / \`npm audit --omit=dev\` of desktop/ found an advisory: $RUN_URL"
+          issue() { # TITLE BODY
+            open="$(gh issue list --state open --search "\"$1\" in:title" --json number --jq 'length')"
+            if [ "$open" != "0" ]; then echo "Already open: $1"; return; fi
+            gh issue create --title "$1" --body "$2"
+          }
+          if [ "$VULNERABLE" = true ]; then
+            issue "Security audit: vulnerable desktop dependency" \
+              "The weekly \`cargo audit\` / \`npm audit --omit=dev\` of desktop/ found an advisory: $RUN_URL"
+          fi
+          if [ "$YANKED" = true ]; then
+            issue "Audit: withdrawn desktop dependency" \
+              "The weekly \`cargo audit\` of desktop/ found a crate its author withdrew (yanked). Move to the next version: $RUN_URL"
+          fi
 
   # The app's own checks (src/ui/demo.ts) in a debug build with the development identifier and a throwaway data
   # folder (desktop/scripts/selftest.mjs). On Linux the script runs the app under Xvfb with its own session bus.
