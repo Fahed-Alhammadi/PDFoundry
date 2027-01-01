@@ -55,7 +55,7 @@ Installed apps read `releases/latest/download/latest.json` once a day (never the
 
 ## Releasing
 
-Set the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` (`scripts/check-desktop-version.sh` checks that they agree), update `whatsnew.txt`, commit, and push a tag `desktop-X.Y.Z`. The Desktop workflow tests on Windows, Linux and macOS, builds the Windows installers (x64, arm64) and the Linux AppImages and `.deb` packages (x86_64, arm64, on Ubuntu 22.04 so they run on glibc 2.35 and later), builds, signs and notarizes the universal Mac app (`scripts/mac-package.sh`: `.dmg`, `.app.tar.gz`), signs the updates, writes `latest.json`, and publishes one GitHub release.
+Set the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` (`scripts/check-desktop-version.sh` checks that they agree), update `whatsnew.txt`, commit, and push a tag `desktop-X.Y.Z`. The Desktop workflow tests on Windows, Linux and macOS (unless the pull request already passed with the same files), builds the Windows installers (x64, arm64) and the Linux AppImages and `.deb` packages (x86_64, arm64, on Ubuntu 22.04 so they run on glibc 2.35 and later), builds, signs and notarizes the universal Mac app (`scripts/mac-package.sh`: `.dmg`, `.app.tar.gz`), signs the updates, writes `latest.json`, and publishes one GitHub release.
 
 ## Icons
 
