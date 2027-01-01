@@ -30,7 +30,10 @@ case "$2" in
     [[ "$4" == *"$(git rev-parse 'HEAD^{tree}')"* ]] || exit 2
     answer="$FAKE_PR" ;;
   "repos/o/r/compare/$(git rev-parse 'HEAD^')...$PR_HEAD") answer="$FAKE_COMPARE" ;;
-  "repos/o/r/actions/runs/7/jobs?per_page=100") answer="$FAKE_JOBS" ;;
+  "repos/o/r/actions/runs/7/jobs?per_page=100")
+    # With a list of jobs the real filter is used, otherwise the answer is given.
+    if [[ "$FAKE_JOBS" == {* ]]; then jq -r "$4" <<<"$FAKE_JOBS"; exit; fi
+    answer="$FAKE_JOBS" ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 if [ "$answer" = error ]; then echo '{"message":"Server Error"}'; exit 1; fi
@@ -55,7 +58,7 @@ commit() { # FILE
 commit app/a.rs >/dev/null
 commit app/a.rs >/dev/null
 
-same() { # NAME WANT [release]
+same() { # NAME WANT [release | product]
   : >"$GITHUB_OUTPUT"
   bash "$PROOF" same-files t.yml 'desktop-[0-9]*' ${3:+"$3"} >"$WORK/log" 2>&1 || true
   expect "$1" "tested=$2" "$(cat "$GITHUB_OUTPUT")"
@@ -153,6 +156,41 @@ GITHUB_REF_TYPE=tag same "nor for a release tag" false release
 GITHUB_EVENT_NAME=workflow_dispatch UPLOAD=true same "nor for an upload" false release
 FAKE_RUNS="41 8 $BAD
 $FAKE_RUNS" same "a commit that is not found does not hide the next run" true
+# A release that may rely on the same files of the product: only when every job of that run passed.
+jobs() { # NAME=CONCLUSION...
+  printf '%s\n' "$@" | jq -Rnc '{jobs: [inputs | split("=") | {name: .[0], conclusion: .[1]}]}'
+}
+ALL="$(jobs plan=success test=success "package (linux)=success" macos=success release=skipped)"
+GITHUB_REF_TYPE=tag
+FAKE_JOBS="$ALL" same "a release tag relies on the same files of the product" true product
+FAKE_JOBS="$ALL" same "not where the workflow does not allow it (product)" false
+for job in test "package (linux)" macos; do
+  for end in skipped failure cancelled null; do
+    FAKE_JOBS="${ALL/"\"$job\",\"conclusion\":\"success\""/"\"$job\",\"conclusion\":\"$end\""}"
+    [ "$FAKE_JOBS" != "$ALL" ] || { echo "the job $job was not changed" >&2; failed=1; }
+    same "not when $job was $end" false product
+  done
+done
+FAKE_JOBS="$(jobs release=success)" same "not when no other job is listed" false product
+FAKE_JOBS='{"message":"Not Found"}' same "nor on an error text" false product
+FAKE_JOBS=error same "nor when its jobs are not known (tag)" false product
+FAKE_JOBS="$ALL"
+FAKE_RUNS="6${FAKE_RUNS#4}" same "nor on a run from after this one (tag)" false product
+GITHUB_EVENT_NAME=workflow_dispatch same "a run by hand on a tag tests" false product
+g tag desktop-1.1.0
+same "the tag's own run still asks for the pull request" true product
+FAKE_RUNS="" same "and without a run it tests" false product
+g tag -d desktop-1.1.0 >/dev/null
+pull app/a.rs app/other.rs
+same "a release tag tests when the product changed in between" false product
+pull app/a.rs
+commit app/version >/dev/null
+same "a release tag tests when the version was raised after the run" false product
+pull app/a.rs Website/index.html
+commit Website/index.html >/dev/null
+same "a release tag later than the merge tests" false product
+GITHUB_REF_TYPE=branch FAKE_JOBS=1
+
 pull app/a.rs app/README.md
 same "a file the workflow leaves out is another file" true
 pull app/a.rs app/other.rs

@@ -12,8 +12,10 @@
 #                 arm64 runner, package-windows-arm64)
 #       macos     the self-test on macOS, clippy and cargo test there, and a universal build (Apple silicon + Intel),
 #                 which is then started (.github/scripts/smoke-mac.sh)
-#   - tag desktop-X.Y.Z, after all of the above: the macos job signs the Mac app with the Developer ID certificate,
-#     notarizes and staples it, and makes the dmg and the .app.tar.gz (Tauri's updater) (scripts/mac-package.sh).
+#   - tag desktop-X.Y.Z: when a pull request run passed every job with the same desktop files, the tests are not run
+#     again (test, selftest, and the tests in the macos job); the audit, the packages and their checks always are.
+#     The macos job signs the Mac app with the Developer ID certificate, notarizes and staples it, and makes the dmg and
+#     the .app.tar.gz (Tauri's updater) (scripts/mac-package.sh).
 #     The release job signs the Mac, Windows and Linux update files and writes latest.json
 #     (desktop/scripts/tauri-update.mjs), then makes a draft of the GitHub release titled vX.Y.Z with every package and
 #     the feed (scripts/github-release.sh). Installed apps do not see a draft. It is published by hand, after a look at
@@ -64,8 +66,9 @@ env:
 
 jobs:
   # A push to main is not tested again when its pull request passed with the same files, or when a release tag on it
-  # tests everything anyway. Tags, pull requests and manual runs always test: most of it runs beside the packaging, so a
-  # release would hardly be faster without (scripts/ci-proof.sh, which has its own test in ci-scripts.yml).
+  # sees to it. A tag does not test again when a pull request run passed every job with the same desktop files; it still
+  # builds everything from nothing and checks those packages. Pull requests and manual runs always test
+  # (scripts/ci-proof.sh, which has its own test in ci-scripts.yml).
   plan:
     name: Tested already?
     if: github.event_name != 'schedule'
@@ -76,15 +79,21 @@ jobs:
       actions: read
     outputs:
       tested: ${{ steps.proof.outputs.tested }}
+      # Packages: whenever it tests, and always for a tag. Empty when this job failed: nothing is built then.
+      build: ${{ steps.proof.outputs.tested && (steps.proof.outputs.tested == 'false' || github.ref_type == 'tag') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # the history and the tags
+      # First, and also when the tests are skipped: the tag names the version the files have.
+      - name: Version of the tag
+        if: github.ref_type == 'tag'
+        run: scripts/check-desktop-version.sh "$GITHUB_REF_NAME"
       - id: proof
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-proof.sh same-files desktop.yml 'desktop-[0-9]*'
+        run: scripts/ci-proof.sh same-files desktop.yml 'desktop-[0-9]*' product
 
   test:
     needs: plan
@@ -100,14 +109,9 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      # package.json, tauri.conf.json and Cargo.toml agree; for a tag, also with the tag.
+      # package.json, tauri.conf.json and Cargo.toml agree (with the tag: the plan job).
       - name: Versions
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            scripts/check-desktop-version.sh "$GITHUB_REF_NAME"
-          else
-            scripts/check-desktop-version.sh
-          fi
+        run: scripts/check-desktop-version.sh
       - name: Linux build dependencies
         run: |
           sudo apt-get update
@@ -137,11 +141,12 @@ jobs:
         working-directory: desktop/src-tauri
         run: cargo test --locked
 
-  # Every run, and weekly on its own: a new advisory can appear without a change here. Fails on vulnerabilities only
-  # ("unmaintained" warnings are printed). Fix what it finds before a release (the release job needs it).
+  # Every run, also a release that does not test again, and weekly on its own: a new advisory can appear
+  # without a change here. Fails on vulnerabilities only ("unmaintained" warnings are printed). Fix what it
+  # finds before a release (the release job needs it).
   audit:
     needs: plan # skipped in the weekly run
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.plan.outputs.tested == 'false') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.plan.outputs.build == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -231,18 +236,19 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: desktop
         run: npm test
-      # Fills a throwaway library and saves each screen (for the website and README): only for a release or a run by hand,
-      # nobody needs the pictures of every change. Not shipped, so a capture that fails is shown on the run but does not
-      # block a release; the self-test above does.
+      # Fills a throwaway library and saves each screen (for the website and README): only for a run by hand, the pull
+      # request that prepares a release (branch release/...) and a release that tests again: nobody needs the pictures of
+      # every change. Not shipped, so a capture that fails is shown on the run but does not block a release; the
+      # self-test above does.
       - name: Screenshots
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/')
         continue-on-error: true
         working-directory: desktop
         env:
           PDFOUNDRY_SHOTS_DIR: ${{ runner.temp }}/screenshots
         run: node scripts/selftest.mjs --screenshots --no-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/')
         with:
           name: screenshots-${{ runner.os }}
           path: ${{ runner.temp }}/screenshots/*.png
@@ -262,7 +268,7 @@ jobs:
   # job, which holds the key; these builds never see it.
   package:
     needs: plan # not the test job: each system is tried by itself, also when another one failed
-    if: needs.plan.outputs.tested == 'false'
+    if: needs.plan.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -428,7 +434,7 @@ jobs:
   package-windows-arm64:
     needs: [plan, package]
     # Also when a Linux package failed. Without the arm64 installer the download below fails.
-    if: ${{ !cancelled() && needs.plan.outputs.tested == 'false' }}
+    if: ${{ !cancelled() && needs.plan.outputs.build == 'true' }}
     runs-on: windows-11-arm
     timeout-minutes: 20
     steps:
@@ -468,7 +474,7 @@ jobs:
   # updater). The release job signs the update files.
   macos:
     needs: plan # not the test job: each system is tried by itself, also when another one failed
-    if: needs.plan.outputs.tested == 'false'
+    if: needs.plan.outputs.build == 'true'
     runs-on: macos-26
     timeout-minutes: 120
     environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
@@ -497,17 +503,18 @@ jobs:
       - run: npm ci
         working-directory: desktop
       - name: Self-test
+        if: needs.plan.outputs.tested == 'false'
         working-directory: desktop
         run: npm run selftest
       - name: Screenshots
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: needs.plan.outputs.tested == 'false' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/'))
         continue-on-error: true
         working-directory: desktop
         env:
           PDFOUNDRY_SHOTS_DIR: ${{ runner.temp }}/screenshots
         run: node scripts/selftest.mjs --screenshots --no-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: needs.plan.outputs.tested == 'false' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/'))
         with:
           name: screenshots-macOS
           path: ${{ runner.temp }}/screenshots/*.png
@@ -515,9 +522,11 @@ jobs:
           if-no-files-found: warn
       # The macOS-only Rust code (web view capture, Finder's Open) is linted and tested here.
       - name: clippy (macOS)
+        if: needs.plan.outputs.tested == 'false'
         working-directory: desktop/src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: cargo test (macOS)
+        if: needs.plan.outputs.tested == 'false'
         working-directory: desktop/src-tauri
         run: cargo test --locked
 
@@ -601,11 +610,14 @@ jobs:
   # Tag only, after every check and package. It runs in the desktop-release environment for the update key, which
   # only the signing step gets.
   release:
-    needs: [test, audit, selftest, package, package-windows-arm64, macos]
-    # The one place where every system must have passed. After `gh run rerun <run id> --failed` it looks again.
+    needs: [plan, test, audit, selftest, package, package-windows-arm64, macos]
+    # The one place where every system must have passed. The tests may only be missing when the plan found them passed.
+    # After `gh run rerun <run id> --failed` it looks again.
     if: >-
       !cancelled() && github.ref_type == 'tag' &&
-      needs.test.result == 'success' && needs.audit.result == 'success' && needs.selftest.result == 'success' &&
+      needs.plan.result == 'success' && needs.audit.result == 'success' &&
+      ((needs.test.result == 'success' && needs.selftest.result == 'success') ||
+      (needs.plan.outputs.tested == 'true' && needs.test.result == 'skipped' && needs.selftest.result == 'skipped')) &&
       needs.package.result == 'success' && needs.package-windows-arm64.result == 'success' && needs.macos.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
