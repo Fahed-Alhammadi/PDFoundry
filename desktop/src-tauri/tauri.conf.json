@@ -46,6 +46,11 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "hardenedRuntime": true
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
     }
   },
   "plugins": {
