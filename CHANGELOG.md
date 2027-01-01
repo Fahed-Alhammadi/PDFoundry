@@ -16,6 +16,13 @@ iPhone and iPad
 - A signature from a picture with a see-through background keeps its lighter ink.
 - Saving, protecting and recovering a document that another app changes at the same moment is safer.
 
+## Desktop 3.2.3 (2027-01-01)
+
+**Newer libraries for Linux, one with a security fix.** Nothing else changes, also not on Mac and Windows.
+
+- Linux: `zbus` 5.19.3 (RUSTSEC-2026-0752, a deadlock that can stop a program from answering calls on the desktop's message bus). From reading the code, PDFoundry does not use `zbus` in the way that leads to it.
+- Linux: `field-offset` 0.3.8. Its author withdrew the older versions, because they let a programming mistake go unnoticed when a program is built.
+
 ## Desktop 3.2.2 (2027-01-01)
 
 **Security fixes for Linux, and faults around updates, links and the menu bar.** 3.2.1 was not published: its last check showed the menu bar fault.
