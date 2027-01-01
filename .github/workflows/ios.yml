@@ -18,7 +18,7 @@ on:
     branches: [main]
     tags: ["ios-[0-9]*.*.*"]
     # What the app and its tests are built from. The runners are often busy, so nothing else starts them. (Path
-    # filters don't apply to tags; no ruleset requires this check, so a skipped run holds up no pull request.)
+    # filters don't apply to tags. Main requires only "CI passed", which does not wait for a run that never starts.)
     paths: &paths
       - "PDFoundry/**"
       - "PDFoundryTests/**"
