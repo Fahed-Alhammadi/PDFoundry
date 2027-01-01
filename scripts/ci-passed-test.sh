@@ -56,3 +56,5 @@ if [ -n "$listed" ] && [ "$listed" = "$there" ]; then echo 'ok   ci-passed.yml l
 
 echo "$count checks, $bad bad"
 [ "$bad" = 0 ]
+
+exit 1 # broken on purpose, never merged
