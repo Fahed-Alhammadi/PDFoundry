@@ -16,6 +16,8 @@
 # installed over it: what was saved before the update must still be there.
 # If it is still running at the end (a failed check), it is stopped by its process id. Then the uninstaller removes
 # it: the program and the installer's registry key must be gone, the keys of other apps of the same publisher not.
+# At last the .pdf file type: after an uninstall it must be what it was, also when another program had it before or has
+# taken it over since.
 # Any failure ends with an error.
 param(
   [Parameter(Mandatory)] [string] $Installer,
@@ -77,6 +79,9 @@ $exe = Join-Path $folder 'PDFoundry.exe'
 $uninstaller = Join-Path $folder 'uninstall.exe'
 $data = Join-Path $env:APPDATA 'io.pdfoundry.desktop'
 $saved = Join-Path $PSScriptRoot 'smoke-data.py'
+# What .pdf is before the install. Our own class there is a leftover of an older version and counts as nothing.
+$typeBefore = "$((Get-Item 'HKCU:\Software\Classes\.pdf' -ErrorAction SilentlyContinue)?.GetValue(''))"
+if ($typeBefore -eq 'PDF document') { $typeBefore = '' }
 if ($Before) {
   $setup = Start-Process -FilePath (Resolve-Path $Before) -ArgumentList '/S' -Wait -PassThru
   if ($setup.ExitCode -ne 0 -or -not (Test-Path $exe)) { Fail "the installer of the version before ended with $($setup.ExitCode)" }
@@ -180,4 +185,45 @@ foreach ($other in $others) {
   if (-not (Test-Path (Join-Path $publisher $other))) { Fail "the uninstaller removed the key of another app: $other" }
 }
 Write-Output "registry key removed (other apps' keys still there: $($others.Count))"
+
+# The file type. Its key is shared with other programs: nothing of ours may stay, and nothing of theirs may go.
+$type = 'HKCU:\Software\Classes\.pdf'
+$class = 'PDF document' # the name in tauri.conf.json
+function TypeNow { if (Test-Path $type) { (Get-Item $type).GetValue('') } }
+function SetType([string] $to) { if (-not (Test-Path $type)) { $null = New-Item $type }; Set-Item $type $to }
+function Run([string] $file) {
+  $run = Start-Process -FilePath $file -ArgumentList '/S' -Wait -PassThru
+  if ($run.ExitCode -ne 0) { Fail "$file ended with $($run.ExitCode)" }
+}
+function CheckType([string] $case, [string] $want) {
+  # The uninstaller works on for a moment after it returned.
+  $right = { -not (Test-Path $uninstaller) -and -not (Test-Path "HKCU:\Software\Classes\$class") -and
+    "$(TypeNow)" -eq $want -and -not ((Test-Path $type) -and (Get-Item $type).Property -contains "${class}_backup") -and
+    ($want -or -not (Test-Path $type) -or (Get-Item $type).SubKeyCount -or (Get-Item $type).ValueCount) -and
+    ($want -or -not (Test-Path $type) -or (Get-Item $type).Property -notcontains '(default)') }
+  for ($i = 0; $i -lt 20 -and -not (& $right); $i++) { Start-Sleep -Seconds 1 }
+  if (-not (& $right)) {
+    Get-Item $type -ErrorAction SilentlyContinue | Out-String | Write-Output
+    Fail "the .pdf file type after uninstalling ($case): '$(TypeNow)', not '$want', or something of ours stayed"
+  }
+  Write-Output ".pdf after uninstalling, ${case}: as it was ('$want')"
+}
+$new = (Resolve-Path $Installer).Path
+CheckType 'installed as above' $typeBefore
+try {
+  SetType 'Smoke.Before'
+  Run $new; Run $new # twice: an update installs over the version before
+  if ((TypeNow) -ne $class) { Fail "the installer did not take .pdf: '$(TypeNow)'" }
+  Run $uninstaller
+  CheckType 'another program had it' 'Smoke.Before'
+  Run $new
+  SetType 'Smoke.Since'
+  Run $uninstaller
+  CheckType 'another program took it over' 'Smoke.Since'
+} finally {
+  if ($typeBefore) { SetType $typeBefore } elseif (Test-Path $type) {
+    $null = reg delete 'HKCU\Software\Classes\.pdf' /ve /f 2>&1 # Remove-ItemProperty can't remove a default value
+    if (-not (Get-Item $type).SubKeyCount -and -not (Get-Item $type).ValueCount) { Remove-Item $type }
+  }
+}
 Write-Output "uninstalled; ok: $Installer"
