@@ -142,8 +142,8 @@ jobs:
         run: cargo test --locked
 
   # Every run, also a release that does not test again, and weekly on its own: a new advisory can appear
-  # without a change here. Fails on vulnerabilities only ("unmaintained" warnings are printed). Fix what it
-  # finds before a release (the release job needs it).
+  # without a change here. Fails on vulnerabilities and when it could not check ("unmaintained" and "yanked" are only
+  # warnings). Fix what it finds before a release (the release job needs it).
   audit:
     needs: plan # skipped in the weekly run
     if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.plan.outputs.build == 'true') }}
@@ -163,23 +163,21 @@ jobs:
       - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-audit@0.23.0
-      # Fetched first, so a fetch failure does not count as an advisory below.
-      - name: Fetch the advisory database
-        run: git clone --depth 1 https://github.com/rustsec/advisory-db.git ~/.cargo/advisory-db
+      # Vulnerabilities, and crates withdrawn from crates.io. Red also when it could not check.
       - name: cargo audit
         id: cargo
-        run: cargo audit --no-fetch --file desktop/src-tauri/Cargo.lock
+        run: desktop/scripts/audit-crates.sh
       - name: npm audit (what the app ships)
         id: npm
         if: always()
         working-directory: desktop
         run: npm audit --omit=dev
-      # Only when an audit itself failed (not an install or a database fetch). One open issue at a time: a later
+      # Only for a finding (not when an install or cargo audit's downloads failed). One open issue at a time: a later
       # weekly failure with the issue still open adds nothing.
       - name: Open an issue for the advisory
         if: >-
           always() && github.event_name == 'schedule' &&
-          (steps.cargo.outcome == 'failure' || steps.npm.outcome == 'failure')
+          (steps.cargo.outputs.vulnerable == 'true' || steps.npm.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
