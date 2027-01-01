@@ -81,6 +81,9 @@ GitHub runs these on every pull request that touches the app. For the computer a
 `cargo clippy --all-targets -- -D warnings`. For Android it also runs `lintDebug` and uses the release build once. For the self-test alone,
 without a new Rust build, run `npm run build:selftest` first.
 
+A pull request can be merged when its check **CI passed** is green: every app it touches was tested and passed. A change
+of only texts starts no tests and gets it after about a minute.
+
 ## What a good pull request looks like
 
 - **One thing at a time.** Two small pull requests are easier than one big one.
