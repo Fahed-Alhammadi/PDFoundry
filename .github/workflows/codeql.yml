@@ -1,6 +1,7 @@
 # CodeQL reads PDFoundry's own code for security mistakes; Dependabot and the audit job of the desktop workflow only know
 # the libraries. Once a week, not with every change: findings go to the Security tab (Code scanning) and stop nothing.
-# A pull request runs it only when this file changes, so an update of the action is tried before it is merged.
+# A pull request runs it only when this file changes, so an update of the action is tried before it is merged. The merge of
+# such a change runs it once more, because only a run on main updates the Security tab. Other pushes to main start nothing.
 #
 # Not here:
 # - Swift: it needs a Mac runner, and those are often busy.
@@ -13,6 +14,9 @@ on:
   schedule:
     - cron: '23 5 * * 2' # Tuesdays: Dependabot and the desktop audit run on Mondays
   pull_request:
+    branches: [main]
+    paths: ['.github/workflows/codeql.yml']
+  push:
     branches: [main]
     paths: ['.github/workflows/codeql.yml']
   workflow_dispatch:
